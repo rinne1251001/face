@@ -49,6 +49,7 @@
             <li><a href="#crud">CRUDメソッド</a></li>
             <li><a href="#column">カラムの命名規則</a></li>
             <li><a href="#css">Tailwind CSS</a></li>
+            <li><a href="#app">このアプリの命名</a></li>
         </ol>
     </nav>
 
@@ -56,28 +57,30 @@
         <div class="content-wrapper">
             <h2 id="naming-rules">Laravelの命名規則一覧</h2>
             <section>
-                <table border="1">
-                    <tr>
-                        <th>コントローラー</th>
-                        <td>先頭大文字・単数形</td>
-                        <td>StudentController.php<br>TeacherController.php</td>
-                    </tr>
-                    <tr>
-                        <th>モデル</th>
-                        <td>先頭大文字・単数形</td>
-                        <td>Student.php<br>Teacher.php</td>
-                    </tr>
-                    <tr>
-                        <th>マイグレーション</th>
-                        <td>先頭小文字・複数形</td>
-                        <td>日付_create_students_table.php<br>日付_create_teachers_table.php</td>
-                    </tr>
-                    <tr>
-                        <th>ビューのフォルダ</th>
-                        <td>先頭小文字・複数形</td>
-                        <td>students<br>teachers</td>
-                    </tr>
-                </table>
+                <div class="table-container">
+                    <table border="1">
+                        <tr>
+                            <th>コントローラー</th>
+                            <td>先頭大文字・単数形</td>
+                            <td>StudentController.php<br>TeacherController.php</td>
+                        </tr>
+                        <tr>
+                            <th>モデル</th>
+                            <td>先頭大文字・単数形</td>
+                            <td>Student.php<br>Teacher.php</td>
+                        </tr>
+                        <tr>
+                            <th>マイグレーション</th>
+                            <td>先頭小文字・複数形</td>
+                            <td>日付_create_students_table.php<br>日付_create_teachers_table.php</td>
+                        </tr>
+                        <tr>
+                            <th>ビューのフォルダ</th>
+                            <td>先頭小文字・複数形</td>
+                            <td>students<br>teachers</td>
+                        </tr>
+                    </table>
+                </div>
             </section>
         </div>
 
@@ -86,60 +89,62 @@
             <section>
                 <h3>基本的なメソッド名一覧</h3>
                 <p>基本的に「画面」はビューはあるけど、「処理」はビューはない</p>
-                <table border="1">
-                    <thead>
-                        <tr>
-                            <th></th>
-                            <th>コントローラーのメソッド名</th>
-                            <th>ビューのファイル名</th>
-                            <th>HTTPメソッド</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td>一覧画面</td>
-                            <td>index()</td>
-                            <td>index.blade.php</td>
-                            <td>get</td>
-                        </tr>
-                        <tr>
-                            <td>新規登録画面</td>
-                            <td>create()</td>
-                            <td>create.blade.php</td>
-                            <td>get</td>
-                        </tr>
-                        <tr>
-                            <td>新規保存処理</td>
-                            <td>store()</td>
-                            <td style="text-align: center;">-</td>
-                            <td>post</td>
-                        </tr>
-                        <tr>
-                            <td>詳細画面</td>
-                            <td>show()</td>
-                            <td style="text-align: center;">show.blade.php</td>
-                            <td>get</td>
-                        </tr>
-                        <tr>
-                            <td>編集画面</td>
-                            <td>edit()</td>
-                            <td>edit.blade.php</td>
-                            <td>get</td>
-                        </tr>
-                        <tr>
-                            <td>編集登録処理</td>
-                            <td>update()</td>
-                            <td style="text-align: center;">-</td>
-                            <td>patch</td>
-                        </tr>
-                        <tr>
-                            <td>削除処理</td>
-                            <td>destroy()</td>
-                            <td style="text-align: center;">-</td>
-                            <td>delete</td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="table-container">
+                    <table border="1">
+                        <thead>
+                            <tr>
+                                <th></th>
+                                <th>コントローラーのメソッド名</th>
+                                <th>ビューのファイル名</th>
+                                <th>HTTPメソッド</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>一覧画面</td>
+                                <td>index()</td>
+                                <td>index.blade.php</td>
+                                <td>get</td>
+                            </tr>
+                            <tr>
+                                <td>新規登録画面</td>
+                                <td>create()</td>
+                                <td>create.blade.php</td>
+                                <td>get</td>
+                            </tr>
+                            <tr>
+                                <td>新規保存処理</td>
+                                <td>store()</td>
+                                <td style="text-align: center;">-</td>
+                                <td>post</td>
+                            </tr>
+                            <tr>
+                                <td>詳細画面</td>
+                                <td>show()</td>
+                                <td style="text-align: center;">show.blade.php</td>
+                                <td>get</td>
+                            </tr>
+                            <tr>
+                                <td>編集画面</td>
+                                <td>edit()</td>
+                                <td>edit.blade.php</td>
+                                <td>get</td>
+                            </tr>
+                            <tr>
+                                <td>編集登録処理</td>
+                                <td>update()</td>
+                                <td style="text-align: center;">-</td>
+                                <td>patch</td>
+                            </tr>
+                            <tr>
+                                <td>削除処理</td>
+                                <td>destroy()</td>
+                                <td style="text-align: center;">-</td>
+                                <td>delete</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </section>
 
             <section>
@@ -167,38 +172,40 @@ Route::resource('students', StudentController::class);</code></pre>
             <section>
                 <h3>カラムの命名規則一覧</h3>
                 <p></p>
-                <table border="1">
-                    <tr>
-                        <th>主キー</th>
-                        <td>$table->id();でオートインクリメント</td>
-                        <td>id</td>
-                    </tr>
-                    <tr>
-                        <th>外部キー</th>
-                        <td>単数形のテーブル名_id</td>
-                        <td>teacher_id(teachersテーブルの外部キー)<br>school_class_id(school_classesテーブルの外部キー)</td>
-                    </tr>
-                    <tr>
-                        <th>作成・更新日時</th>
-                        <td>$table->timestamps();で作成</td>
-                        <td>created_at<br>updated_at</td>
-                    </tr>
-                    <tr>
-                        <th>イベント日時</th>
-                        <td>イベント_at</td>
-                        <td>cancelled_at<br>failed_at</td>
-                    </tr>
-                    <tr>
-                        <th>真偽値</th>
-                        <td>is_状態、has_機能、can_状態</td>
-                        <td>is_active</td>
-                    </tr>
-                    <tr>
-                        <th>カウント</th>
-                        <td>対象_count、対象_num、対象_price、対象_amount</td>
-                        <td>student_count</td>
-                    </tr>
-                </table>
+                <div class="table-container">
+                    <table border="1">
+                        <tr>
+                            <th>主キー</th>
+                            <td>$table->id();でオートインクリメント</td>
+                            <td>id</td>
+                        </tr>
+                        <tr>
+                            <th>外部キー</th>
+                            <td>単数形のテーブル名_id</td>
+                            <td>teacher_id(teachersテーブルの外部キー)<br>school_class_id(school_classesテーブルの外部キー)</td>
+                        </tr>
+                        <tr>
+                            <th>作成・更新日時</th>
+                            <td>$table->timestamps();で作成</td>
+                            <td>created_at<br>updated_at</td>
+                        </tr>
+                        <tr>
+                            <th>イベント日時</th>
+                            <td>イベント_at</td>
+                            <td>cancelled_at<br>failed_at</td>
+                        </tr>
+                        <tr>
+                            <th>真偽値</th>
+                            <td>is_状態、has_機能、can_状態</td>
+                            <td>is_active</td>
+                        </tr>
+                        <tr>
+                            <th>カウント</th>
+                            <td>対象_count、対象_num、対象_price、対象_amount</td>
+                            <td>student_count</td>
+                        </tr>
+                    </table>
+                </div>
             </section>
         </div>
 
@@ -219,33 +226,223 @@ Route::resource('students', StudentController::class);</code></pre>
             <section>
                 <h3>主なCSSカスタムプロパティ一覧</h3>
                 <p></p>
-                <table>
-                    <tr>
-                        <th>--color-*</th>
-                        <td>色</td>
-                        <td>color、backgound-color</td>
-                    </tr>
-                    <tr>
-                        <th>--spacing-*</th>
-                        <td>長さ・サイズ</td>
-                        <td>width、height、margin、padding、gap</td>
-                    </tr>
-                    <tr>
-                        <th>--z-*</th>
-                        <td>重なり順</td>
-                        <td>z-index</td>
-                    </tr>
-                    <tr>
-                        <th>--font-*</th>
-                        <td>フォントファミリー</td>
-                        <td>font-family</td>
-                    </tr>
-                    <tr>
-                        <th>--text-*</th>
-                        <td>文字サイズ</td>
-                        <td>font-size</td>
-                    </tr>
-                </table>
+                <div class="table-container">
+                    <table border="1">
+                        <tr>
+                            <th>--color-*</th>
+                            <td>色</td>
+                            <td>color、backgound-color</td>
+                        </tr>
+                        <tr>
+                            <th>--spacing-*</th>
+                            <td>長さ・サイズ</td>
+                            <td>width、height、margin、padding、gap</td>
+                        </tr>
+                        <tr>
+                            <th>--z-*</th>
+                            <td>重なり順</td>
+                            <td>z-index</td>
+                        </tr>
+                        <tr>
+                            <th>--font-*</th>
+                            <td>フォントファミリー</td>
+                            <td>font-family</td>
+                        </tr>
+                        <tr>
+                            <th>--text-*</th>
+                            <td>文字サイズ</td>
+                            <td>font-size</td>
+                        </tr>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <div class="content-wrapper">
+            <h2 id="app">このアプリの命名</h2>
+            <section>
+                <h3>admin</h3>
+                <div class="table-container">
+                    <table border="1">
+                        <thead>
+                            <tr>
+                                <th>コントローラー</th>
+                                <th>モデル</th>
+                                <th>マイグレーション</th>
+                                <th>ビューのフォルダ</th>
+                                <th>URL</th>
+                            </tr>
+                        </thead>
+                        <tbpdy>
+                            <tr>
+                                <td>AcademicYearController</td>
+                                <td>AcademicYear</td>
+                                <td>academic_years_table</td>
+                                <td>years</td>
+                                <td>http://127.0.0.1:8000/admin/years</td>
+                            </tr>
+                            <tr>
+                                <td>CameraController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>CardMatchController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>ClassroomController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>DepartmentController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>FaceMatchController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>FaceSampleController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>LoginController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>ScheduleController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>SchoolClassController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>StudentController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>SubjectController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>TeacherController</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                        </tbpdy>
+                    </table>
+                </div>
+            </section>
+
+            <section>
+                <h3>teacher</h3>
+                <div class="table-container">
+                    <table border="1">
+                        <thead>
+                            <tr>
+                                <th>コントローラー</th>
+                                <th>モデル</th>
+                                <th>マイグレーション</th>
+                                <th>ビュー</th>
+                                <th>URL</th>
+                            </tr>
+                        </thead>
+                        <tbpdy>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                            </tr>
+                        </tbpdy>
+                    </table>
+                </div>
             </section>
         </div>
     </main>
