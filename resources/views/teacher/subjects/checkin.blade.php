@@ -92,7 +92,7 @@
                 <button class="btn" id="readerBtn" disabled>リーダーに接続</button>
                 {{-- リーダーがないとき・入校証を忘れた生徒がいるときは、顔認証だけの受付に切り替えられる --}}
                 <button class="btn-action" id="modeBtn" disabled>入校証なしで受付（顔認証のみ）</button>
-                <a class="btn-action" href="{{ route('teacher.subjects.show', [$subject, 'period' => $period]) }}">出席一覧・手動登録へ</a>
+                <a class="btn-action" href="{{ route('teacher.subjects.attendance', $subject) }}">出席一覧・手動登録へ</a>
             </p>
 
             <h2>この画面での受付記録</h2>

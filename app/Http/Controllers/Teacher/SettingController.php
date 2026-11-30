@@ -27,7 +27,7 @@ class SettingController extends Controller
     {
         $data = $request->validate([
             // current_password:teacher … ログイン中の教師の、今のパスワードと一致するか
-            'current_password' => ['required', 'string', 'current_password:teacher'],
+            'current_password' => ['bail', 'required', 'string', 'current_password:teacher'], // bail … 文字でなければ、照合の前に止める
             // confirmed … password_confirmation（確認用）と同じか
             // different … 今のパスワードと同じものは使えない
             'password' => ['required', 'string', 'min:8', 'max:100', 'confirmed', 'different:current_password'],

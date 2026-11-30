@@ -11,6 +11,7 @@ use App\Models\SchoolClass;
 use App\Models\SpecialClass;
 use App\Models\Subject;
 use App\Services\SchoolCalendar;
+use App\Services\WeekTimetable;
 use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -30,7 +31,7 @@ class ScheduleController extends Controller
 
     // 1週間の時間割（?date=2026-11-09 でその日を含む週。省略すると今週）と、月のカレンダー
     // 月のカレンダーは ?month=2026-12 でその月。省略すると ?date= の日付（なければ今日）の月
-    public function index(Request $request, SchoolCalendar $calendar): View|RedirectResponse
+    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable): View|RedirectResponse
     {
         if (! AcademicYear::query()->exists()) {
             return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
@@ -45,46 +46,12 @@ class ScheduleController extends Controller
             ? Carbon::createFromFormat('!Y-m', (string) $request->query('month'))
             : Carbon::parse($request->query('date', today()->toDateString()))->startOfMonth();
 
-        $subjects = Subject::with(['schedules', 'students.enrollments'])->orderBy('name')->get();
+        // academicYear … 授業の期間（前期・後期など）を調べるため、students.enrollments … 授業変更でどのクラスの授業かを調べるため
+        $subjects = Subject::with(['academicYear', 'schedules', 'students.enrollments'])->orderBy('name')->get();
 
-        // 月〜日の7日分：日付・曜日・その日の説明（祝日・休校・振替）
-        // （土日は、授業の表を作ったあとで「授業がある日」だけに絞り込む）
-        $days = collect(range(0, 6))->map(function ($i) use ($monday, $calendar) {
-            $date = $monday->copy()->addDays($i);
-
-            return [
-                'date' => $date,
-                'label' => Subject::DAYS[$date->dayOfWeekIso],
-                'note' => $calendar->dayNote($date),            // 例：祝日（文化の日）、水曜の時間割（振替）
-                'off' => $calendar->timetableDay($date) === null, // 毎週の授業がない日
-            ];
-        });
-
-        // $grid[時限]['2026-11-09'] = その枠の授業の一覧（name … 授業名、special … 変則授業なら true）
-        $grid = [];
-        foreach ($days as $day) {
-            $key = $day['date']->toDateString();
-            foreach ($subjects as $subject) {
-                $weekly = $subject->scheduleOn($day['date'])?->periods() ?? [];       // 毎週の時間割
-                $special = $subject->specialClassOn($day['date'])?->periods() ?? []; // その日だけの変則授業
-
-                // 授業変更を反映した時限（全てのクラスがやめた時限は、ここに出てこない）
-                foreach ($subject->periodsOn($day['date']) as $period) {
-                    $grid[$period][$key][] = [
-                        'name' => $subject->name,
-                        'special' => ! in_array($period, $weekly, true) && in_array($period, $special, true),
-                    ];
-                }
-            }
-        }
-
-        // 土日は、その日に授業が1つでもあるときだけ表示する（月〜金はいつも表示）
-        $hasLessons = fn ($date) => collect($grid)->contains(fn ($byDate) => isset($byDate[$date->toDateString()]));
-        $days = $days->filter(fn ($day) => $day['date']->isWeekday() || $hasLessons($day['date']))->values();
-
-        // 表示する最後の時限：6限（config の always_shown_periods）まではいつも表示し、
-        // それより後ろの時限（7限）は、その週に授業があるときだけ表示する
-        $lastPeriod = max([config()->integer('school.always_shown_periods'), ...array_keys($grid)]);
+        // 1週間の時間割の表（教師のホームのカレンダーと同じ WeekTimetable で作る）
+        //   days … 表示する日（土日は授業があるときだけ）、grid … [時限][日付] の授業、lastPeriod … 最後の時限
+        ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod] = $timetable->build($monday, $subjects);
 
         // 今日以降にかかる授業変更（移動・入れ替えの2行は1つにまとめる）
         $groupIds = ClassLessonChange::whereDate('date', '>=', today())->distinct()->pluck('group_id');
@@ -190,7 +157,7 @@ class ScheduleController extends Controller
         return view('admin.schedules.form', [
             'classes' => SchoolClass::with('academicYear')->whereIn('academic_year_id', $yearIds)->orderBy('name')->get(),
             'subjects' => Subject::with('academicYear')->whereIn('academic_year_id', $yearIds)->orderBy('name')->get(),
-            'date' => $request->query('date'),
+            'date' => is_string($request->query('date')) ? $request->query('date') : null, // URL をいじって配列が来たときは無視
             'weekData' => $this->weekData($calendar),
         ]);
     }
@@ -514,6 +481,9 @@ class ScheduleController extends Controller
     private function lessonOrFail(int $classId, CarbonInterface $date, string $lesson, ?int $from, ?int $to, string $field): array
     {
         [$subjectId, $start, $end] = array_map('intval', explode(':', $lesson));
+        if ($start > $end) { // 画面の一覧からは選べない値（開始＞終了）
+            throw ValidationException::withMessages([$field => '授業の時限が正しくありません。画面の一覧から選び直してください。']);
+        }
 
         // 時限が選ばれていれば、その授業の時限の中かどうかを確かめて、その時限だけにする
         if ($from !== null && $to !== null) {

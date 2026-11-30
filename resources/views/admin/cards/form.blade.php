@@ -13,7 +13,7 @@
                     <label for="student_id">生徒の名前</label>
                     <select id="student_id" name="student_id" required>
                         @foreach ($students as $student)
-                            <option value="{{ $student->id }}" @selected(old('student_id') === $student->id)>{{ $student->name }}</option>
+                            <option value="{{ $student->id }}" @selected((int) old('student_id', $card->student_id) === $student->id)>{{ $student->name }}</option>
                         @endforeach
                     </select>
                 </div>
