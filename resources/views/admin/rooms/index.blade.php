@@ -19,7 +19,7 @@
             padding-inline: 20px;
         }
         .table-container td {
-            color: var(--color-main);
+            color: var(--color-black);
             border: 1px solid var(--color-main);
             padding: 10px 20px;
         }
