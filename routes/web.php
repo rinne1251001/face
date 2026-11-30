@@ -91,6 +91,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('match/logs', [Admin\FaceMatchController::class, 'logs'])->name('match.logs');      // 照合ログの表の中身
         Route::post('match/log', [Admin\FaceMatchController::class, 'toggleLog'])->name('match.log');  // ログを取る／取らないの切り替え
 
+        Route::resource('cards', Admin\StudentCardController::class);
         Route::get('cards/match', [Admin\CardMatchController::class, 'show'])->name('cards.match.show');
         Route::post('cards/match', [Admin\CardMatchController::class, 'touch'])->name('cards.match.touch')->middleware('throttle:card-match');
         Route::post('cards/match/students', [Admin\CardMatchController::class, 'students'])->name('cards.match.students')->middleware('throttle:card-match');
