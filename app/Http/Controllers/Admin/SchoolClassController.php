@@ -127,6 +127,16 @@ class SchoolClassController extends Controller
             ->with('status', "「{$schoolClass->name}」を追加しました。");
     }
 
+    public function show(SchoolClass $schoolClass): View
+    {
+        $classroom = $schoolClass->classroom; // ホームルームの教室（未設定なら null）
+        $academicYear = $schoolClass->academicYear; // 画面の上の「年度更新」へのリンクに使う
+        $teachers = $schoolClass->teachers()->orderBy('name')->get(); // 受け持ちの教師（0人以上）
+        $students = $schoolClass->students()->orderBy('name')->get(); // クラスの生徒（0人以上）
+
+        return view('admin.classes.show', compact('schoolClass', 'classroom', 'academicYear', 'teachers', 'students'));
+    }
+    
     // 編集画面（読み取り専用の年度のクラスなら、見るだけの画面になる）
     public function edit(SchoolClass $schoolClass): View
     {

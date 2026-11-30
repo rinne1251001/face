@@ -63,9 +63,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::delete('face-samples/{faceSample}', [Admin\FaceSampleController::class, 'destroy'])->name('faces.destroy');
 
         // クラス・授業・教室・教師・学科
-        Route::resource('classes', Admin\SchoolClassController::class)
-            ->except('show')
-            ->parameters(['classes' => 'schoolClass']);
+        Route::resource('classes', Admin\SchoolClassController::class)->parameters(['classes' => 'schoolClass']);
         Route::resource('subjects', Admin\SubjectController::class);
         Route::resource('rooms', Admin\ClassroomController::class);
         Route::resource('teachers', Admin\TeacherController::class)->except('show');
