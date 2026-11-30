@@ -14,7 +14,9 @@
         @error('login_id')<p class="error">{{ $message }}</p>@enderror
         <button>ログイン</button>
         </form>
-        <p><a href="{{ $otherLink['url'] }}">{{ $otherLink['label'] }}</a></p>
+        @if (request()->routeIs('admin.*') || request()->routeIs('teacher.*'))
+            <p><a href="{{ $otherLink['url'] }}">{{ $otherLink['label'] }}</a></p>
+        @endif
     </div>
 </main>
 @endsection

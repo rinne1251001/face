@@ -27,6 +27,11 @@
                 </div>
 
                 <div>
+                    <label>ログインID（五文字以上）</label>
+                    <input name="login_id" value="{{ old('login_id', $camera->login_id) }}" required>
+                </div>
+
+                <div>
                     <label>パスワード（8文字以上）</label>
                     <input type="password" name="password" autocomplete="new-password" @required(! $camera->exists)>
                 </div>

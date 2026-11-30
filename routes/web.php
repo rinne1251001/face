@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin;
 use App\Http\Controllers\Teacher;
+use App\Http\Controllers\Camera;
 use App\Http\Controllers\TestController;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use Illuminate\Support\Facades\Route;
@@ -154,5 +155,25 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::get('analyses/class/{class}', [Teacher\AnalysisController::class, 'showClass'])->name('analyses.class');
         Route::get('analyses/student/{student}', [Teacher\AnalysisController::class, 'showStudent'])->name('analyses.student');
         Route::get('analyses/subject/{subject}', [Teacher\AnalysisController::class, 'showSubject'])->name('analyses.subject');
+    });
+});
+
+
+/*
+|--------------------------------------------------------------------------
+| 教師（/camera/...）
+|--------------------------------------------------------------------------
+| ルート名はすべて camera. で始まる（例：camera.dashboard）
+*/
+Route::prefix('camera')->name('camera.')->group(function () {
+    Route::middleware('guest:camera')->group(function () {
+        Route::get('login', [Camera\LoginController::class, 'show'])->name('login');
+        Route::post('login', [Camera\LoginController::class, 'login'])->middleware('throttle:login');
+    });
+
+    // EnsureCameraCanLogin … 「ログインできない」設定になったカメラは、ログイン中でもログアウトさせる
+    Route::middleware('auth:admin')->group(function () {
+        Route::get('/', [Camera\MatchController::class, 'index'])->name('match');
+        Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');
     });
 });

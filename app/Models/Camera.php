@@ -9,7 +9,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 // 管理者・教師と同じようにログインする（教室を選んでパスワードを入れる）。ログインしたまま照合に使う
 class Camera extends Authenticatable
 {
-    protected $fillable = ['classroom_id', 'password'];
+    protected $fillable = ['classroom_id', 'login_id', 'password'];
 
     protected $hidden = ['password', 'remember_token'];
 

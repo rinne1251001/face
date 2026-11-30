@@ -78,6 +78,7 @@ class CameraController extends Controller
         $data = $request->validate([
             // 1つの教室に1台（編集のときは、このカメラ自身を除いて確かめる）
             'classroom_id' => ['required', 'exists:classrooms,id', Rule::unique('cameras', 'classroom_id')->ignore($camera)],
+            'login_id'     => [$camera ? 'nullable' : 'required', 'string', 'min:5', 'max:50'],
             'password'     => [$camera ? 'nullable' : 'required', 'string', 'min:8', 'max:100'],
         ], [
             'classroom_id.unique' => 'この教室には、もうカメラがあります。',

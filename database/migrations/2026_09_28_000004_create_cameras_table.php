@@ -14,6 +14,7 @@ return new class extends Migration
             $table->id();
             // どの教室のカメラか（1つの教室に1台。教室を削除したらカメラも削除）
             $table->foreignId('classroom_id')->unique()->constrained()->cascadeOnDelete();
+            $table->string('login_id', 50)->unique(); 
             $table->string('password');  // ハッシュ化して保存する（モデルの casts で自動）
             $table->rememberToken();     // 「ログインしたままにする」ために使う
             $table->timestamps();
