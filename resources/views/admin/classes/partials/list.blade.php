@@ -15,7 +15,7 @@
         <tbody>
             @forelse ($classes as $schoolClass)
                 <tr>
-                    <td><strong>{{ $schoolClass->name }}</strong></td>
+                    <td><a href="{{ route('admin.classes.show', $schoolClass) }}">{{ $schoolClass->name }}</a></td>
                     <td>{{ $schoolClass->grade }}年</td>
                     <td>{{ $schoolClass->students_count }} 人</td>
                     <td>

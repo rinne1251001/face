@@ -138,7 +138,7 @@
         @include('admin.partials.year-switch', ['year' => $year])
         @include('admin.partials.year-lock-notice', ['year' => $year])
 
-                {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+        {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
         <form class="class-search-container" method="GET" action="{{ route('admin.classes.index') }}" role="search">
             <div style="display: flex;">
                 <input type="search" name="q" value="{{ $q }}" placeholder="クラス名・教師名で検索" aria-label="クラスを検索">
