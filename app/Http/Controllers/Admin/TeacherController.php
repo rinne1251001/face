@@ -85,6 +85,12 @@ class TeacherController extends Controller
         return redirect()->route('admin.teachers.index', ['year' => $year?->year])->with('status', "{$teacher->name} 先生を登録しました。");
     }
 
+    public function show(Teacher $teacher): View
+    {
+        return view('admin.teachers.show', compact('teacher'));
+    }
+
+
     public function edit(Request $request, Teacher $teacher): View
     {
         $teacher->load(['schoolClasses', 'subjects']);

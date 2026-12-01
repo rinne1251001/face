@@ -37,6 +37,8 @@
     .avatar--warm { background: var(--avatar-warm-bg); color: var(--avatar-warm-color); }
     .name,
     .subject { display: block; color: var(--color-font); font-weight: 700; }
+    .name a { color: inherit; text-decoration: none; }
+    .name a:hover { text-decoration: underline; }
     .subtext { display: block; margin-top: 3px; color: var(--color-font-light); font-size: 11px; }
     .tags,
     .actions { display: flex; flex-wrap: wrap; gap: 6px; white-space: nowrap; }
@@ -95,7 +97,15 @@
                     <tbody>
                         @forelse ($teachers as $teacher)
                             <tr>
-                                <td><div class="person"><span class="avatar">{{ mb_substr($teacher->name, 0, 1) }}</span><span><span class="name">{{ $teacher->name }}</span><span class="subtext">{{ $teacher->can_login ? '教師アカウント' : 'ログイン不可' }}</span></span></div></td>
+                                <td>
+                                    <div class="person">
+                                        <span class="avatar">{{ mb_substr($teacher->name, 0, 1) }}</span>
+                                        <span>
+                                            <span class="name"><a href="{{ route('admin.teachers.show', $teacher) }}">{{ $teacher->name }}</a></span>
+                                            <span class="subtext">{{ $teacher->can_login ? '教師アカウント' : 'ログイン不可' }}</span>
+                                        </span>
+                                    </div>
+                                </td>
                                 <td>{{ $teacher->login_id }}</td>
                                 <td>
                                     <div class="tags">
@@ -115,6 +125,7 @@
                                 </td>
                                 <td>
                                     <div class="actions">
+                                        <a class="btn-action" href="{{ route('admin.teachers.show', [$teacher, 'year' => $year?->year]) }}">詳細</a>
                                         <a class="btn-action" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year?->year]) }}">編集</a>
                                         <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" onsubmit="return confirm('この教師を削除しますか？')">
                                             @csrf
@@ -124,7 +135,7 @@
                                     </div>
                                 </td>
                             </tr>
-                            @empty
+                        @empty
                             <tr><td colspan="5">{{ $q !== '' ? "「{$q}」に当てはまる教師はいません。" : '教師が登録されていません。' }}</td></tr>
                         @endforelse
                     </tbody>
