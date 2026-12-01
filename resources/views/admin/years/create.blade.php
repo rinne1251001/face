@@ -171,71 +171,6 @@
         font-size: 0.8em;
     }
 
-    .ay-table-container {
-        overflow-x: auto;
-        max-width: 100%;
-    }
-    .ay-table-container table {
-        border-collapse: collapse;
-        min-width: 100%;
-    }
-    .ay-table-container th {
-        background-color: var(--color-main);
-        color: var(--color-bg);
-        padding: 10px 20px;
-        white-space: nowrap;
-    }
-    .ay-table-container td {
-        height: 2.5em;
-    }
-    .ay-table-container th,
-    .ay-table-container td {
-        min-width: 4em;
-        border: 1px solid var(--color-font-light);
-    }
-    .ay-table-container th:nth-child(1),
-    .ay-table-container td:nth-child(1) {
-        width: 20em;
-    }
-    .ay-table-container th:nth-child(5),
-    .ay-table-container td:nth-child(5) {
-        width: 3em;
-    }
-    .ay-table-container input,
-    .ay-table-container select {
-        min-width: 0;
-        width: 100%;
-        height: 100%;
-        padding-inline: 10px;
-        border: none;
-        outline: none;
-    }
-    /* コピーのチェックを外した行は薄い色にする */
-    .ay-table-container tr:has(input[type="checkbox"]:not(:checked)) {
-        background-color: color-mix(in srgb, var(--color-sub), var(--color-font-light) 50%);
-        color: var(--color-bg);
-    }
-
-    /* コピーのチェックを外した行は薄い色にする
-       （「追加」ボタンの中のチェックボックスは対象外にするため、「> td >」でセル直下だけを見る） */
-    .ay-table-container tr:has(> td > input[type="checkbox"]:not(:checked)) {
-        background-color: color-mix(in srgb, var(--color-sub), var(--color-font-light) 50%);
-        color: var(--color-bg);
-    }
-
-    /* 文字だけのセル（教師コピーの名前・ログインID）。入力欄と同じ余白にそろえる */
-    .ay-table-container td.text-cell {
-        padding-inline: 10px;
-    }
-
-    /* 「追加」ボタンのセル */
-    .ay-table-container .add-cell {
-        border: none;
-        text-align: center;
-        padding-top: 10px;
-        background-color: var(--color-bg);
-        color: var(--color-main);
-    }
     .add-btn {
         display: inline-block;
         padding: 5px 15px;
@@ -253,7 +188,7 @@
     }
 
     /* チェックボックス本体は見えなくする（Tab で選んで Space キーでも押せる） */
-    .ay-table-container .add-toggle {
+    .ay- .add-toggle {
         position: absolute;
         width: 1px;
         height: 1px;

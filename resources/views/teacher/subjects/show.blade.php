@@ -1,32 +1,5 @@
 @extends('layouts.app')
 @section('title', $subject->name)
-@push('styles')
-    <style>
-        .table-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        .table-container table {
-            border-collapse: collapse;
-            width: 100%;
-        }
-        .table-container th {
-            background-color: var(--color-main);
-            color: var(--color-bg);
-            border: 1px solid var(--color-bg);
-            padding-block: 7px;
-            padding-inline: 20px;
-        }
-        .table-container td {
-            border: 1px solid var(--color-main);
-            padding: 10px 20px;
-        }
-        .small {
-            color: var(--color-font-light);
-            font-size: 0.8em;
-        }
-    </style>
-@endpush
 @section('content')
 <main class="main">
     <div class="content-wrapper">
