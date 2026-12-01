@@ -9,26 +9,6 @@
             gap: 15px;
         }
 
-        .table-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        table {
-            border-collapse: collapse;
-            min-width: 100%;
-        }
-        th {
-            background-color: var(--color-main);
-            color: var(--color-bg);
-            border: 1px solid var(--color-bg);
-            padding-block: 7px;
-            padding-inline: 20px;
-        }
-        td {
-            color: var(--color-main);
-            border: 1px solid var(--color-main);
-            padding: 10px 20px;
-        }
     </style>
 @endpush
 @section('content')

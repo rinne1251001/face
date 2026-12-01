@@ -3,26 +3,6 @@
 @push('styles')
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
     <style>
-        .table-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        .table-container table {
-            border-collapse: collapse;
-            width: 100%;
-        }
-        .table-container th {
-            background-color: var(--color-main);
-            color: var(--color-bg);
-            border: 1px solid var(--color-bg);
-            padding-block: 7px;
-            padding-inline: 20px;
-        }
-        .table-container td {
-            color: var(--color-black);
-            border: 1px solid var(--color-main);
-            padding: 10px 20px;
-        }
         .sort-link {
             display: flex;
             align-items: center;

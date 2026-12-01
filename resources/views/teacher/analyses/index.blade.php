@@ -2,26 +2,6 @@
 @section('title', '分析一覧')
 @push('styles')
     <style>
-        .table-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        .table-container table {
-            border-collapse: collapse;
-        }
-        .table-container th {
-            background-color: var(--color-main);
-            color: var(--color-bg);
-            border: 1px solid var(--color-bg);
-            padding-block: 7px;
-            padding-inline: 20px;
-        }
-        .table-container td {
-            color: var(--color-main);
-            border: 1px solid var(--color-main);
-            padding: 10px 20px;
-        }
-
         /* =========================================================
          折れ線グラフ（CSSのみ）
          - 値はすべて HTML の style 属性（CSS変数）で渡す

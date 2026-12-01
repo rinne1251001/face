@@ -31,23 +31,6 @@
     /* ------------------------------------------
         2. メインコンテンツ・テーブル
     ------------------------------------------ */
-    .table-container {
-        background: var(--color-bg);
-        border-radius: 10px;
-        border: 1px solid var(--color-font-light);
-        overflow: hidden;
-    }
-
-    .custom-table {
-        width: 100%;
-        border-collapse: collapse;
-    }
-
-    .custom-table th, .custom-table td {
-        padding: 14px 20px;
-        border-bottom: 1px solid var(--color-font-light);
-        text-align: left;
-    }
 
     .btn-edit {
         padding: 6px 14px;
