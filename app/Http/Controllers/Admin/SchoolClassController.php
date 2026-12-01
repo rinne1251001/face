@@ -134,6 +134,8 @@ class SchoolClassController extends Controller
         $teachers = $schoolClass->teachers()->orderBy('name')->get(); // 受け持ちの教師（0人以上）
         $students = $schoolClass->students()->orderBy('name')->get(); // クラスの生徒（0人以上）
 
+        $schoolClass->loadCount('students');
+        
         return view('admin.classes.show', compact('schoolClass', 'classroom', 'academicYear', 'teachers', 'students'));
     }
     

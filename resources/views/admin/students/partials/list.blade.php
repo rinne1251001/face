@@ -27,7 +27,7 @@
                 @php $enrollment = $student->enrollmentFor($year); @endphp
                 <tr>
                     <td>{{ $student->student_number }}</td>
-                    <td>{{ $student->name }}</td>
+                    <td><a href="{{ route('admin.students.show', [$student, 'year' => $year->year]) }}">{{ $student->name }}</a></td>
                     <td>{{ $enrollment->grade }}年</td>
                     <td>{{ $enrollment->schoolClass?->name ?? '未定' }}</td>
                     <td>{{ $enrollment->attend_number ?? '未定' }}</td>
