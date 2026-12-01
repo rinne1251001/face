@@ -1,31 +1,5 @@
 @extends('layouts.app')
 @section('title', '学科')
-@push('styles')
-    <style>
-        .table-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        .table-container table {
-            border-collapse: collapse;
-            width: 100%;
-        }
-        .table-container th {
-            background-color: var(--color-main);
-            color: var(--color-bg);
-            border: 1px solid var(--color-bg);
-            padding-block: 7px;
-            padding-inline: 20px;
-        }
-        .table-container td {
-            border: 1px solid var(--color-main);
-            padding: 10px 20px;
-        }
-        .table-container table tbody tr:nth-child(even) {
-            background-color: color-mix(in srgb, var(--color-main), transparent 95%);
-        }
-    </style>
-@endpush
 @section('content')
 <main class="main">
     <div class="content-wrapper">
@@ -42,7 +16,7 @@
                 <tbody>
                     @forelse ($departments as $department)
                         <tr>
-                            <td>{{ $department->name }}</td>
+                            <td><a href="{{ route('admin.departments.show', $department) }}" class="department-name">{{ $department->name }}</a></td>
                             <td>{{ $department->years }}年</td>
                             <td>{{ $department->students_count }}人</td>
                             <td>

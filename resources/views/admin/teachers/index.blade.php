@@ -30,12 +30,6 @@
     .toolbar h2 { margin: 0; font-size: 16px; }
     .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .search-input { min-width: 220px; padding: 8px 12px; border: 1px solid var(--color-font-light); border-radius: 6px; font-size: 14px; }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; margin: 0; border-collapse: collapse; text-align: left; }
-    th,
-    td { padding: 12px 16px; border: 0; border-bottom: 1px solid var(--color-font-light); vertical-align: middle; }
-    th { background: var(--color-bg); color: var(--color-font-light); font-size: 14px; font-weight: 600; white-space: nowrap; }
-    td { color: var(--text-sub); font-size: 14px; }
     tbody tr:last-child td { border-bottom: 0; }
 
     .person { display: flex; align-items: center; gap: 10px; min-width: 150px; }
@@ -43,6 +37,8 @@
     .avatar--warm { background: var(--avatar-warm-bg); color: var(--avatar-warm-color); }
     .name,
     .subject { display: block; color: var(--color-font); font-weight: 700; }
+    .name a { color: inherit; text-decoration: none; }
+    .name a:hover { text-decoration: underline; }
     .subtext { display: block; margin-top: 3px; color: var(--color-font-light); font-size: 11px; }
     .tags,
     .actions { display: flex; flex-wrap: wrap; gap: 6px; white-space: nowrap; }
@@ -93,7 +89,7 @@
                 </form>
             </div>
 
-            <div class="table-wrap">
+            <div class="table-container">
                 <table>
                     <thead>
                         <tr><th>教師</th><th>ログインID</th><th>受け持ちクラス（{{ $year?->label }}）</th><th>担当授業（{{ $year?->label }}）</th><th>操作</th></tr>
@@ -101,7 +97,15 @@
                     <tbody>
                         @forelse ($teachers as $teacher)
                             <tr>
-                                <td><div class="person"><span class="avatar">{{ mb_substr($teacher->name, 0, 1) }}</span><span><span class="name">{{ $teacher->name }}</span><span class="subtext">{{ $teacher->can_login ? '教師アカウント' : 'ログイン不可' }}</span></span></div></td>
+                                <td>
+                                    <div class="person">
+                                        <span class="avatar">{{ mb_substr($teacher->name, 0, 1) }}</span>
+                                        <span>
+                                            <span class="name"><a href="{{ route('admin.teachers.show', $teacher) }}">{{ $teacher->name }}</a></span>
+                                            <span class="subtext">{{ $teacher->can_login ? '教師アカウント' : 'ログイン不可' }}</span>
+                                        </span>
+                                    </div>
+                                </td>
                                 <td>{{ $teacher->login_id }}</td>
                                 <td>
                                     <div class="tags">
@@ -121,6 +125,7 @@
                                 </td>
                                 <td>
                                     <div class="actions">
+                                        <a class="btn-action" href="{{ route('admin.teachers.show', [$teacher, 'year' => $year?->year]) }}">詳細</a>
                                         <a class="btn-action" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year?->year]) }}">編集</a>
                                         <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" onsubmit="return confirm('この教師を削除しますか？')">
                                             @csrf
@@ -130,7 +135,7 @@
                                     </div>
                                 </td>
                             </tr>
-                            @empty
+                        @empty
                             <tr><td colspan="5">{{ $q !== '' ? "「{$q}」に当てはまる教師はいません。" : '教師が登録されていません。' }}</td></tr>
                         @endforelse
                     </tbody>

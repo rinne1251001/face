@@ -1,6 +1,5 @@
 @extends('layouts.app')
 @section('title', $room->name)
-
 @section('content')
 <main class="main">
     <div class="content-wrapper">

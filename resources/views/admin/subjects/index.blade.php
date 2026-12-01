@@ -39,62 +39,11 @@
         box-shadow: 0 5px 20px var(--color-shadow);
     }
 
-    .subjects-card-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 22px 24px;
-        background: var(--color-sub);
-        border-bottom: 1px solid var(--color-border);
-    }
-
-    .subjects-card-title {
-        margin: 0;
-        font-size: 17px;
-        font-weight: 700;
-    }
 
     .subjects-count {
         color: var(--color-font-light);
         font-size: 13px;
         white-space: nowrap;
-    }
-
-    .subjects-table-wrapper {
-        width: 100%;
-        overflow-x: auto;
-    }
-
-    .subjects-table {
-        width: 100%;
-        border-collapse: collapse;
-        text-align: left;
-        font-size: 14px;
-    }
-
-    .subjects-table th {
-        padding: 16px 20px;
-        background: var(--color-bg-th);
-        color: var(--color-font-light);
-        font-size: 12px;
-        font-weight: 700;
-        white-space: nowrap;
-    }
-
-    .subjects-table td {
-        padding: 20px;
-        border-top: 1px solid var(--color-border-light);
-        vertical-align: middle;
-        line-height: 1.7;
-    }
-
-    .subjects-table tbody tr {
-        transition: background 0.2s;
-    }
-
-    .subjects-table tbody tr:hover {
-        background: var(--color-bg-tr-hover);
     }
 
     .subject-name {
@@ -209,9 +158,7 @@
             border-radius: 12px;
         }
 
-        .subjects-card-header {
-            padding: 18px 16px;
-        }
+
 
         .subjects-table {
             min-width: 760px;
@@ -248,13 +195,13 @@
 
         <section class="subjects-card" aria-label="授業一覧">
 
-            <div class="subjects-card-header">
-                <h2 class="subjects-card-title">登録済みの授業</h2>
+            <div>
+                <h2>登録済みの授業</h2>
                 <span class="subjects-count">全 {{ $subjects->count() }} 件</span>
             </div>
 
-            <div class="subjects-table-wrapper">
-                <table class="subjects-table">
+            <div class ="table-container">
+                <table>
                     <thead>
                         <tr>
                             <th scope="col">曜日</th>

@@ -1,34 +1,15 @@
 @extends('layouts.app')
 @section('title', '入校証一覧')
-@push('styles')
-    <style>
-        .table-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        table {
-            border-collapse: collapse;
-        }
-        th {
-            background-color: var(--color-main);
-            color: var(--color-bg);
-            border: 1px solid var(--color-bg);
-            padding-block: 7px;
-        }
-        td {
-            color: var(--color-main);
-            border: 1px solid var(--color-main);
-            padding: 10px 20px;
-        }
-    </style>
-@endpush
 
 @section('content')
 
     <main class="main">
         <div class="content-wrapper">
-            {{ $cards->count() }}件
-            <a href="{{ route('admin.cards.create') }}">入校証追加</a>
+            <div class="page-header">
+                <h1>入校証一覧</h1>
+                <a class="btn" href="{{ route('admin.cards.create') }}">入校証追加</a>
+            </div>
+            <p>{{ $cards->count() }}件</p>
 
             <div class="table-container">
                 <table>
