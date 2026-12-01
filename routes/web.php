@@ -54,7 +54,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         // 生徒
         Route::get('students/bulk', [Admin\StudentController::class, 'bulkCreate'])->name('students.bulk.create');
         Route::post('students/bulk', [Admin\StudentController::class, 'bulkStore'])->name('students.bulk.store');
-        Route::resource('students', Admin\StudentController::class)->except('show');
+        Route::resource('students', Admin\StudentController::class);
 
         // 顔写真
         Route::get('students/{student}/faces', [Admin\FaceSampleController::class, 'create'])->name('faces.create');

@@ -149,6 +149,11 @@ class StudentController extends Controller
             ->with('status', "{$student->name} さんを登録しました。顔写真は一覧の「顔を登録」から後で登録できます。");
     }
 
+
+        public function show(Student $student): View
+    {
+        return view('admin.students.show', compact('student'));
+    }
     // 一斉追加の画面
     public function bulkCreate(Request $request): View
     {
