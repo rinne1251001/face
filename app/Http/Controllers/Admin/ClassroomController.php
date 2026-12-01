@@ -103,12 +103,23 @@ class ClassroomController extends Controller
     public function show(Classroom $room): View
     {
         return view('admin.rooms.show', compact('room'));
+
     }
 
     // 編集画面
     public function edit(Classroom $room): View
     {
+        $yearId = AcademicYear::currentOrNewest()?->id;
+
+        $room->load([
+            'camera',
+            'schoolClasses' => fn ($query) => $query
+                ->where('academic_year_id', $yearId)
+                ->orderBy('name'),
+        ]);
+        
         return view('admin.rooms.form', compact('room'));
+
     }
     // 編集保存処理
     public function update(Request $request, Classroom $room): RedirectResponse
