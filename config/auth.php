@@ -2,6 +2,7 @@
 
 use App\Models\Admin;
 use App\Models\Teacher;
+use App\Models\Camera;
 
 return [
 
@@ -41,6 +42,10 @@ return [
             'driver' => 'session',
             'provider' => 'teachers',
         ],
+        'camera' => [
+            'driver' => 'session',
+            'provider' => 'cameras',
+        ],
     ],
 
     /*
@@ -57,6 +62,10 @@ return [
         'teachers' => [
             'driver' => 'eloquent',
             'model' => Teacher::class,
+        ],
+        'cameras' => [
+            'driver' => 'eloquent',
+            'model' => Camera::class,
         ],
     ],
 

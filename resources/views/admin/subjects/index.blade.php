@@ -1,4 +1,4 @@
-@extends('layouts.test')
+@extends('layouts.app')
 @section('title', '授業一覧')
 @push('styles')
 <style>
@@ -271,7 +271,8 @@
                             <tr>
                                 <td>{{ $subject->start_date?->format('n月j日') }} - {{ $subject->end_date?->format('n月j日') }}</td>
                                 <td><span class="schedule-label">{{ $subject->schedule_label }}</span></td>
-                                <td><span class="subject-name">{{ $subject->name }}</span></td>
+                                <td><a href="{{ route('admin.subjects.show', $subject) }}" class="subject-name">{{ $subject->name }}</a>
+                                </td>
                                 <td>{{ $subject->schoolClasses->pluck('name')->implode('・') ?: '—' }}</td>
                                 <td><span class="student-count">{{ $subject->students_count }}人</span></td>
                                 <td>

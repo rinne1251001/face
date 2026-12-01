@@ -25,6 +25,8 @@ class CheckinController extends Controller
     private const IDM_MESSAGES = [
         'idm.required' => '入校証を読み取れませんでした。もう一度かざしてください。',
         'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
+        // 今日この時限にこの授業がない（祝日・休校・日曜・授業の期間の外・過去の年度の授業・全クラスが授業変更でやめた時限）
+        'period.in' => '今日のこの時限に、この授業はありません。出席は記録できません。',
     ];
 
     // 受付の画面（カメラと、入校証リーダー）
@@ -69,7 +71,7 @@ class CheckinController extends Controller
         $validated = $request->validate([
             'idm' => ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             // 何限の出席か（受付画面の URL の ?period= で送られてくる）
-            'period' => ['required', 'integer', Rule::in($subject->periodsFor(today()))],
+            'period' => ['required', 'integer', Rule::in($subject->periodsOn(today()))],
         ], self::IDM_MESSAGES);
 
         $period = $request->integer('period');
@@ -147,7 +149,7 @@ class CheckinController extends Controller
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
             'embedding' => ['required', 'array'],
             // 何限の出席か（受付画面の URL の ?period= で送られてくる）
-            'period' => ['required', 'integer', Rule::in($subject->periodsFor(today()))],
+            'period' => ['required', 'integer', Rule::in($subject->periodsOn(today()))],
             // かざした入校証の IDm（入校証を使わない受付のときは送られてこない）
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
         ], ['model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。'] + self::IDM_MESSAGES);

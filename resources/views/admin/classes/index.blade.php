@@ -1,4 +1,4 @@
-@extends('layouts.test')
+@extends('layouts.app')
 @section('title', 'クラス一覧')
 @push('styles')
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
@@ -91,6 +91,7 @@
 
     .class-search-container {
         display: flex;
+        flex-wrap: wrap; /* スマホの幅では、絞り込みの欄を次の行に回す（横にはみ出さないように） */
         gap: 5px;
         color: var(--color-main);
     }
@@ -137,7 +138,7 @@
         @include('admin.partials.year-switch', ['year' => $year])
         @include('admin.partials.year-lock-notice', ['year' => $year])
 
-                {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+        {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
         <form class="class-search-container" method="GET" action="{{ route('admin.classes.index') }}" role="search">
             <div style="display: flex;">
                 <input type="search" name="q" value="{{ $q }}" placeholder="クラス名・教師名で検索" aria-label="クラスを検索">

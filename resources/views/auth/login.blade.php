@@ -1,5 +1,5 @@
 {{-- 管理者・教師で共通のログイン画面（$title と $action はコントローラーから渡す） --}}
-@extends('layouts.test')
+@extends('layouts.app')
 @section('title', $title)
 
 @section('content')
@@ -14,7 +14,9 @@
         @error('login_id')<p class="error">{{ $message }}</p>@enderror
         <button>ログイン</button>
         </form>
-        <p><a href="{{ $otherLink['url'] }}">{{ $otherLink['label'] }}</a></p>
+        @if (request()->routeIs('admin.*') || request()->routeIs('teacher.*'))
+            <p><a href="{{ $otherLink['url'] }}">{{ $otherLink['label'] }}</a></p>
+        @endif
     </div>
 </main>
 @endsection

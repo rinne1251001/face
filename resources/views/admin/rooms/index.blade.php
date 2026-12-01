@@ -1,4 +1,4 @@
-@extends('layouts.test')
+@extends('layouts.app')
 @section('title', '教室一覧')
 @push('styles')
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
@@ -19,7 +19,7 @@
             padding-inline: 20px;
         }
         .table-container td {
-            color: var(--color-main);
+            color: var(--color-black);
             border: 1px solid var(--color-main);
             padding: 10px 20px;
         }
@@ -48,6 +48,7 @@
 
         .room-search-container {
             display: flex;
+            flex-wrap: wrap; /* スマホの幅では、絞り込みの欄を次の行に回す（横にはみ出さないように） */
             gap: 5px;
             color: var(--color-main);
         }
@@ -89,6 +90,7 @@
                 <h1>教室一覧</h1>
                 <div>
                     <a class="btn" href="{{ route('admin.rooms.create') }}">教室追加</a>
+                    <a class="btn" href="{{ route('admin.cameras.index') }}">カメラ確認</a>
                 </div>
                 
             </div>

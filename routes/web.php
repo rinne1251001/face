@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin;
 use App\Http\Controllers\Teacher;
+use App\Http\Controllers\Camera;
 use App\Http\Controllers\TestController;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use Illuminate\Support\Facades\Route;
@@ -62,13 +63,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::delete('face-samples/{faceSample}', [Admin\FaceSampleController::class, 'destroy'])->name('faces.destroy');
 
         // クラス・授業・教室・教師・学科
-        Route::resource('classes', Admin\SchoolClassController::class)
-            ->except('show')
-            ->parameters(['classes' => 'schoolClass']);
-        Route::resource('subjects', Admin\SubjectController::class)->except('show');
+        Route::resource('classes', Admin\SchoolClassController::class)->parameters(['classes' => 'schoolClass']);
+        Route::resource('subjects', Admin\SubjectController::class);
         Route::resource('rooms', Admin\ClassroomController::class);
         Route::resource('teachers', Admin\TeacherController::class)->except('show');
         Route::resource('departments', Admin\DepartmentController::class)->except('show');  // 修業年限は、年度更新の卒業の判定に使う
+        Route::resource('cameras', Admin\CameraController::class);
 
         // 時間割（祝日は自動。休校・振替・変則授業はここで登録する）
         Route::get('schedules', [Admin\ScheduleController::class, 'index'])->name('schedules.index');
@@ -89,10 +89,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('match/logs', [Admin\FaceMatchController::class, 'logs'])->name('match.logs');      // 照合ログの表の中身
         Route::post('match/log', [Admin\FaceMatchController::class, 'toggleLog'])->name('match.log');  // ログを取る／取らないの切り替え
 
+        // cards/match は、resource の cards/{card} より先に書く（後に書くと「match」が入校証のIDとして扱われ、404 になる）
         Route::get('cards/match', [Admin\CardMatchController::class, 'show'])->name('cards.match.show');
         Route::post('cards/match', [Admin\CardMatchController::class, 'touch'])->name('cards.match.touch')->middleware('throttle:card-match');
         Route::post('cards/match/students', [Admin\CardMatchController::class, 'students'])->name('cards.match.students')->middleware('throttle:card-match');
         Route::post('cards/match/link', [Admin\CardMatchController::class, 'link'])->name('cards.match.link')->middleware('throttle:card-match');
+        Route::resource('cards', Admin\StudentCardController::class);
 
         // 年度（一覧と年度更新）
         Route::get('years', [Admin\AcademicYearController::class, 'index'])->name('years.index');
@@ -121,10 +123,10 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::get('/', [Teacher\DashboardController::class, 'index'])->name('dashboard');
         Route::post('logout', [Teacher\LoginController::class, 'logout'])->name('logout');
 
-        // 担当授業の出席一覧と手動登録
-        Route::get('subjects/{subject}', [Teacher\AttendanceController::class, 'show'])->name('subjects.show');
-        Route::put('subjects/{subject}/students/{student}/attendance', [Teacher\AttendanceController::class, 'update'])
-            ->name('attendances.update');
+        // 担当授業：詳細・出席一覧と、表からの出欠の変更
+        Route::get('subjects/{subject}', [Teacher\SubjectController::class, 'show'])->name('subjects.show');
+        Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
+        Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
 
         // 出席受付（入校証をかざす → 顔認証）
         Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])->name('checkin.show');
@@ -152,5 +154,25 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::get('analyses/class/{class}', [Teacher\AnalysisController::class, 'showClass'])->name('analyses.class');
         Route::get('analyses/student/{student}', [Teacher\AnalysisController::class, 'showStudent'])->name('analyses.student');
         Route::get('analyses/subject/{subject}', [Teacher\AnalysisController::class, 'showSubject'])->name('analyses.subject');
+    });
+});
+
+
+/*
+|--------------------------------------------------------------------------
+| カメラ（/camera/...）
+|--------------------------------------------------------------------------
+| ルート名はすべて camera. で始まる（例：camera.dashboard）
+*/
+Route::prefix('camera')->name('camera.')->group(function () {
+    Route::middleware('guest:camera')->group(function () {
+        Route::get('login', [Camera\LoginController::class, 'show'])->name('login');
+        Route::post('login', [Camera\LoginController::class, 'login'])->middleware('throttle:login');
+    });
+
+    // EnsureCameraCanLogin … 「ログインできない」設定になったカメラは、ログイン中でもログアウトさせる
+    Route::middleware('auth:admin')->group(function () {
+        Route::get('/', [Camera\MatchController::class, 'index'])->name('match');
+        Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');
     });
 });
