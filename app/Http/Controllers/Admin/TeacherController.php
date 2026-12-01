@@ -30,7 +30,8 @@ class TeacherController extends Controller
             return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
         }
         $year = $this->findYear($request); // 受け持ち・担当を表示する年度（年度がまだなければ null）
-        $yearId = $year?->id;
+        abort_if($year === null, 404, '年度が見つかりません。'); // ?year= に、ない年度が指定されたとき
+        $yearId = $year->id;
 
         // 検索の文字（空のときや、URL をいじって文字以外が送られてきたときは絞り込まない）
         $input = $request->query('q');

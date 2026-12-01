@@ -12,125 +12,222 @@ use App\Services\SchoolCalendar;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
-// 担当授業の出席一覧と、教師による手動での出席登録
+// 担当授業の出席一覧と、教師による手動での出席登録（表の select で変えて「反映」）
 class AttendanceController extends Controller
 {
     use UsesAcademicYear; // ensureEditable()（読み取り専用の年度の出席は変更させない）
 
+    // 表の選択肢の順（未記録の「none」は先頭に別で出す。担任のクラスの表と同じ順）
+    private const STATUS_ORDER = ['present', 'absent', 'excused', 'late'];
+
     // 授業の出席一覧（?date=2026-10-05 で日付を指定。省略すると今日）
-    public function show(Request $request, Subject $subject, SchoolCalendar $calendar): View
+    //   その日のこの授業の時限を、すべて列に並べる（3〜5限の授業なら 3限・4限・5限 の3列）
+    public function attendance(Request $request, Subject $subject, SchoolCalendar $calendar): View
     {
         $teacher = $request->user('teacher');
         abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
 
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
         $date = Carbon::parse($request->query('date', today()->toDateString()));
-        $period = $subject->periodOrFirst($request->query('period'), $date);
-
         $year = $subject->academicYear; // 生徒のクラスは、この授業の年度の在籍で決まる
+
+        $view = [
+            'subject' => $subject,
+            'date' => $date,
+            'isToday' => $date->isToday(),
+            'dayNote' => $calendar->dayNote($date),
+            'dayLabel' => Subject::DAYS[$date->dayOfWeekIso],
+            // 「前の授業」「次の授業」で移る日（この授業がある、いちばん近い日。なければ null）
+            'prevLessonDate' => $this->nearestLessonDate($subject, $date, -1, $calendar),
+            'nextLessonDate' => $this->nearestLessonDate($subject, $date, 1, $calendar),
+        ];
+
+        // その日にこの授業がない（祝日・休校・曜日違い・期間の外）ときは、日付の切り替えと注意だけを出す
+        if ($subject->periodsOn($date) === []) {
+            return view('teacher.subjects.attendance', $view + ['hasLesson' => false]);
+        }
+
+        ['students' => $students, 'periods' => $periods, 'takes' => $takes] = $this->rosterFor($subject, $date);
+
+        // 「生徒ID-時限」 => 出席記録
+        $attendances = $subject->attendances()
+            ->with('teacher')
+            ->where('date', $date->toDateString())
+            ->whereIn('period', $periods)
+            ->get()
+            ->keyBy(fn (Attendance $attendance) => "{$attendance->student_id}-{$attendance->period}");
+
+        // 時限ごとの、受付時間と人数
+        //   記録がない生徒を「欠席」として扱うのは、受付が終わったコマで、記録が1件以上あるとき
+        //   （記録が1件もないコマは、受付をしていない（休講・まだ出欠を取っていない）とみなして「未記録」のまま。分析の数え方と同じ）
+        $summaries = [];
+        foreach ($periods as $period) {
+            $window = CheckinWindow::for($date, $period);
+            $records = $attendances->where('period', $period);
+            $absentIfMissing = $records->isNotEmpty() && $window->hasClosed(now());
+
+            // 人数は、この時限を受ける生徒で数える（記録がない生徒は、欠席か未記録）
+            $taking = $students->filter(fn (Student $student) => $takes[$student->id][$period]);
+            $missing = $taking->reject(fn (Student $student) => $attendances->has("{$student->id}-{$period}"))->count();
+            $counts = collect(Attendance::STATUSES)->map(fn ($label, $status) => $records->where('status', $status)->count())->all();
+            $counts['absent'] += $absentIfMissing ? $missing : 0;
+            $counts['none'] = $absentIfMissing ? 0 : $missing;
+
+            $summaries[$period] = [
+                'window' => $window,                   // 受付時間（画面に表示する）
+                'absentIfMissing' => $absentIfMissing, // 記録がない生徒を「欠席（記録なし）」と表示する
+                'counts' => $counts,
+                'taking' => $taking->count(),          // この時限を受ける生徒の数
+            ];
+        }
+
+        return view('teacher.subjects.attendance', $view + [
+            'hasLesson' => true,
+            'year' => $year,
+            'periods' => $periods,
+            'students' => $students,
+            'takes' => $takes, // [生徒ID][時限] => その時限を受けるか（授業変更で受けないクラスの生徒は false）
+            'attendances' => $attendances,
+            'summaries' => $summaries,
+            // 出欠を変更できないときの理由（null なら変更できる）
+            'lockReason' => match (true) {
+                $date->isFuture() => '未来の日付は表示のみです（出席は登録できません）。',
+                ! $year->isEditable() => "{$year->label}は読み取り専用のため、表示のみです（出席は変更できません）。",
+                default => null,
+            },
+            // 表の選択肢（値 => 表示）。未記録（none）の表示は、時限ごとに画面で決める
+            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => Attendance::STATUSES[$key], self::STATUS_ORDER)),
+            // 今日なら「出席を取る」の時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
+            'checkinPeriod' => collect($periods)->first(fn (int $period) => ! $summaries[$period]['window']->hasClosed(now())) ?? collect($periods)->last(),
+        ]);
+    }
+
+    // 表から出欠をまとめて変更する（変更したセルだけが送られてくる）
+    //   statuses[生徒ID][時限] = present / absent / excused / late、または none（記録を消して未記録に戻す）
+    public function update(Request $request, Subject $subject): RedirectResponse
+    {
+        $teacher = $request->user('teacher');
+        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
+        $this->ensureEditable($subject->academicYear); // 読み取り専用の年度の出席は変更させない
+
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'statuses' => ['nullable', 'array'],
+            'statuses.*' => ['array'],
+            'statuses.*.*' => ['required', Rule::in([...array_keys(Attendance::STATUSES), 'none'])],
+        ], [
+            'date.before_or_equal' => '未来の日付の出席は、まだ登録できません。',
+            'statuses.*.*.in' => '出欠の選び方が正しくありません。',
+        ]);
+        $date = Carbon::parse($data['date']);
+
+        // 変更してよいセル：この日の表に出ているもの（受講生 × その日の時限。授業変更でその時限を受けないクラスの生徒は除く）
+        ['students' => $students, 'periods' => $periods, 'takes' => $takes] = $this->rosterFor($subject, $date);
+        $changes = [];
+        foreach ($data['statuses'] ?? [] as $studentId => $byPeriod) {
+            foreach ($byPeriod as $period => $status) {
+                if (! ($takes[$studentId][$period] ?? false)) {
+                    throw ValidationException::withMessages([
+                        'statuses' => 'この日の表にない生徒・時限が含まれていたため、反映しませんでした。表が変わっています。確認してから、もう一度反映してください。',
+                    ]);
+                }
+                $changes[] = [(int) $studentId, (int) $period, (string) $status];
+            }
+        }
+
+        // 今の記録と違うものだけを書き換える（同じなら何もしない。顔認証の記録もそのまま残る）
+        $count = DB::transaction(function () use ($changes, $subject, $date, $teacher) {
+            $count = 0;
+            foreach ($changes as [$studentId, $period, $status]) {
+                $keys = ['student_id' => $studentId, 'subject_id' => $subject->id, 'date' => $date->toDateString(), 'period' => $period];
+                $current = Attendance::where($keys)->first();
+
+                if ($status === 'none') {
+                    if ($current !== null) {
+                        $current->delete();
+                        $count++;
+                    }
+                } elseif ($current?->status !== $status) {
+                    // あれば更新、なければ作成。顔認証の記録を変更した場合も「手動」になる（照合の記録 match_log_id は残る）
+                    Attendance::updateOrCreate($keys, ['status' => $status, 'method' => 'manual', 'teacher_id' => $teacher->id]);
+                    $count++;
+                }
+            }
+
+            return $count;
+        });
+
+        return redirect()
+            ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()])
+            ->with('status', $count > 0 ? "出欠を{$count}件変更しました。" : '変更はありませんでした。');
+    }
+
+    // $date より前（$step = -1）か後（$step = 1）で、この授業がある、いちばん近い日（なければ null）
+    //   祝日・休校・振替・変則授業・クラスの授業変更も反映する（periodsOn と同じ）
+    //   探すのは、この授業の年度の中だけ（授業の期間の外でも、振替や授業変更で授業がある日があるため、年度の期間で探す）
+    private function nearestLessonDate(Subject $subject, Carbon $date, int $step, SchoolCalendar $calendar): ?Carbon
+    {
+        $year = $subject->academicYear;
+        $calendar->preload($year->start_date, $year->end_date); // 1日ずつ SQL を出さないように、年度の休校・振替などをまとめて読み込む
+
+        // 年度の外の日を見ているときは、年度の端から探し始める
+        $day = $date->copy()->addDays($step);
+        if ($step > 0 && $day->lt($year->start_date)) {
+            $day = Carbon::instance($year->start_date);
+        }
+        if ($step < 0 && $day->gt($year->end_date)) {
+            $day = Carbon::instance($year->end_date);
+        }
+
+        for (; $day->between($year->start_date, $year->end_date); $day->addDays($step)) {
+            if ($subject->periodsOn($day) !== []) {
+                return $day;
+            }
+        }
+
+        return null;
+    }
+
+    // その日の表の生徒と時限（画面の表示と、変更してよいセルの確認の両方で使う）
+    //   students … 受講生（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）。その日の時限を1つも受けない生徒は出さない
+    //   periods  … その日のこの授業の時限（授業がなければ空）
+    //   takes    … [生徒ID][時限] => その時限を受けるか（授業変更で、その時限にこの授業を受けないクラスの生徒は false）
+    /** @return array{students: Collection<int, Student>, periods: array<int, int>, takes: array<int, array<int, bool>>} */
+    private function rosterFor(Subject $subject, Carbon $date): array
+    {
+        $year = $subject->academicYear;
+        $periods = $subject->periodsOn($date);
 
         $students = $subject->students()
             // この授業の年度の在籍（クラス）も一緒に読み込む。$student->enrollmentFor($year) で使う
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
             ->get()
-            // クラス名の順 → 学籍番号の順（クラスが未定の生徒は最後）
             ->sortBy(fn (Student $student) => [
                 $student->enrollmentFor($year)?->schoolClass?->name ?? "\u{FFFF}",
                 $student->student_number,
             ])
             ->values();
 
-        // クラスの授業変更で、この時限にこの授業を受けないクラスの生徒は出さない
-        // （この日に授業がないときは、手動で記録できるように全員を出す。クラスが未定の生徒も出す）
-        $classIds = $subject->classIdsOn($date, $period);
-        if ($subject->periodsOn($date) !== [] && $classIds !== []) {
-            $students = $students->filter(function (Student $student) use ($year, $classIds) {
-                $classId = $student->enrollmentFor($year)?->school_class_id;
-
-                return $classId === null || in_array($classId, $classIds, true);
-            })->values();
+        // 時限ごとに、この授業を受けるクラス（空なら、クラスで分けない＝全員が受ける。クラスが未定の生徒はいつも受ける）
+        $classIds = [];
+        foreach ($periods as $period) {
+            $classIds[$period] = $subject->classIdsOn($date, $period);
         }
-
-        // 生徒ID => 出席記録
-        $attendances = $subject->attendances()
-            ->with('teacher')
-            ->where('date', $date->toDateString())
-            ->where('period', $period)
-            ->get()
-            ->keyBy('student_id');
-
-        // 記録がない生徒を「欠席」として扱うか
-        //   受付が終わったコマで、顔認証をしなかった生徒は欠席。ただし記録が1件もないコマは、
-        //   受付をしていない（休講・まだ出欠を取っていない）とみなして「未記録」のままにする（分析の数え方と同じ）
-        $absentIfMissing = $attendances->isNotEmpty() && CheckinWindow::for($date, $period)->hasClosed(now());
-
-        // 状態ごとの人数（表に出している生徒で数える。記録がない生徒は、欠席か未記録）
-        $missing = $students->reject(fn (Student $student) => $attendances->has($student->id))->count();
-        $counts = collect(Attendance::STATUSES)->map(fn ($label, $status) => $attendances->where('status', $status)->count())->all();
-        $counts['absent'] += $absentIfMissing ? $missing : 0;
-        $counts['none'] = $absentIfMissing ? 0 : $missing;
-
-        return view('teacher.subjects.show', [
-            'subject' => $subject,
-            'date' => $date,
-            'period' => $period,
-            'periods' => $subject->periodsFor($date), // 切り替えられる時限
-            'isToday' => $date->isToday(),
-            'isFuture' => $date->isFuture(),
-            // 読み取り専用の年度（過去の年度）の授業は、表示だけにする
-            'readOnly' => ! $year->isEditable(),
-            'year' => $year,
-            // その日にこの授業がない（祝日・休校・曜日違い）とき、画面に注意を出す
-            'wrongDay' => $subject->periodsOn($date) === [],
-            'dayNote' => $calendar->dayNote($date),
-            'dayLabel' => Subject::DAYS[$date->dayOfWeekIso],
-            'students' => $students,
-            'attendances' => $attendances,
-            'counts' => $counts,
-            'absentIfMissing' => $absentIfMissing,
-            'window' => CheckinWindow::for($date, $period), // 受付時間（画面に表示する）
-        ]);
-    }
-
-    // 1人分の出席を手動で登録・変更・取り消しする
-    public function update(Request $request, Subject $subject, Student $student): RedirectResponse
-    {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
-        abort_unless($subject->students()->whereKey($student->id)->exists(), 404, 'この授業の受講者ではありません。');
-        $this->ensureEditable($subject->academicYear); // 読み取り専用の年度の出席は変更させない
-
-        $data = $request->validate([
-            'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
-            // none は「未記録に戻す」
-            'status' => ['required', Rule::in([...array_keys(Attendance::STATUSES), 'none'])],
-        ]);
-
-        // 時限は、日付が決まってから「その日の時限か」をチェックする
-        $data += $request->validate([
-            'period' => ['required', 'integer', Rule::in($subject->periodsFor(Carbon::parse($data['date'])))],
-        ]);
-
-        $keys = ['student_id' => $student->id, 'subject_id' => $subject->id, 'date' => $data['date'], 'period' => (int) $data['period']];
-
-        if ($data['status'] === 'none') {
-            Attendance::where($keys)->delete();
-            $message = "{$student->name} さんの{$data['period']}限の記録を取り消しました。";
-        } else {
-            // あれば更新、なければ作成。顔認証の記録を変更した場合も「手動」になる（照合の記録 match_log_id は残る）
-            Attendance::updateOrCreate($keys, [
-                'status' => $data['status'],
-                'method' => 'manual',
-                'teacher_id' => $teacher->id,
-            ]);
-            $message = "{$student->name} さんの{$data['period']}限を「".Attendance::STATUSES[$data['status']].'」にしました。';
+        $takes = [];
+        foreach ($students as $student) {
+            $classId = $student->enrollmentFor($year)?->school_class_id;
+            foreach ($periods as $period) {
+                $takes[$student->id][$period] = $classId === null || $classIds[$period] === [] || in_array($classId, $classIds[$period], true);
+            }
         }
+        $students = $students->filter(fn (Student $student) => in_array(true, $takes[$student->id] ?? [], true))->values();
 
-        return redirect()
-            ->route('teacher.subjects.show', ['subject' => $subject, 'date' => $data['date'], 'period' => $data['period']])
-            ->with('status', $message);
+        return ['students' => $students, 'periods' => $periods, 'takes' => $takes];
     }
 }

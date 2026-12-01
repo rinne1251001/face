@@ -222,10 +222,11 @@ class StudentController extends Controller
             $classId = (int) ($row['school_class_id'] ?? 0);
             $line = $i + 1;
             $rules["students.{$i}.attend_number"] = [
-                'nullable', 'string', 'max:20',
+                'nullable', 'string', 'regex:/^[1-9][0-9]{0,2}$/', // 1〜999 の数字（「09」と「9」が別の番号にならないように、先頭の 0 は不可）
                 Rule::prohibitedIf($classId === 0), // クラスが未定なら、出席番号も入れられない
                 Rule::unique('enrollments', 'attend_number')->where('school_class_id', $classId),
             ];
+            $messages["students.{$i}.attend_number.regex"] = "{$line}行目の出席番号は、1〜999 の数字で入力してください。";
             $messages["students.{$i}.attend_number.prohibited"] = "{$line}行目の出席番号は、クラスを選んでから入力してください。";
             $messages["students.{$i}.attend_number.unique"] = "{$line}行目の出席番号「:input」の生徒は、そのクラスに既にいます。";
             $attributes["students.{$i}.attend_number"] = "{$line}行目の出席番号";
@@ -237,7 +238,9 @@ class StudentController extends Controller
         $validator->after(function ($validator) use ($rows) {
             $seen = []; // 「クラスID|出席番号」 => 最初に出てきた行の番号
             foreach ($rows as $i => $row) {
-                if (blank($row['school_class_id'] ?? null) || blank($row['attend_number'] ?? null)) {
+                // 空の行と、文字・数字でない値（配列など。上のルールでエラーになる）は飛ばす
+                if (! is_scalar($row['school_class_id'] ?? null) || ! is_scalar($row['attend_number'] ?? null)
+                    || blank($row['school_class_id']) || blank($row['attend_number'])) {
                     continue;
                 }
                 $key = $row['school_class_id'].'|'.$row['attend_number'];
@@ -417,7 +420,7 @@ class StudentController extends Controller
             'school_class_id' => ['nullable', 'integer', Rule::exists('school_classes', 'id')->where('academic_year_id', $year->id)],
             // 出席番号も未定でもよい。入れるなら、同じクラスの中で重複しない（クラスが未定なら入れられない）
             'attend_number'   => [
-                'nullable', 'string', 'max:20',
+                'nullable', 'string', 'regex:/^[1-9][0-9]{0,2}$/', // 1〜999 の数字（「09」と「9」が別の番号にならないように、先頭の 0 は不可）
                 Rule::prohibitedIf($classId === 0),
                 Rule::unique('enrollments')->where('school_class_id', $classId)->ignore($enrollment),
             ],
@@ -426,6 +429,7 @@ class StudentController extends Controller
         ], [
             'grade.between'            => '学年は、学科の修業年限（:max年）までで選んでください。',
             'attend_number.prohibited' => '出席番号は、クラスを選んでから入力してください。',
+            'attend_number.regex'      => '出席番号は、1〜999 の数字で入力してください。',
             'attend_number.unique'     => 'このクラスには、出席番号「:input」の生徒が既にいます。',
         ], [
             'department_id'   => '学科',

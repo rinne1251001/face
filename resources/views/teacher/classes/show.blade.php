@@ -111,7 +111,7 @@
                                 @foreach ($columns as ['subject' => $subject, 'period' => $period])
                                     <th>
                                         @if (in_array($subject->id, $mySubjectIds, true))
-                                            <a href="{{ route('teacher.subjects.show', ['subject' => $subject, 'date' => $date->toDateString(), 'period' => $period]) }}">{{ $subject->name }}</a>
+                                            <a href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()]) }}">{{ $subject->name }}</a>
                                         @else
                                             {{ $subject->name }}
                                         @endif

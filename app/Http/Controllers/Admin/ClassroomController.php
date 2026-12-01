@@ -121,6 +121,11 @@ class ClassroomController extends Controller
     // 削除処理
     public function destroy(Classroom $room): RedirectResponse
     {
+        // カメラがある教室は削除しない（削除すると、カメラの登録も一緒に消えてしまうため）
+        if ($room->camera()->exists()) {
+            return back()->with('error', "「{$room->name}」にはカメラが登録されているため削除できません。先にカメラを削除するか、別の教室に移してください。");
+        }
+
         $room->delete();
 
         return redirect()->route('admin.rooms.index')->with('status', '教室を削除しました。');

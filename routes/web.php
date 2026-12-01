@@ -89,11 +89,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('match/logs', [Admin\FaceMatchController::class, 'logs'])->name('match.logs');      // 照合ログの表の中身
         Route::post('match/log', [Admin\FaceMatchController::class, 'toggleLog'])->name('match.log');  // ログを取る／取らないの切り替え
 
-        Route::resource('cards', Admin\StudentCardController::class);
+        // cards/match は、resource の cards/{card} より先に書く（後に書くと「match」が入校証のIDとして扱われ、404 になる）
         Route::get('cards/match', [Admin\CardMatchController::class, 'show'])->name('cards.match.show');
         Route::post('cards/match', [Admin\CardMatchController::class, 'touch'])->name('cards.match.touch')->middleware('throttle:card-match');
         Route::post('cards/match/students', [Admin\CardMatchController::class, 'students'])->name('cards.match.students')->middleware('throttle:card-match');
         Route::post('cards/match/link', [Admin\CardMatchController::class, 'link'])->name('cards.match.link')->middleware('throttle:card-match');
+        Route::resource('cards', Admin\StudentCardController::class);
 
         // 年度（一覧と年度更新）
         Route::get('years', [Admin\AcademicYearController::class, 'index'])->name('years.index');
@@ -122,10 +123,10 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::get('/', [Teacher\DashboardController::class, 'index'])->name('dashboard');
         Route::post('logout', [Teacher\LoginController::class, 'logout'])->name('logout');
 
-        // 担当授業の出席一覧と手動登録
-        Route::get('subjects/{subject}', [Teacher\AttendanceController::class, 'show'])->name('subjects.show');
-        Route::put('subjects/{subject}/students/{student}/attendance', [Teacher\AttendanceController::class, 'update'])
-            ->name('attendances.update');
+        // 担当授業：詳細・出席一覧と、表からの出欠の変更
+        Route::get('subjects/{subject}', [Teacher\SubjectController::class, 'show'])->name('subjects.show');
+        Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
+        Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
 
         // 出席受付（入校証をかざす → 顔認証）
         Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])->name('checkin.show');
@@ -159,7 +160,7 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
 
 /*
 |--------------------------------------------------------------------------
-| 教師（/camera/...）
+| カメラ（/camera/...）
 |--------------------------------------------------------------------------
 | ルート名はすべて camera. で始まる（例：camera.dashboard）
 */

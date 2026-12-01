@@ -1,12 +1,162 @@
 @extends('layouts.app')
 @section('title', '教師ホーム')
 
+@push('styles')
+    <style>
+        .calendar-container {
+            width: 100%;
+        }
+
+        .week-container {
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding-block: 10px;
+        }
+
+        .week-container > a {
+            color: var(--color-main);
+        }
+
+        .week-container > a:hover {
+            color: var(--color-accent);
+        }
+
+        .week-container > div {
+            font-size: 1.4em;
+            font-weight: bold;
+            color: var(--color-main);
+        }
+
+        .calendar {
+            overflow-x: auto;
+            max-width: 100%;
+        }
+
+        .calendar table {
+            display: inline-grid;
+            /* 日の数は週によって5〜7日（土日は授業があるときだけ）なので、表の --days から受け取る */
+            grid-template-columns: auto repeat(var(--days, 5), 1fr);
+            border-top: 1px solid var(--color-main);
+            border-left: 1px solid var(--color-main);
+            width: 100%;
+            min-width: 0;
+        }
+
+        .calendar thead,
+        .calendar tbody,
+        .calendar tr {
+            display: contents;
+        }
+
+        .calendar th,
+        .calendar td {
+            padding: 10px;
+            border-right: 1px solid var(--color-main);
+            border-bottom: 1px solid var(--color-main);
+            text-align: center;
+            white-space: nowrap;
+        }
+
+        .calendar th {
+            color: var(--color-bg);
+            background-color: var(--color-main);
+        }
+
+        .calendar th:first-child {
+            width: 3em;
+        }
+
+        .calendar td {
+            font-size: 0.9em;
+        }
+
+        .calendar td div + div {
+            margin-top: 5px;
+        }
+
+        /* 祝日・休校など、毎週の授業がない日 */
+        .calendar .off {
+            background-color: var(--color-sub);
+        }
+
+        /* 変則授業（管理者のスケジュールと同じ） */
+        .calendar .special {
+            color: var(--color-accent);
+            font-weight: bold;
+        }
+
+        .calendar th small {
+            display: block;
+            font-size: 0.75em;
+            font-weight: normal;
+        }
+
+        .teacher-card {
+            margin-bottom: 20px;
+        }
+
+        .teacher-card h2 {
+            margin: 0 0 10px;
+        }
+
+        .teacher-empty {
+            margin: 0;
+            padding: 16px;
+            border: 1px solid var(--color-font-light);
+            border-radius: 8px;
+            background: var(--color-bg);
+        }
+
+        .teacher-table-wrapper {
+            overflow-x: auto;
+            border: 1px solid var(--color-font-light);
+            border-radius: 8px;
+            background: var(--color-bg);
+        }
+
+        .teacher-table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 14px;
+        }
+
+        .teacher-table th {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--color-font-light);
+            background: var(--color-bg);
+            color: var(--color-font-light);
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .teacher-table td {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--color-bg);
+            vertical-align: middle;
+        }
+
+        .teacher-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .teacher-table tr:hover {
+            background: var(--color-bg);
+        }
+    </style>
+@endpush
+
 @section('content')
 <main class="main">
     <div class="content-wrapper">
-        <div class="page-header">
-            <h1>{{ $today->format('Y年n月j日') }}（{{ $todayLabel }}）</h1>
+        {{-- id … 週を移ったあと、ここに戻ってくる（ページの上に戻らないように） --}}
+        <div class="page-header" id="my-subjects">
+            <h1>担当授業</h1>
         </div>
+
+        {{-- 自分が担当する授業の週のカレンダー（◀ ▶ で週を移る） --}}
+        @include('partials.week-calendar', ['week' => $subjectWeek, 'anchor' => 'my-subjects'])
 
         <section class="teacher-card">
             <h2>今日の授業</h2>
@@ -61,8 +211,23 @@
             </div>
         </section>
 
+        <div class="page-header" id="my-classes">
+            <h1>担当クラス</h1>
+        </div>
+
+        {{-- 受け持ちクラスの週のカレンダー（クラスごと。担当の先生にかかわらず、そのクラスが受ける授業） --}}
+        @forelse ($classWeeks as ['label' => $label, 'week' => $week])
+            <section class="teacher-card">
+                <h2>{{ $label }}</h2>
+                @include('partials.week-calendar', ['week' => $week, 'anchor' => 'my-classes'])
+            </section>
+        @empty
+            <p class="muted teacher-empty">この週の受け持ちクラスはありません。</p>
+        @endforelse
+
         <section class="teacher-card">
             <h2>受け持ちクラス</h2>
+            
             @if ($classes->isEmpty())
                 <p class="muted teacher-empty">受け持ちクラスはありません。</p>
             @else

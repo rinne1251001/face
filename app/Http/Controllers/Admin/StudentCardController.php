@@ -74,21 +74,33 @@ class StudentCardController extends Controller
         return redirect()->route('admin.cards.index');
     }
 
+    /** @return array<string, mixed> */
     private function validated(Request $request, ?StudentCard $card = null): array
     {
-        return $request->validate([
-            'student_id' => ['nullable', 'exists:students,id'],
+        // IDm は、保存するときと同じ形（大文字の16進数。空白・コロン・ハイフンは除く）にそろえてからチェックする
+        $request->merge(['idm' => StudentCard::normalizeIdm(is_string($request->input('idm')) ? $request->input('idm') : null)]);
+
+        $data = $request->validate([
+            // 生徒は空（まだ決まっていない）でもよい。選ぶなら、停止中でない生徒だけ（照合・登録の画面と同じ）
+            'student_id' => ['nullable', 'integer', Rule::exists('students', 'id')->where('is_active', true)],
             'idm' => [
                 'required',
                 'string',
-                'size:16',
+                'regex:'.StudentCard::IDM_PATTERN, // 16桁の16進数
                 Rule::unique('student_cards', 'idm')->ignore($card),
             ],
-            'is_active' => ['boolean'],
-        ], [], [
+        ], [
+            'student_id.exists' => '停止中の生徒には、入校証を登録できません。',
+            'idm.regex' => 'IDm は16桁の16進数（0〜9・A〜F）で入力してください。',
+            'idm.unique' => 'この IDm の入校証は、既に登録されています。',
+        ], [
             'student_id' => '生徒',
             'idm' => 'IDm',
-            'is_active' => '有効かどうか',
         ]);
+
+        // チェックボックスは、外すと送られてこないので、送られてこなければ「停止」にする
+        $data['is_active'] = $request->boolean('is_active');
+
+        return $data;
     }
 }
