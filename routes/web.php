@@ -67,7 +67,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::resource('subjects', Admin\SubjectController::class);
         Route::resource('rooms', Admin\ClassroomController::class);
         Route::resource('teachers', Admin\TeacherController::class)->except('show');
-        Route::resource('departments', Admin\DepartmentController::class)->except('show');  // 修業年限は、年度更新の卒業の判定に使う
+        Route::resource('departments', Admin\DepartmentController::class);  // 修業年限は、年度更新の卒業の判定に使う
         Route::resource('cameras', Admin\CameraController::class);
 
         // 時間割（祝日は自動。休校・振替・変則授業はここで登録する）

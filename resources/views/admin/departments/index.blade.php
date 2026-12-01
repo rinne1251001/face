@@ -42,7 +42,7 @@
                 <tbody>
                     @forelse ($departments as $department)
                         <tr>
-                            <td>{{ $department->name }}</td>
+                            <td><a href="{{ route('admin.departments.show', $department) }}" class="department-name">{{ $department->name }}</a></td>
                             <td>{{ $department->years }}年</td>
                             <td>{{ $department->students_count }}人</td>
                             <td>

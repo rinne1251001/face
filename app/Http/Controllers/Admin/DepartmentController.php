@@ -37,6 +37,11 @@ class DepartmentController extends Controller
         return redirect()->route('admin.departments.index')->with('status', "「{$department->name}」を追加しました。");
     }
 
+    public function show(Department $department): View
+    {
+        return view('admin.departments.show', compact('department'));
+    }
+
     public function edit(Department $department): View
     {
         return view('admin.departments.form', compact('department'));
