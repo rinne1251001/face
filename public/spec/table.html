@@ -851,51 +851,59 @@ protected function termLabel(): Attribute
                 <p>年度</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>year</th>
+                        <td>年度</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>start_date</th>
+                        <td>開始日</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>end_date</th>
+                        <td>終了日</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>unlocked_at</th>
+                        <td>ロック解除日</td>
+                    </tr>
+                    <tr>
+                        <th>created_at</th>
+                        <td>作成日</td>
+                    </tr>
+                    <tr>
+                        <th>updated_at</th>
+                        <td>更新日</td>
                     </tr>
                 </table>
             </section>
 
-            <section>
+            <section>   
                 <h3>departments</h3>
                 <p>学科</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>name</th>
+                        <td>学科名</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>years</th>
+                        <td>対象年度</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>created_at</th>
+                        <td>作成日</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>updated_at</th>
+                        <td>更新日</td>
                     </tr>
                 </table>
             </section>
@@ -923,8 +931,8 @@ protected function termLabel(): Attribute
                         <td>教師の名前</td>
                     </tr>
                     <tr>
-                        <th>remember_token</th>
-                        <td>「ログイン状態を保持」にチェックしたときに使う合言葉（ランダムな文字列）</td>
+                        <th>can_login</th>
+                        <td>ログイン可能かどうか</td>
                     </tr>
                     <tr>
                         <th>created_at</th>
@@ -986,25 +994,26 @@ protected function termLabel(): Attribute
                 <p>教室のテーブル</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>name</th>
+                        <td>教室名</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>floor</th>
+                        <td>階層</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>created_at</th>
+                        <td>作成日</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>updated_at</th>
+                        <td>更新日</td>
                     </tr>
+                    
                 </table>
             </section>
         </div>
@@ -1015,20 +1024,30 @@ protected function termLabel(): Attribute
                 <p>カメラのテーブル</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>classroom_id</th>
+                        <td>教室ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>password</th>
+                        <td>パスワード</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>created_at</th>
+                        <td>作成日</td>
+                    </tr>
+                    <tr>
+                        <th>updated_at</th>
+                        <td>更新日</td>
+                    </tr>
+                </table>
+            </section>
+        </div>
+
+        <div class="content-wrapper">
                     </tr>
                     <tr>
                         <th></th>
@@ -1048,8 +1067,20 @@ protected function termLabel(): Attribute
                         <td>ID</td>
                     </tr>
                     <tr>
+                        <th>academic_year_id</th>
+                        <td>学年ID</td>
+                    </tr>
+                    <tr>
                         <th>name</th>
                         <td>クラス名</td>
+                    </tr>
+                     <tr>
+                        <th>grade</th>
+                        <td>学年</td>
+                    </tr>
+                    <tr>
+                        <th>classroom_id</th>
+                        <td>教室ID</td>
                     </tr>
                     <tr>
                         <th>created_at</th>
@@ -1078,15 +1109,21 @@ protected function termLabel(): Attribute
                         <td>名前</td>
                         <td>可変長文字列<br>100文字まで</td>
                     </tr>
+                     <tr>
+                        <th>furigana</th>
+                        <td>フリガナ</td>
+                        <td>可変長文字列<br>100文字まで
+                        </td>
+                    </tr>
                     <tr>
                         <th>student_number</th>
                         <td>学籍番号</td>
                         <td>可変長文字列<br>20文字まで<br>一意の値</td>
                     </tr>
                     <tr>
-                        <th>school_class_id</th>
-                        <td>所属クラスのID</td>
-                        <td>school_classesテーブルを参照する外部キー<br>子レコードが存在する場合、親レコードの削除を禁止</td>
+                        <th>department_id</th>
+                        <td>所属学科のID</td>
+                        <td>departmentsテーブルを参照する外部キー<br>子レコードが存在する場合、親レコードの削除を禁止</td>
                     </tr>
                     <tr>
                         <th>is_active</th>
@@ -1118,8 +1155,16 @@ protected function termLabel(): Attribute
                         <td>ID</td>
                     </tr>
                     <tr>
+                        <th>academic_year_id</th>
+                        <td>学年ID</td>
+                    </tr>
+                    <tr>
                         <th>name</th>
                         <td>授業名</td>
+                    </tr>
+                    <tr>
+                        <th>grade</th>
+                        <td>学年</td>
                     </tr>
                     <tr>
                         <th>start_date</th>
@@ -1184,24 +1229,28 @@ protected function termLabel(): Attribute
                 <p>calendar_days</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>date</th>
+                        <td>日付</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>timetable_date</th>
+                        <td>時間割日付</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>note</th>
+                        <td>備考</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>created_at</th>
+                        <td>作成日</td>
+                    </tr>
+                    <tr>
+                        <th>updated_at</th>
+                        <td>更新日</td>
                     </tr>
                 </table>
             </section>
@@ -1211,24 +1260,32 @@ protected function termLabel(): Attribute
                 <p>変則授業（年に数回だけなど、曜日が決まっていない授業。日付と時限を1回ずつ登録する）</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>subject_id</th>
+                        <td>授業のID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>date</th>
+                        <td>日付</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>period_start</th>
+                        <td>開始時限</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>period_end</th>
+                        <td>終了時限</td>
+                    </tr>
+                    <tr>
+                        <th>created_at</th>
+                        <td>作成日</td>
+                    </tr>
+                    <tr>
+                        <th>updated_at</th>
+                        <td>更新日</td>
                     </tr>
                 </table>
             </section>
@@ -1238,24 +1295,107 @@ protected function termLabel(): Attribute
                 <p>クラスごとの授業変更</p>
                 <table border="1">
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>id</th>
+                        <td>ID</td>
+                    </tr>
+                     <tr>
+                        <th>group_id</th>
+                        <td>グループID</td>
+                    </tr>
+                     <tr>
+                        <th>type</th>
+                        <td>タイプ</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>school_class_id</th>
+                        <td>学校クラスID</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>date</th>
+                        <td>日付</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>period_start</th>
+                        <td>開始時限</td>
                     </tr>
                     <tr>
-                        <th></th>
-                        <td></td>
+                        <th>period_end</th>
+                        <td>終了時限</td>
+                    </tr>
+                    <tr>
+                        <th>from_subject_id</th>
+                        <td>変更前授業ID</td>
+                    </tr>
+                    <tr>
+                        <th>to_subject_id</th>
+                        <td>変更後授業ID</td>
+                    </tr>
+                    <tr>
+                        <th>note</th>
+                        <td>備考</td>
+                    </tr>
+                    <tr>
+                        <th>created_at</th>
+                        <td>作成日</td>
+                    </tr>
+                    <tr>
+                        <th>updated_at</th>
+                        <td>更新日</td>
+                    </tr>
+                </table>
+            </section>
+
+            <section>
+                <h3>class_lesson_changes</h3>
+                <p>クラスごとの授業変更</p>
+                <table border="1">
+                    <tr>
+                        <th>id</th>
+                        <td>ID</td>
+                    </tr>
+                    <tr>
+                        <th>group_id</th>
+                        <td>グループID</td>
+                    </tr>
+                    <tr>
+                        <th>type</th>
+                        <td>タイプ</td>
+                    </tr>
+                    <tr>
+                        <th>school_class_id</th>
+                        <td>学校クラスID</td>
+                    </tr>
+                    <tr>
+                        <th>date</th>
+                        <td>日付</td>
+                    </tr>
+                    <tr>
+                        <th>period_start</th>
+                        <td>開始時限</td>
+                    </tr>
+                    <tr>
+                        <th>period_end</th>
+                        <td>終了時限</td>
+                    </tr>
+                    <tr>
+                        <th>from_subject_id</th>
+                        <td>変更前授業ID</td>
+                    </tr>
+                    <tr>
+                        <th>to_subject_id</th>
+                        <td>変更後授業ID</td>
+                    </tr>
+                    <tr>
+                        <th>note</th>
+                        <td>備考</td>
+                    </tr>
+                    <tr>
+                        <th>created_at</th>
+                        <td>作成日</td>
+                    </tr>
+                    <tr>
+                        <th>updated_at</th>
+                        <td>更新日</td>
                     </tr>
                 </table>
             </section>
@@ -1487,6 +1627,14 @@ protected function termLabel(): Attribute
                     <tr>
                         <th>date</th>
                         <td>授業日</td>
+                    </tr>
+                    <tr>
+                        <th>period</th>
+                        <td>時限</td>
+                    </tr>
+                    <tr>
+                        <th>present</th>
+                        <td>出席状況</td>
                     </tr>
                     <tr>
                         <th>status</th>
