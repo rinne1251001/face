@@ -76,6 +76,7 @@ class FaceMatcher
      *     accepted: bool,
      *     student: Student|null,
      *     best_student_id: int|null,
+     *     second_student_id: int|null,
      *     similarity: float|null,
      *     margin: float|null,
      *     candidates: list<array{student: Student|null, similarity: float}>
@@ -151,6 +152,8 @@ class FaceMatcher
             'student' => $accepted ? $students->get($bestId) : null,
             // 1位の人物ID
             'best_student_id' => $bestId,
+            // 2位の人物ID（margin の相手。照合ログに残して、そっくり一覧で使う）
+            'second_student_id' => $ids[1] ?? null,
             // 1位のスコア
             'similarity' => $bestScore,
             // 1位と2位のスコア差

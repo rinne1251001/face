@@ -23,9 +23,10 @@ class Department extends Model
         return (int) ($years ?: static::query()->max('years') ?: 4);
     }
 
-    /** @return HasMany<Student, $this> */
-    public function students(): HasMany
+    // この学科の在籍（年度ごと。転科した生徒は、前の学科にも今の学科にもある）
+    /** @return HasMany<Enrollment, $this> */
+    public function enrollments(): HasMany
     {
-        return $this->hasMany(Student::class);
+        return $this->hasMany(Enrollment::class);
     }
 }

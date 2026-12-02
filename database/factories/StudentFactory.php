@@ -6,7 +6,7 @@ use App\Models\Student;
 use Database\Factories\Support\JapaneseName;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
-// 生徒（クラス・出席番号・学年は年度ごとに違うので、EnrollmentFactory で作る）
+// 生徒（学科・学年・クラス・出席番号は年度ごとに違うので、EnrollmentFactory で作る）
 /** @extends Factory<Student> */
 class StudentFactory extends Factory
 {
@@ -20,7 +20,6 @@ class StudentFactory extends Factory
             'name' => $name,
             'furigana' => $furigana,
             'student_number' => fake()->unique()->numerify('9######'),
-            'department_id' => DepartmentFactory::new(),
             'is_active' => true,
         ];
     }

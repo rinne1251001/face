@@ -16,7 +16,7 @@
                 </tr>
                 <tr>
                     <th>生徒数</th>
-                    <td>{{ $department->students_count ?? $department->students->count() }}名</td>
+                    <td>{{ $department->students_count }}名</td>
                 </tr>
             </table>
         </div>

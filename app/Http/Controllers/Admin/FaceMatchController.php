@@ -36,6 +36,7 @@ class FaceMatchController extends Controller
         if ($request->session()->get('match_log_enabled', true)) {
             MatchLog::create([
                 'student_id' => $result['best_student_id'],
+                'second_student_id' => $result['second_student_id'], // 2番目に近かった生徒
                 'similarity' => $result['similarity'],
                 'margin' => $result['margin'],
                 'accepted' => $result['accepted'],

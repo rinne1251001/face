@@ -81,22 +81,22 @@
                             <label class="form-label" for="student_number">学籍番号 <span class="required-badge">*</span></label>
                             <input id="student_number" name="student_number" value="{{ old('student_number', $student->student_number) }}" type="text" class="form-input" placeholder="例: 0000000" required>
                         </div>
+                    </div>
+
+                    {{-- ここから下は、この年度だけの内容（年度が変わると、別の値になる） --}}
+                    <div class="form-grid">
                         <div class="form-group">
-                            {{-- 何年で卒業するかは学科で決まる --}}
-                            <label class="form-label" for="department_id">学科 <span class="required-badge">*</span></label>
+                            {{-- 何年で卒業するかは学科で決まる。転科したら、転科した年度の学科を変える（前の年度の学科はそのまま残る） --}}
+                            <label class="form-label" for="department_id">学科 <span class="required-badge">*</span> <span class="optional-note">{{ $year->label }}の学科</span></label>
                             <select id="department_id" name="department_id" class="form-select" required>
                                 <option value="">選択してください</option>
                                 @foreach ($departments as $department)
-                                    <option value="{{ $department->id }}" @selected(old('department_id', $student->department_id) == $department->id)>
+                                    <option value="{{ $department->id }}" @selected(old('department_id', $enrollment->department_id) == $department->id)>
                                         {{ $department->name }}（{{ $department->years }}年制）
                                     </option>
                                 @endforeach
                             </select>
                         </div>
-                    </div>
-
-                    {{-- ここから下は、この年度だけの内容（年度が変わると、別の値になる） --}}
-                    <div class="form-grid">
                         <div class="form-group">
                             <label class="form-label" for="grade">学年 <span class="required-badge">*</span></label>
                             <select id="grade" name="grade" class="form-select" required>

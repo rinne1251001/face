@@ -18,13 +18,13 @@ class MatchController extends Controller
         return view('admin.matches.link');
     }
 
-public function index()
-{
-    $logs = MatchLog::with(['student', 'teacher', 'attendance'])
-        ->latest('created_at')
-        ->get();
+    public function index()
+    {
+        $logs = MatchLog::with(['student', 'teacher', 'attendance'])
+            ->latest('created_at')
+            ->get();
 
-    return view('admin.matches.index', compact('logs'));
-}
+        return view('admin.matches.index', compact('logs'));
+    }
 
 }

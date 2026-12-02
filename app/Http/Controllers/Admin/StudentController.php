@@ -150,10 +150,39 @@ class StudentController extends Controller
     }
 
 
-        public function show(Student $student): View
+    public function show(Request $request, Student $student): View
     {
-        return view('admin.students.show', compact('student'));
+        // 画面で使う関連を、まとめて読み込む（関連ごとに SQL 1回。在籍が何年分あっても SQL は増えない）
+        //   年度は生徒ではなく在籍（enrollments）ごとにある。在籍と一緒に、年度・クラス・クラス担任も読み込む
+        $student->load([
+            'enrollments' => fn ($query) => $query->with([
+                'academicYear',
+                'department', // 学科は年度ごと（転科した生徒は、年度によって違う）
+                'schoolClass.teachers' => fn ($query) => $query->orderBy('name'), // クラス担任（名前順）
+            ]),
+            // 顔写真（画像があるものだけ）。特徴量（embedding）は大きいので読み込まない
+            'faceSamples' => fn ($query) => $query
+                ->select(['id', 'student_id', 'image_path', 'model_version', 'created_at'])
+                ->whereNotNull('image_path')
+                ->orderBy('id'),
+        ]);
+
+        // 在籍の履歴（新しい年度が上）
+        $enrollments = $student->enrollments->sortByDesc(fn (Enrollment $enrollment) => $enrollment->academicYear->year)->values();
+
+        // ?year= の年度（なければ今年度）の在籍。その年度にいなければ、いちばん新しい年度の在籍（1つもなければ null）
+        $year = $this->findYear($request);
+        $enrollment = ($year ? $student->enrollmentFor($year) : null) ?? $enrollments->first();
+
+        return view('admin.students.show', [
+            'student' => $student,
+            'enrollment' => $enrollment,
+            'academicYear' => $enrollment?->academicYear, // 表示している在籍の年度
+            'enrollments' => $enrollments,
+            'faceSamples' => $student->faceSamples,
+        ]);
     }
+
     // 一斉追加の画面
     public function bulkCreate(Request $request): View
     {
@@ -261,11 +290,11 @@ class StudentController extends Controller
         DB::transaction(function () use ($year, $data, $subjectIds, $isActive) {
             foreach ($data['students'] as $row) {
                 $student = Student::create(Arr::only($row, ['name', 'furigana', 'student_number']) + [
-                    'department_id' => $data['department_id'],
-                    'is_active'     => $isActive,
+                    'is_active' => $isActive,
                 ]);
                 $student->enrollments()->create([
                     'academic_year_id' => $year->id,
+                    'department_id'    => $data['department_id'], // 学科は在籍（年度ごと）に記録する
                     'grade'            => $data['grade'],
                     'school_class_id'  => $row['school_class_id'] ?? null,
                     'attend_number'    => $row['attend_number'] ?? null,
@@ -443,9 +472,11 @@ class StudentController extends Controller
             'subject_ids.*'   => '受講する授業',
         ]);
 
-        $studentData = Arr::only($data, ['name', 'furigana', 'student_number', 'department_id'])
+        $studentData = Arr::only($data, ['name', 'furigana', 'student_number'])
             + ['is_active' => $request->boolean('is_active')];
+        // 学科・学年・クラス・出席番号は、この年度の在籍に記録する（転科したら、その年度の学科を変える）
         $enrollmentData = [
+            'department_id'   => $data['department_id'],
             'grade'           => $data['grade'],
             'school_class_id' => $data['school_class_id'] ?? null,
             'attend_number'   => $data['attend_number'] ?? null,

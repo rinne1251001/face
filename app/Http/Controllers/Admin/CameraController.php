@@ -24,7 +24,8 @@ class CameraController extends Controller
     {
         // まだカメラがない教室だけ（1つの教室に1台）
         $rooms = Classroom::doesntHave('camera')->orderBy('name')->get();
-        return view('admin.cameras.form', ['camera' => new Camera(), 'rooms' => $rooms]);
+        // 新しいカメラは、最初から「ログインできる」にチェックを入れておく
+        return view('admin.cameras.form', ['camera' => new Camera(['can_login' => true]), 'rooms' => $rooms]);
     }
 
     // 新規作成保存処理
@@ -93,6 +94,9 @@ class CameraController extends Controller
         if (blank($data['password'] ?? null)) {
             unset($data['password']);
         }
+
+        // ログインできるか（チェックを外すと送られてこないので false。ログイン中のカメラも、次の操作でログアウトになる）
+        $data['can_login'] = $request->boolean('can_login');
 
         return $data; // [$data] ではなく $data をそのまま返す
     }

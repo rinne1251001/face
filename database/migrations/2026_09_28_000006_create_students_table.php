@@ -8,25 +8,25 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // 生徒（年度が変わっても同じ行を使い続ける。クラスと出席番号は enrollments に持たせる）
+        // 生徒（年度が変わっても同じ行を使い続ける。学科・学年・クラス・出席番号は enrollments に持たせる）
         Schema::create('students', function (Blueprint $table) {
             $table->id();
             $table->string('name', 100);
             $table->string('furigana', 300);
             $table->string('student_number', 20)->unique();     //学籍番号
-            // 学科（必須）。生徒がいる学科は削除できないようにする
-            $table->foreignId('department_id')->constrained()->restrictOnDelete();
             $table->boolean('is_active')->default(true); // false なら照合対象外
             $table->timestamps();
         });
 
-        // 在籍（1人の生徒 × 1つの年度 で1件）
+        // 在籍（1人の生徒 × 1つの年度 で1件。その年度の学科・学年・クラス・出席番号）
         // クラスと出席番号は、決まるまで空（null）のままにしておける
         Schema::create('enrollments', function (Blueprint $table) {
             $table->id();
             $table->foreignId('student_id')->constrained()->cascadeOnDelete();
             // 在籍がある年度は削除できない
             $table->foreignId('academic_year_id')->constrained()->restrictOnDelete();
+            // その年度の学科（必須）。転科した生徒は、年度によって学科が違う。在籍がある学科は削除できない
+            $table->foreignId('department_id')->constrained()->restrictOnDelete();
             $table->unsignedTinyInteger('grade'); // その年度の学年
             // クラス（未定なら null。クラスを削除したら「未定」に戻す）
             $table->foreignId('school_class_id')->nullable()->constrained()->nullOnDelete();

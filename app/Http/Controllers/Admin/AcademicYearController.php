@@ -61,7 +61,7 @@ class AcademicYearController extends Controller
                     'number' => $enrollment->student->student_number,
                     'class' => $enrollment->schoolClass?->name ?? '未定', // クラスがまだ決まっていない生徒もいる
                     'grade' => $enrollment->grade,
-                    'years' => $enrollment->student->department->years,
+                    'years' => $enrollment->department->years, // 今の年度の学科の修業年限
                 ])
                 ->sortBy('number')
                 ->values(),
@@ -96,7 +96,7 @@ class AcademicYearController extends Controller
 
                 [$result, $grade] = Enrollment::decideNext(
                     $enrollment->grade,
-                    $enrollment->student->department->years, // 何年で卒業かは学科で決まる
+                    $enrollment->department->years, // 何年で卒業かは学科で決まる（今の年度の学科）
                     $adjustment['action'] ?? null,
                     isset($adjustment['grade']) ? (int) $adjustment['grade'] : null,
                 );
@@ -110,6 +110,7 @@ class AcademicYearController extends Controller
                     $next[] = [
                         'student_id' => $enrollment->student_id,
                         'academic_year_id' => $year->id,
+                        'department_id' => $enrollment->department_id, // 学科は前の年度のまま（転科するなら、あとで生徒の画面で変える）
                         'grade' => $grade,
                         // school_class_id と attend_number は入れない（＝ null。まだ決まっていない）
                         'created_at' => $now,
@@ -164,7 +165,7 @@ class AcademicYearController extends Controller
 
         return $from->enrollments()
             ->whereNull('result')
-            ->with(['student.department', 'schoolClass'])
+            ->with(['student', 'department', 'schoolClass'])
             ->get();
     }
 

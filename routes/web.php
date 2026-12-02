@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin;
 use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
 use App\Http\Controllers\TestController;
+use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use Illuminate\Support\Facades\Route;
 
@@ -177,7 +178,7 @@ Route::prefix('camera')->name('camera.')->group(function () {
     });
 
     // EnsureCameraCanLogin … 「ログインできない」設定になったカメラは、ログイン中でもログアウトさせる
-    Route::middleware('auth:admin')->group(function () {
+    Route::middleware(['auth:camera', EnsureCameraCanLogin::class])->group(function () {
         Route::get('/', [Camera\MatchController::class, 'index'])->name('match');
         Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');
     });

@@ -41,6 +41,8 @@ class TestDataSeeder extends Seeder
 
     private const UNDECIDED = 3;         // 最後の年度の新入生のうち、クラス・出席番号が未定の人数
 
+    private const TRANSFER_RATE = 3;     // 2年以上在籍した生徒のうち、途中の年度で転科した割合（%。修業年限が同じ学科へ）
+
     private const MAX_SUBJECTS = 4;      // 1人の教師が1年度に担当する授業の上限
 
     // 学科 => [何年で卒業するか, 学籍番号に入れる学科の番号]
@@ -287,7 +289,7 @@ class TestDataSeeder extends Seeder
             $sizes[$index]++;
         }
 
-        $rows = []; // 在籍：[生徒, 年度の数字, 学年, クラス名, 結果]
+        $rows = []; // 在籍：[生徒, 年度の数字, 学年, クラス名, 結果, 学科名]
         foreach ($cohorts as $index => [$department, $entry]) {
             [$years, $code] = self::DEPARTMENTS[$department];
 
@@ -319,13 +321,22 @@ class TestDataSeeder extends Seeder
 
                 // 卒業・退学した生徒は、照合の対象から外す（is_active = false）
                 $student = ($left ? StudentFactory::new()->inactive() : StudentFactory::new())->createOne([
-                    // 学籍番号：入学年度の下2桁 ＋ 学科の番号 ＋ 連番4桁（例：2630012）
+                    // 学籍番号：入学年度の下2桁 ＋ 入学したときの学科の番号 ＋ 連番4桁（例：2630012）。転科しても変わらない
                     'student_number' => sprintf('%02d%d%04d', $entry % 100, $code, $i),
-                    'department_id' => $this->departments[$department]->id,
                 ]);
 
-                foreach ($path as [$year, $grade, $result]) {
-                    $rows[] = [$student, $year, $grade, $classOf[$grade][$department], $result];
+                // 転科：2年以上在籍した生徒の一部は、2年目以降のどこかの年度から、修業年限が同じほかの学科に変わる
+                $transferAt = PHP_INT_MAX; // 何番目の年度から転科するか（しないなら PHP_INT_MAX）
+                $transferTo = $department;
+                $others = array_keys(array_filter(self::DEPARTMENTS, fn ($d, $name) => $d[0] === $years && $name !== $department, ARRAY_FILTER_USE_BOTH));
+                if (count($path) >= 2 && $others !== [] && fake()->numberBetween(1, 100) <= self::TRANSFER_RATE) {
+                    $transferAt = fake()->numberBetween(1, count($path) - 1);
+                    $transferTo = fake()->randomElement($others);
+                }
+
+                foreach ($path as $n => [$year, $grade, $result]) {
+                    $current = $n >= $transferAt ? $transferTo : $department; // その年度の学科
+                    $rows[] = [$student, $year, $grade, $classOf[$grade][$current], $result, $current];
                 }
             }
         }
@@ -337,7 +348,7 @@ class TestDataSeeder extends Seeder
         // 出席番号：年度・クラスごとに、ふりがなの順で 1, 2, 3 …
         usort($rows, fn ($a, $b) => [$a[1], $a[3], $a[0]->furigana, $a[0]->id] <=> [$b[1], $b[3], $b[0]->furigana, $b[0]->id]);
         $numbers = []; // 年度 => クラス名 => 最後に付けた出席番号
-        foreach ($rows as [$student, $year, $grade, $className, $result]) {
+        foreach ($rows as [$student, $year, $grade, $className, $result, $department]) {
             $factory = EnrollmentFactory::new()->result($result);
 
             $class = null;
@@ -350,6 +361,7 @@ class TestDataSeeder extends Seeder
             $factory->createOne([
                 'student_id' => $student->id,
                 'academic_year_id' => $this->years[$year]->id,
+                'department_id' => $this->departments[$department]->id, // その年度の学科
                 'grade' => $grade,
             ]);
 
@@ -570,11 +582,13 @@ class TestDataSeeder extends Seeder
         }
         $this->command->table(['年度', 'クラス', '授業', '在籍', '卒業', '退学', '留年'], $rows);
         $this->command->info(sprintf(
-            '生徒 %d人（在校 %d人・卒業 %d人・退学 %d人） ／ 教師 %d人（ログイン不可 %d人） ／ 学科 %d ／ 教室 %d',
+            '生徒 %d人（在校 %d人・卒業 %d人・退学 %d人・転科 %d人） ／ 教師 %d人（ログイン不可 %d人） ／ 学科 %d ／ 教室 %d',
             Student::count(),
             Student::where('is_active', true)->count(),
             Enrollment::where('result', 'graduated')->count(),
             Enrollment::where('result', 'withdrawn')->count(),
+            // 転科した生徒：在籍の学科が2種類以上ある生徒
+            Student::query()->whereIn('id', Enrollment::query()->select('student_id')->groupBy('student_id')->havingRaw('count(distinct department_id) > 1'))->count(),
             Teacher::count(),
             Teacher::where('can_login', false)->count(),
             Department::count(),

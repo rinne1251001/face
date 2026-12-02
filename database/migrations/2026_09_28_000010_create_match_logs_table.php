@@ -11,6 +11,8 @@ return new class extends Migration
         Schema::create('match_logs', function (Blueprint $table) {
             $table->id();
             $table->foreignId('student_id')->nullable()->constrained('students')->nullOnDelete(); // 最も近かった人物
+            // 2番目に近かった人物（margin は、最も近かった人物との類似度の差。そっくり一覧で「誰と誰が間違われたか」に使う）
+            $table->foreignId('second_student_id')->nullable()->constrained('students')->nullOnDelete();
             $table->float('similarity')->nullable();
             $table->float('margin')->nullable();
             $table->boolean('accepted');

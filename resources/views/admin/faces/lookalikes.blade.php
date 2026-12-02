@@ -2,18 +2,26 @@
 @section('title', 'そっくり一覧')
 @push('styles')
     <style>
-        .table-container th {
-            white-space: nowrap; /* 見出しを1文字ずつ折り返さない */
+        .sample-container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
         }
-        .face-thumb {
+        .sample-container img {
             width: 50px;
             height: 50px;
-            object-fit: cover; /* 縦横の比が違う写真も、つぶさずに切り取って並べる */
+            object-fit: cover;
             background-color: var(--color-sub);
+            border: 2px solid transparent;
             display: block;
         }
+        /* 写真の下の「①」「②」 */
+        .sample-container figure {
+            margin: 0;
+            text-align: center;
+        }
         .small {
-            color: var(--color-font-light);
+            color: var(--color-main);
             font-size: 0.8em;
         }
         .pagination {
@@ -33,38 +41,39 @@
             <h1>そっくり一覧</h1>
         </div>
 
-        <p class="small">
-            照合で、いちばん近かった生徒と2番目に近かった生徒の差（margin）が {{ $margin }} より小さく、本人と認められなかった照合です。
-            @if ($all)
-                類似度が低いもの（だれにも似ていない顔）も出しています。
+        {{-- 選ぶと、すぐにその条件で表示し直す（選択肢ごとに、件数と人数を出す） --}}
+        <form method="GET" action="{{ route('admin.faces.lookalikes') }}">
+            <select name="similarity" aria-label="表示する照合" onchange="this.form.submit()">
+                <option value="high" @selected($similarity === 'high')>類似度が{{ $threshold }}以上（そっくりな生徒がいる照合）：{{ $counts['high']['logs'] }}件（{{ $counts['high']['students'] }}人）</option>
+                <option value="low" @selected($similarity === 'low')>類似度が{{ $threshold }}より低い（だれにも似ていない顔・margin に関係なくすべて）：{{ $counts['low']['logs'] }}件（{{ $counts['low']['students'] }}人）</option>
+            </select>
+            <noscript><button class="btn">表示</button></noscript>
+        </form>
+
+        <div>
+            {{-- 選んでいるほうの件数と人数 --}}
+            {{ $counts[$similarity]['logs'] }}件（{{ $counts[$similarity]['students'] }}人）
+            @if ($similarity === 'high')
+                <span class="small">①との類似度は {{ $threshold }} 以上なのに、①と②の類似度の差（margin）が {{ $margin }} より小さく、本人と認められなかった照合</span>
             @else
-                いちばん近かった生徒との類似度が {{ $threshold }} 以上のもの（そっくりな生徒がいる照合）だけを出しています。
+                <span class="small">いちばん近かった生徒（①）との類似度も {{ $threshold }} より低く、本人と認められなかった照合（margin に関係なく、すべて）</span>
             @endif
-            同じ生徒が何度も出てくるときは、顔写真の撮り直しや追加を検討してください。
-        </p>
-        <p>
-            {{ $logs->total() }}件（{{ $studentsCount }}人）
-            @if ($all)
-                <a class="btn-action" href="{{ route('admin.faces.lookalikes') }}">類似度が {{ $threshold }} 以上のものだけ出す</a>
-            @else
-                <a class="btn-action" href="{{ route('admin.faces.lookalikes', ['all' => 1]) }}">類似度が低いものも出す</a>
-            @endif
-        </p>
+        </div>
 
         <div class="table-container">
             <table>
                 <thead>
                     <tr>
-                        <th>名前</th>
+                        <th>名前①</th>
+                        <th>名前②</th>
                         <th>顔写真</th>
                         <th>margin</th>
-                        <th>近かった回数（何回目か）</th>
+                        <th>回数</th>
                         <th>照合日時</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse ($logs as $log)
-                        @php($sample = $log->student->faceSamples->first())
                         <tr>
                             <td>
                                 {{-- いちばん近かった生徒 --}}
@@ -72,22 +81,41 @@
                                 <br><span class="small">{{ $log->student->student_number }}</span>
                             </td>
                             <td>
-                                @if ($sample)
-                                    {{-- 押すと、写真の追加・削除の画面へ --}}
-                                    <a href="{{ route('admin.faces.create', $log->student) }}" title="顔写真の追加・削除（登録 {{ $log->student->faceSamples->count() }}枚）">
-                                        <img class="face-thumb" src="{{ route('admin.faces.image', $sample) }}" alt="{{ $log->student->name }}の顔写真" loading="lazy">
-                                    </a>
+                                {{-- 2番目に近かった生徒（①と間違われた生徒） --}}
+                                @if ($log->secondStudent)
+                                    <a href="{{ route('admin.students.show', $log->secondStudent) }}">{{ $log->secondStudent->name }}</a>
+                                    <br><span class="small">{{ $log->secondStudent->student_number }}</span>
                                 @else
-                                    <a class="small" href="{{ route('admin.faces.create', $log->student) }}">写真なし</a>
+                                    －<br><span class="small">記録なし</span>
                                 @endif
                             </td>
                             <td>
-                                {{ number_format($log->margin, 3) }}
+                                {{-- ①と②の写真を並べる（押すと、その生徒の写真の追加・削除の画面へ） --}}
+                                <div class="sample-container">
+                                    @foreach (['①' => $log->student, '②' => $log->secondStudent] as $mark => $student)
+                                        @continue($student === null)
+                                        @php($sample = $student->faceSamples->first())
+                                        <figure>
+                                            <a href="{{ route('admin.faces.create', $student) }}" title="{{ $student->name }}の顔写真の追加・削除（登録 {{ $student->faceSamples->count() }}枚）">
+                                                @if ($sample)
+                                                    <img src="{{ route('admin.faces.image', $sample) }}" alt="{{ $student->name }}の顔写真" loading="lazy">
+                                                @else
+                                                    <span class="small">写真なし</span>
+                                                @endif
+                                            </a>
+                                            <figcaption class="small">{{ $mark }}</figcaption>
+                                        </figure>
+                                    @endforeach
+                                </div>
+                            </td>
+                            <td>
+                                {{-- 2位がいない照合（顔の登録が1人だけ）は、margin がない --}}
+                                {{ $log->margin === null ? '－' : number_format($log->margin, 3) }}
                                 <br><span class="small">類似度 {{ number_format($log->similarity, 3) }}</span>
                             </td>
                             <td>
+                                {{-- この2人の組み合わせが、何回目か（①と②が入れ替わっても同じ組み合わせ） --}}
                                 {{ $nth[$log->id] }}回目
-                                <span class="small">（全{{ $totals[$log->student_id] }}回）</span>
                             </td>
                             <td>
                                 {{ $log->created_at->format('Y/n/j H:i') }}
@@ -96,7 +124,13 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="5">margin が {{ $margin }} より小さかった照合はありません。</td></tr>
+                        <tr>
+                            <td colspan="6">
+                                {{ $similarity === 'high'
+                                    ? "margin が {$margin} より小さかった照合はありません。"
+                                    : "類似度が {$threshold} より低かった照合はありません。" }}
+                            </td>
+                        </tr>
                     @endforelse
                 </tbody>
             </table>

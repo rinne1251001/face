@@ -55,52 +55,74 @@ class FaceSampleController extends Controller
         ]);
     }
 
-    // そっくり一覧：照合で、1位の生徒と2位の生徒の類似度の差（margin）が規定値（config の face.margin）より小さかった照合
-    //   ＝ 1位の生徒に似ているのに、ほかの生徒とも同じくらい似ていたため、本人と認められなかった照合（照合の判定と同じ「より小さい」）
-    //   ふだんは、1位の類似度がしきい値（face.threshold）以上のものだけ（だれにも似ていない顔は、そっくりとは言えないので出さない）
-    //   ?all=1 で、類似度が低いものも出す。新しい順に30件ずつ
+    // そっくり一覧（本人と認められなかった照合）
+    //   ?similarity=high（ふだん）… 1位の類似度がしきい値（face.threshold）以上で、1位と2位の類似度の差（margin）が
+    //                               規定値（face.margin）より小さかった照合（＝そっくりな生徒がいて認められなかった照合）
+    //   ?similarity=low … 1位の類似度がしきい値より低かった照合すべて（だれにも似ていない顔。margin は問わない）
+    //   新しい順に30件ずつ
     public function lookalikes(Request $request): View
     {
-        $all = $request->boolean('all');
-        // この一覧に出す照合の条件（一覧と、「何回目か」を数えるときの両方で使う）
-        $isLookalike = fn ($query) => $query
-            ->whereNotNull('student_id')                  // 生徒が削除された照合は出さない
-            ->whereNotNull('margin')                      // 登録が1人だけだと、2位がいないので margin は null
-            ->where('margin', '<', config('face.margin'))
-            ->when(! $all, fn ($query) => $query->where('similarity', '>=', config('face.threshold')));
+        $similarity = $request->query('similarity') === 'low' ? 'low' : 'high';
+        // 選択肢ごとの、一覧に出す照合の条件（一覧・件数・「何回目か」を数えるときに使う）
+        //   生徒が削除された照合（と、顔がだれも登録されていないときの照合）は、どちらにも出さない
+        $conditions = [
+            // そっくり：類似度はしきい値以上なのに、2位との差が小さかった（登録が1人だけだと2位がいないので margin は null）
+            'high' => fn ($query) => $query
+                ->whereNotNull('student_id')
+                ->where('similarity', '>=', config('face.threshold'))
+                ->whereNotNull('margin')
+                ->where('margin', '<', config('face.margin')),
+            // だれにも似ていない：類似度がしきい値より低かった照合すべて（margin は問わない）
+            'low' => fn ($query) => $query
+                ->whereNotNull('student_id')
+                ->where('similarity', '<', config('face.threshold')),
+        ];
+        $isLookalike = $conditions[$similarity];
 
+        // 選択肢ごとの件数と人数（いちばん近かった生徒①の人数）。選んでいないほうの件数も、選択肢に表示する
+        $counts = [];
+        foreach ($conditions as $key => $condition) {
+            $row = MatchLog::query()->where($condition)->toBase()
+                ->selectRaw('count(*) as logs, count(distinct student_id) as students')
+                ->first();
+            $counts[$key] = ['logs' => (int) ($row->logs ?? 0), 'students' => (int) ($row->students ?? 0)];
+        }
+
+        // 顔写真は、今の照合モデルの写真（照合に使われている写真）
+        $faces = fn ($q) => $q->where('model_version', config('face.model_version'))->whereNotNull('image_path')->orderBy('id');
         $logs = MatchLog::query()
             ->where($isLookalike)
-            ->with([
-                'teacher',
-                // 顔写真は、今の照合モデルの写真（照合に使われている写真）
-                'student.faceSamples' => fn ($q) => $q->where('model_version', config('face.model_version'))->whereNotNull('image_path')->orderBy('id'),
-            ])
+            ->with(['teacher', 'student.faceSamples' => $faces, 'secondStudent.faceSamples' => $faces])
             ->orderByDesc('created_at') // 新しい順（同じ時刻なら、あとに記録したほうが先）
             ->orderByDesc('id')
             ->paginate(30)
-            ->withQueryString(); // ページ送りのリンクにも ?all= を付ける
+            ->withQueryString(); // ページ送りのリンクにも ?similarity= を付ける
 
-        // 生徒ごとに、この一覧に出る照合の何回目か（古い順に数える）と、全部で何回か
+        // 同じ2人の組み合わせが、この一覧に何回目に出たか（古い順に数える）と、全部で何回か
+        //   1位と2位が入れ替わっても同じ組み合わせとして数える。2位の記録がない照合は、1位の生徒だけで数える
+        $pairKey = fn ($first, $second) => $second === null ? "{$first}-" : min($first, $second).'-'.max($first, $second);
+        $ids = $logs->pluck('student_id')->merge($logs->pluck('second_student_id'))->filter()->unique()->values();
         $nth = [];
         $totals = [];
         MatchLog::query()
             ->where($isLookalike)
-            ->whereIn('student_id', $logs->pluck('student_id')->unique())
+            ->where(fn ($q) => $q->whereIn('student_id', $ids)->orWhereIn('second_student_id', $ids))
             ->orderBy('created_at') // 古い順に数える
             ->orderBy('id')
-            ->get(['id', 'student_id'])
-            ->each(function (MatchLog $log) use (&$nth, &$totals) {
-                $totals[$log->student_id] = ($totals[$log->student_id] ?? 0) + 1;
-                $nth[$log->id] = $totals[$log->student_id];
+            ->get(['id', 'student_id', 'second_student_id'])
+            ->each(function (MatchLog $log) use (&$nth, &$totals, $pairKey) {
+                $key = $pairKey($log->student_id, $log->second_student_id);
+                $totals[$key] = ($totals[$key] ?? 0) + 1;
+                $nth[$log->id] = $totals[$key];
             });
 
         return view('admin.faces.lookalikes', [
             'logs' => $logs,
-            'nth' => $nth,       // 照合ID => この生徒の何回目か
-            'totals' => $totals, // 生徒ID => 全部で何回か
-            'all' => $all,
-            'studentsCount' => MatchLog::query()->where($isLookalike)->distinct()->count('student_id'), // 一覧に出る生徒の人数
+            'nth' => $nth,       // 照合ID => この2人の組み合わせの何回目か
+            // 照合ID => この2人の組み合わせが全部で何回か
+            'totals' => $logs->mapWithKeys(fn (MatchLog $log) => [$log->id => $totals[$pairKey($log->student_id, $log->second_student_id)] ?? 0])->all(),
+            'similarity' => $similarity,
+            'counts' => $counts, // 'high' / 'low' => ['logs' => 件数, 'students' => 人数]
             'margin' => config('face.margin'),
             'threshold' => config('face.threshold'),
         ]);

@@ -16,6 +16,7 @@ return new class extends Migration
             $table->foreignId('classroom_id')->unique()->constrained()->cascadeOnDelete();
             $table->string('login_id', 50)->unique(); 
             $table->string('password');  // ハッシュ化して保存する（モデルの casts で自動）
+            $table->boolean('can_login')->default(true); // false ならログインできない（記録は残す）
             $table->rememberToken();     // 「ログインしたままにする」ために使う
             $table->timestamps();
         });

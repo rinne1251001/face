@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Department;
-use App\Models\Enrollment;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -18,7 +18,7 @@ class DepartmentController extends Controller
     public function index(): View
     {
         $departments = Department::query()
-            ->withCount('students') // 生徒数（卒業生も含む。$department->students_count で使える）
+            ->withCount($this->studentsCount()) // 生徒数（卒業生も含む。$department->students_count で使える）
             ->orderBy('id')
             ->get();
 
@@ -39,6 +39,8 @@ class DepartmentController extends Controller
 
     public function show(Department $department): View
     {
+        $department->loadCount($this->studentsCount());
+
         return view('admin.departments.show', compact('department'));
     }
 
@@ -56,8 +58,8 @@ class DepartmentController extends Controller
 
     public function destroy(Department $department): RedirectResponse
     {
-        // 生徒がいる学科は削除できない（データベースでも止めているが、わかりやすい文を出すため先に確かめる）
-        if ($department->students()->exists()) {
+        // 生徒がいる学科（どこかの年度に在籍がある学科）は削除できない（データベースでも止めているが、わかりやすい文を出すため先に確かめる）
+        if ($department->enrollments()->exists()) {
             return back()->with('error', "「{$department->name}」には生徒がいるため削除できません。");
         }
 
@@ -66,15 +68,23 @@ class DepartmentController extends Controller
         return redirect()->route('admin.departments.index')->with('status', '削除しました。');
     }
 
+    // 生徒数（この学科に在籍したことのある生徒の人数。卒業生も含む）
+    //   在籍は年度ごとに1件あるので、同じ生徒を何回も数えないように count(distinct student_id) で数える
+    //   転科した生徒は、前の学科と今の学科の両方に数える
+    /** @return array<string, \Closure> */
+    private function studentsCount(): array
+    {
+        return ['enrollments as students_count' => fn ($query) => $query->select(DB::raw('count(distinct student_id)'))];
+    }
+
     /** @return array<string, mixed> */
     private function validated(Request $request, ?Department $department = null): array
     {
-        // 修業年限は、在校生（今年度とこれからの年度）のいちばん上の学年より短くできない
+        // 修業年限は、この学科の在校生（今年度とこれからの年度の在籍）のいちばん上の学年より短くできない
         // （短くすると、その学年の生徒が年度更新のときに進級も卒業もできなくなるため）
         $minYears = 1;
         if ($department?->exists) {
-            $minYears = max(1, (int) Enrollment::query()
-                ->whereIn('student_id', $department->students()->select('id'))
+            $minYears = max(1, (int) $department->enrollments()
                 ->whereIn('academic_year_id', AcademicYear::query()->whereDate('end_date', '>=', today())->select('id'))
                 ->max('grade'));
         }

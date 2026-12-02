@@ -1,54 +1,124 @@
-@php
-    $yearParam = request()->query('year');
-    $year = $yearParam
-        ? \App\Models\AcademicYear::where('year', $yearParam)->first()
-        : \App\Models\AcademicYear::current();
-
-    $enrollment = $year
-        ? $student->enrollments()->with('schoolClass')->where('academic_year_id', $year->id)->first()
-        : null;
-
-    if (! $enrollment) {
-        $enrollment = $student->enrollments()
-            ->with('schoolClass')
-            ->join('academic_years', 'enrollments.academic_year_id', '=', 'academic_years.id')
-            ->orderByDesc('academic_years.year')
-            ->select('enrollments.*')
-            ->first();
-    }
-@endphp
-
 @extends('layouts.app')
 @section('title', $student->name . ' - 生徒詳細')
+@push('styles')
+<style>
+    .face-container {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 20px;
+    }
+    .face-container img {
+        width: 100px;
+        height: 100px;
+        object-fit: cover;
+        background-color: var(--color-sub);
+        border: 2px solid transparent;
+        display: block;
+    }
+
+    hr {
+        color: var(--color-main);
+        margin-block: 70px;
+    }
+</style>
+@endpush
 @section('content')
     <main class="main">
         <div class="content-wrapper">
 
             <div class="page-header">
                 <h1>{{ $student->name }}</h1>
+                <div>
+                    {{-- 表示している年度の在籍を編集する --}}
+                    <a class="btn" href="{{ route('admin.students.edit', [$student, 'year' => $academicYear?->year]) }}">編集</a>
+                </div>
             </div>
-            <table class="table-container">
-                <tr>
-                    <th>学籍番号</th>
-                    <td>{{ $student->student_number }}</td>
-                </tr>
-                <tr>
-                    <th>名前</th>
-                    <td>{{ $student->name }}</td>
-                </tr>
-                <tr>
-                    <th>学年</th>
-                    <td>{{ $enrollment ? $enrollment->grade . '年' : '未設定' }}</td>
-                </tr>
-                <tr>
-                    <th>クラス</th>
-                    <td>{{ $enrollment?->schoolClass?->name ?? '未定' }}</td>
-                </tr>
-                <tr>
-                    <th>出席番号</th>
-                    <td>{{ $enrollment?->attend_number ? $enrollment->attend_number . '番' : '未定' }}</td>
-                </tr>
-            </table>
+            <div class="table-container">
+                <table>
+                    <tr>
+                        <th>学籍番号</th>
+                        <td>{{ $student->student_number }}</td>
+                    </tr>
+                    <tr>
+                        <th>名前</th>
+                        <td>{{ $student->name }}</td>
+                    </tr>
+                    <tr>
+                        <th>学科</th>
+                        <td>{{ $enrollment?->department?->name ?? '未設定' }}</td>
+                    </tr>
+                    <tr>
+                        <th>学年</th>
+                        <td>{{ $enrollment ? $enrollment->grade . '年' : '未設定' }}</td>
+                    </tr>
+                    <tr>
+                        <th>クラス</th>
+                        <td>{{ $enrollment?->schoolClass?->name ?? '未定' }}</td>
+                    </tr>
+                    <tr>
+                        <th>クラス担任</th>
+                        <td>
+                            {{-- クラスが未定なら担任も未定。クラスはあっても担任がいなければ未設定 --}}
+                            @if ($enrollment?->schoolClass)
+                                {{ $enrollment->schoolClass->teachers->pluck('name')->join('、') ?: '未設定' }}
+                            @else
+                                未定
+                            @endif
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>出席番号</th>
+                        <td>{{ $enrollment?->attend_number ? $enrollment->attend_number . '番' : '未定' }}</td>
+                    </tr>
+                </table>
+            </div>
+
+            {{-- 顔写真（押すと、顔写真の追加・削除の画面へ） --}}
+            <div class="face-container">
+                @forelse ($faceSamples as $sample)
+                    <a href="{{ route('admin.faces.create', $student) }}" title="{{ $sample->created_at?->format('Y/n/j') }}に登録">
+                        <img src="{{ route('admin.faces.image', $sample) }}" alt="{{ $student->name }}の顔写真" loading="lazy">
+                    </a>
+                @empty
+                    <p>顔写真は登録されていません。<a href="{{ route('admin.faces.create', $student) }}">顔写真を登録する</a></p>
+                @endforelse
+            </div>
+
+            <hr>
+
+            {{-- 在籍の履歴（新しい年度が上） --}}
+            <div>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr><th>年度</th><th>学年</th><th>学科</th><th>クラス</th><th>クラス担任</th></tr>
+                        </thead>
+                        <tbody>
+                            @forelse ($enrollments as $history)
+                                <tr>
+                                    <td>{{ $history->academicYear->label }}</td>
+                                    <td>{{ $history->grade }}年</td>
+                                    {{-- 学科は年度ごと（転科した生徒は、転科した年度から変わる） --}}
+                                    <td>{{ $history->department->name }}</td>
+                                    <td>{{ $history->schoolClass?->name ?? '未定' }}</td>
+                                    <td>
+                                        @if ($history->schoolClass)
+                                            {{ $history->schoolClass->teachers->pluck('name')->join('、') ?: '未設定' }}
+                                        @else
+                                            未定
+                                        @endif
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr>
+                                    <td colspan="5">在籍の記録がありません。</td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </main>
 @endsection

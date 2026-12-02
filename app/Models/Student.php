@@ -3,25 +3,17 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Student extends Model
 {
-    protected $fillable = ['name', 'furigana', 'student_number', 'department_id', 'is_active'];
+    protected $fillable = ['name', 'furigana', 'student_number', 'is_active'];
 
     protected function casts(): array
     {
         return ['is_active' => 'boolean'];
-    }
-
-    // 学科（必ず1つ。何年で卒業するかは学科で決まる）
-    /** @return BelongsTo<Department, $this> */
-    public function department(): BelongsTo
-    {
-        return $this->belongsTo(Department::class);
     }
 
     // 受講する授業（1つ以上）

@@ -34,13 +34,14 @@ class DemoStudentSeeder extends Seeder
         foreach ($samples as [$number, $name, $furigana, $attendNumber, $classIndex]) {
             $student = Student::updateOrCreate(
                 ['student_number' => $number],
-                ['name' => $name, 'furigana' => $furigana, 'department_id' => $department->id, 'is_active' => true],
+                ['name' => $name, 'furigana' => $furigana, 'is_active' => true],
             );
 
-            // 今年度の在籍（クラスと出席番号は、在籍のほうに持たせる）
+            // 今年度の在籍（学科・クラス・出席番号は、在籍のほうに持たせる）
             $student->enrollments()->updateOrCreate(
                 ['academic_year_id' => $year->id],
                 [
+                    'department_id' => $department->id,
                     'grade' => 1,
                     'school_class_id' => $classIndex === null ? null : $classes->get($classIndex)?->id,
                     'attend_number' => $attendNumber,

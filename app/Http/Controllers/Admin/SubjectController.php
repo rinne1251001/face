@@ -71,15 +71,15 @@ class SubjectController extends Controller
             ->with('status', "「{$subject->name}（{$subject->schedule_label}）」を追加しました。".$this->addedMessage($added));
     }
 
-    public function show(Subject $subject): View
-    {
-        return view('admin.subjects.show', compact('subject'));
-    }
-
     // 編集画面（読み取り専用の年度の授業なら、見るだけの画面になる）
     public function edit(Subject $subject): View
     {
         return view('admin.subjects.form', $this->formData($subject->academicYear, $subject));
+    }
+
+    public function show(Subject $subject): View
+    {
+        return view('admin.subjects.show', compact('subject'));
     }
 
     public function update(Request $request, Subject $subject): RedirectResponse

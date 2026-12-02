@@ -54,6 +54,10 @@ class TestAttendanceSeeder extends Seeder
 
     private const ABSENT_MANUAL = 30;    // 欠席のうち、教師が手動で「欠席」と記録した割合（残りは記録なし）
 
+    private const LOOKALIKE = 2;         // 顔認証のうち、認められる前に「そっくりな生徒がいて認められなかった照合」が1回あった割合（%）
+
+    private const REJECTED = 3;          // 顔認証のうち、認められる前に「写りが悪くて類似度が低かった照合」が1回あった割合（%）
+
     // 出席記録の列（まとめて INSERT するので、全ての行を同じ列・同じ順にそろえる）
     private const COLUMNS = ['student_id', 'subject_id', 'date', 'period', 'status', 'method', 'match_log_id', 'teacher_id', 'created_at', 'updated_at'];
 
@@ -61,7 +65,7 @@ class TestAttendanceSeeder extends Seeder
     private array $profiles = [];
 
     /** @var array<string, int> 状態ごとの件数（最後に表示する） */
-    private array $counts = ['present' => 0, 'late' => 0, 'excused' => 0, 'absent' => 0, 'missing' => 0, 'lessons' => 0];
+    private array $counts = ['present' => 0, 'late' => 0, 'excused' => 0, 'absent' => 0, 'missing' => 0, 'lessons' => 0, 'failed' => 0];
 
     /** @var array<int, array{0: int, 1: int}> 生徒ID => [出席＋遅刻, 公欠を除いたコマ数]（最後に表示する） */
     private array $tally = [];
@@ -107,13 +111,16 @@ class TestAttendanceSeeder extends Seeder
     {
         $students = Student::query()
             ->whereHas('enrollments', fn ($q) => $q->where('academic_year_id', $year->id))
-            ->with(['department', 'enrollments' => fn ($q) => $q->where('academic_year_id', $year->id)])
+            ->with(['enrollments' => fn ($q) => $q->where('academic_year_id', $year->id)->with('department')])
             ->orderBy('id')
             ->get();
 
         foreach ($students as $student) {
             $enrollment = $student->enrollments->first();
-            $years = $student->department->years;
+            if ($enrollment === null) {
+                continue; // whereHas で、その年度に在籍している生徒だけにしているので、ふつうは起きない
+            }
+            $years = $enrollment->department->years; // その年度の学科の修業年限（転科した生徒は、転科したあとの学科）
 
             // タイプを割合で選ぶ（例：1〜75 なら good、76〜90 なら average …）
             $roll = fake()->numberBetween(1, 100);
@@ -128,8 +135,8 @@ class TestAttendanceSeeder extends Seeder
 
             $this->profiles[$student->id] = [
                 'type' => $type,
-                'final' => $years >= 2 && $enrollment !== null && $enrollment->grade >= $years, // 就職活動をする学年
-                'class_id' => $enrollment?->school_class_id,
+                'final' => $years >= 2 && $enrollment->grade >= $years, // 就職活動をする学年
+                'class_id' => $enrollment->school_class_id,
             ];
         }
     }
@@ -147,12 +154,17 @@ class TestAttendanceSeeder extends Seeder
         foreach ($logIds->chunk(1000) as $chunk) {
             MatchLog::whereIn('id', $chunk)->delete();
         }
+        // 出席につながらなかった照合（そっくりな生徒がいて認められなかった照合）も、その期間の分を消す
+        MatchLog::query()
+            ->where('accepted', false)
+            ->whereBetween('created_at', [$from->copy()->startOfDay()->toDateTimeString(), $to->copy()->endOfDay()->toDateTimeString()])
+            ->delete();
     }
 
     // 出席記録を組み立てる（まだ保存しない）
     /**
      * @param  Collection<int, Subject>  $subjects
-     * @return list<array{attendance: array<array-key, mixed>, log: array<array-key, mixed>|null}>
+     * @return list<array{attendance: array<array-key, mixed>, log: array<array-key, mixed>|null, extra: list<array<array-key, mixed>>}>
      */
     private function build(Collection $subjects, CarbonInterface $from, CarbonInterface $to, CarbonInterface $later): array
     {
@@ -242,7 +254,7 @@ class TestAttendanceSeeder extends Seeder
     }
 
     // 1件の出席記録（と、顔認証なら照合ログ）。記録なしの欠席なら null
-    /** @return array{attendance: array<array-key, mixed>, log: array<array-key, mixed>|null}|null */
+    /** @return array{attendance: array<array-key, mixed>, log: array<array-key, mixed>|null, extra: list<array<array-key, mixed>>}|null */
     private function record(string $status, int $studentId, int $subjectId, ?int $teacherId, CarbonInterface $date, int $period): ?array
     {
         $start = Carbon::parse($date->toDateString().' '.config("school.periods.{$period}.start"));
@@ -275,11 +287,49 @@ class TestAttendanceSeeder extends Seeder
             'attendance' => array_merge(array_fill_keys(self::COLUMNS, null), $factory->raw($keys)),
             // 顔認証の記録には照合ログがある（照合した教師は、受付の画面を開いていた教師）
             'log' => $byFace ? MatchLogFactory::new()->at($time)->raw(['student_id' => $studentId, 'teacher_id' => $teacherId]) : null,
+            // 顔認証のうち一部は、その少し前に、認められなかった照合があった（出席にはつながらない）
+            'extra' => $byFace ? $this->failedTries($studentId, $teacherId, $time) : [],
         ];
     }
 
+    // 顔認証で認められる前の、認められなかった照合（古い順。出席にはつながらない）
+    //   ・写りが悪くて、だれとも似ていなかった照合（類似度がしきい値より低い）… REJECTED %
+    //   ・そっくりな生徒がいて、1位と2位の差（margin）が小さかった照合 … LOOKALIKE %
+    //   いちばん近かったのは本人、2番目は同じクラスのほかの生徒
+    /** @return list<array<array-key, mixed>> */
+    private function failedTries(int $studentId, ?int $teacherId, CarbonInterface $time): array
+    {
+        $tries = [];
+        if ($this->chance(self::REJECTED)) {
+            $tries[] = MatchLogFactory::new()->rejected()->at($time->copy()->subSeconds(fake()->numberBetween(25, 60)))
+                ->raw(['student_id' => $studentId, 'second_student_id' => $this->lookalikeOf($studentId), 'teacher_id' => $teacherId]);
+        }
+        if ($this->chance(self::LOOKALIKE)) {
+            $tries[] = MatchLogFactory::new()->lookalike()->at($time->copy()->subSeconds(fake()->numberBetween(3, 20)))
+                ->raw(['student_id' => $studentId, 'second_student_id' => $this->lookalikeOf($studentId), 'teacher_id' => $teacherId]);
+        }
+
+        return $tries;
+    }
+
+    // そっくりの照合の、2番目に近かった生徒：同じクラスのほかの生徒（いなければ、ほかの生徒。だれもいなければ null）
+    private function lookalikeOf(int $studentId): ?int
+    {
+        $classId = $this->profiles[$studentId]['class_id'] ?? null;
+        $others = array_keys(array_filter(
+            $this->profiles,
+            fn (array $profile, int $id) => $id !== $studentId && ($classId === null || $profile['class_id'] === $classId),
+            ARRAY_FILTER_USE_BOTH,
+        ));
+        if ($others === []) {
+            $others = array_values(array_diff(array_keys($this->profiles), [$studentId]));
+        }
+
+        return $others === [] ? null : $others[array_rand($others)];
+    }
+
     // まとめて保存する（照合ログを先に保存して、その ID を出席記録に入れる）
-    /** @param list<array{attendance: array<array-key, mixed>, log: array<array-key, mixed>|null}> $rows */
+    /** @param list<array{attendance: array<array-key, mixed>, log: array<array-key, mixed>|null, extra: list<array<array-key, mixed>>}> $rows */
     private function insert(array $rows): void
     {
         foreach (array_chunk($rows, 1000) as $chunk) {
@@ -290,6 +340,13 @@ class TestAttendanceSeeder extends Seeder
                 MatchLog::insert($logs);
                 // 今入れた照合ログの ID（入れた順）
                 $ids = MatchLog::where('id', '>', $before)->orderBy('id')->pluck('id')->all();
+            }
+
+            // 認められなかった照合（出席記録とはつながらないので、ID は使わない）
+            $extras = array_merge(...array_column($chunk, 'extra'));
+            if ($extras !== []) {
+                MatchLog::insert($extras);
+                $this->counts['failed'] += count($extras);
             }
 
             $next = 0;
@@ -330,7 +387,7 @@ class TestAttendanceSeeder extends Seeder
         $low = collect($this->tally)->filter(fn ($t) => $t[1] > 0 && $t[0] / $t[1] * 100 < 70)->count();
 
         $this->command?->info(sprintf(
-            '出席記録：%s〜%s（%dコマ）／ 出席 %d・遅刻 %d・公欠 %d・欠席 %d（ほかに記録なしの欠席 %d）／ 出席率が70%%未満の生徒 %d人',
+            '出席記録：%s〜%s（%dコマ）／ 出席 %d・遅刻 %d・公欠 %d・欠席 %d（ほかに記録なしの欠席 %d）／ 出席率が70%%未満の生徒 %d人 ／ 認められなかった照合 %d件',
             $from->format('n/j'),
             $to->format('n/j'),
             $this->counts['lessons'],
@@ -340,6 +397,7 @@ class TestAttendanceSeeder extends Seeder
             $this->counts['absent'] - $this->counts['missing'],
             $this->counts['missing'],
             $low,
+            $this->counts['failed'],
         ));
     }
 }

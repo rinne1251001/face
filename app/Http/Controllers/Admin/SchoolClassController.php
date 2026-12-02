@@ -8,10 +8,14 @@ use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
+use App\Models\Enrollment;
 use App\Models\SchoolClass;
+use App\Models\Subject;
+use App\Services\WeekTimetable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -127,16 +131,76 @@ class SchoolClassController extends Controller
             ->with('status', "「{$schoolClass->name}」を追加しました。");
     }
 
-    public function show(SchoolClass $schoolClass): View
+    // 詳細画面（クラスの生徒と、クラスとして受ける授業の1週間のカレンダー）
+    // カレンダーは ?date=2026-11-09 でその日を含む週。省略すると今週（今日がこのクラスの年度でなければ、年度の最初の週）
+    public function show(Request $request, SchoolClass $schoolClass, WeekTimetable $timetable): View
     {
-        $classroom = $schoolClass->classroom; // ホームルームの教室（未設定なら null）
-        $academicYear = $schoolClass->academicYear; // 画面の上の「年度更新」へのリンクに使う
-        $teachers = $schoolClass->teachers()->orderBy('name')->get(); // 受け持ちの教師（0人以上）
-        $students = $schoolClass->students()->orderBy('name')->get(); // クラスの生徒（0人以上）
+        $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
 
-        $schoolClass->loadCount('students');
-        
-        return view('admin.classes.show', compact('schoolClass', 'classroom', 'academicYear', 'teachers', 'students'));
+        // 画面で使う関連を、まとめて読み込む（関連ごとに SQL 1回。ビューで $schoolClass->teachers などと書いても、もう SQL は出ない）
+        $schoolClass->load([
+            'classroom',    // ホームルームの教室（未設定なら null）
+            'academicYear', // 画面の上の「年度更新」へのリンクに使う
+            'teachers' => fn ($query) => $query->orderBy('name'), // 受け持ちの教師（0人以上）
+        ]);
+        $year = $schoolClass->academicYear;
+
+        // クラスの生徒（このクラスの在籍）。出席番号・学科は在籍（年度ごと）にある
+        //   並びは出席番号の順（数字として並べる。出席番号が未定の生徒は最後に、名前の順）
+        $enrollments = $schoolClass->enrollments()
+            ->with([
+                'department',
+                // 在籍年数：このクラスの年度までに、何年度在籍したか（留年すると学年より多くなる）
+                'student' => fn ($query) => $query->withCount(['enrollments as years_count' => fn ($query) => $query
+                    ->whereIn('academic_year_id', AcademicYear::query()->where('year', '<=', $year->year)->select('id'))]),
+            ])
+            ->orderByRaw('enrollments.attend_number is null') // 未定（null）は最後
+            ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER)
+            ->orderBy('id')
+            ->get();
+
+        // このクラスの生徒の学科と人数（1つのクラスに、いくつかの学科の生徒がいることもある。学科の登録順）
+        $departments = $enrollments->groupBy('department_id')->sortKeys()
+            ->map(fn ($group) => ['name' => $group->first()->department->name, 'count' => $group->count()]);
+
+        // 1週間のカレンダーの週（月曜日）
+        $today = today();
+        $date = match (true) {
+            $request->filled('date') => Carbon::parse((string) $request->query('date')),
+            $today->between($year->start_date, $year->end_date) => $today,
+            default => Carbon::instance($year->start_date), // 年度の最初の日
+        };
+        $monday = $date->startOfWeek(Carbon::MONDAY);
+
+        // クラスとして受ける授業のカレンダー（教師のホームの「担当クラス」と同じ WeekTimetable で作る）
+        //   このクラスの年度の授業を全部渡し、そのうちこのクラスが受ける時限だけを出す
+        //   （授業変更で、ふだんは受けない授業に移ってくることもあるので、受講生で先に絞り込まない）
+        //   academicYear … 授業の期間（前期・後期など）を調べるため、students.enrollments … どのクラスの授業かを調べるため
+        //   （在籍は、この年度の分だけ読み込めばよい。授業の受講生のクラスは、授業の年度の在籍で決まるため）
+        $subjects = Subject::query()
+            ->where('academic_year_id', $year->id)
+            ->with(['academicYear', 'schedules', 'students.enrollments' => fn ($query) => $query->where('academic_year_id', $year->id)])
+            ->orderBy('name')
+            ->get();
+        ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod] = $timetable->build($monday, $subjects, $schoolClass->id);
+
+        return view('admin.classes.show', [
+            'schoolClass' => $schoolClass,
+            'classroom' => $schoolClass->classroom,
+            'academicYear' => $year,
+            'teachers' => $schoolClass->teachers,
+            'enrollments' => $enrollments,
+            'departments' => $departments,
+            // 週のカレンダー
+            'monday' => $monday,
+            'isThisWeek' => $monday->isSameDay($today->copy()->startOfWeek(Carbon::MONDAY)),
+            'days' => $days,             // 表示する日（土日は授業があるときだけ）
+            'grid' => $grid,             // [時限][日付] の授業
+            'lastPeriod' => $lastPeriod, // 最後の時限
+            // 前の週・次の週が、このクラスの年度にかかっているか（かかっていなければ、◀・▶ を出さない）
+            'hasPrevWeek' => $monday->copy()->subDay()->gte($year->start_date),
+            'hasNextWeek' => $monday->copy()->addWeek()->lte($year->end_date),
+        ]);
     }
     
     // 編集画面（読み取り専用の年度のクラスなら、見るだけの画面になる）

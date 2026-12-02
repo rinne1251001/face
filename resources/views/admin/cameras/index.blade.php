@@ -22,6 +22,7 @@
                                     <a href="{{ route('admin.cameras.show', $camera) }}">
                                         {{ $camera->classroom->name ?? 'カメラ #' . $camera->id }}
                                     </a>
+                                    <br><span class="subtext">{{ $camera->can_login ? 'ログインできる' : 'ログイン不可' }}</span>
                                 </td>
                                 <td><a class="btn-action" href="{{ route('admin.cameras.edit', $camera) }}">編集</a></td>
                             </tr>

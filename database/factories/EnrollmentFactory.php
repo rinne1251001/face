@@ -6,7 +6,7 @@ use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
-// 在籍（生徒 × 年度。その年度の学年・クラス・出席番号・年度末の結果）
+// 在籍（生徒 × 年度。その年度の学科・学年・クラス・出席番号・年度末の結果）
 /** @extends Factory<Enrollment> */
 class EnrollmentFactory extends Factory
 {
@@ -17,6 +17,7 @@ class EnrollmentFactory extends Factory
         return [
             'student_id' => StudentFactory::new(),
             'academic_year_id' => AcademicYearFactory::new(),
+            'department_id' => DepartmentFactory::new(), // その年度の学科
             'grade' => 1,
             'school_class_id' => null, // クラス未定
             'attend_number' => null,   // 出席番号未定
