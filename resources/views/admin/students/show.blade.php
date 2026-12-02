@@ -25,8 +25,8 @@
 
 @section('content')
     <main class="main">
-        <div class="content-wrapper">
-            <table>
+        <div>
+            <table class="table-container">
                 <tr>
                     <th>学籍番号</th>
                     <td>{{ $student->student_number }}</td>

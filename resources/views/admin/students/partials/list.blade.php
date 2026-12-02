@@ -7,7 +7,7 @@
 </div>
 
 <div class="table-wrapper">
-    <table class="student-table">
+    <table class="table-container">
         <thead>
             <tr>
                 {{-- 並び替えを増やすときは、<th> をこの形に変えて、コントローラーの sortColumns() に1行足す --}}

@@ -1,13 +1,5 @@
 @extends('layouts.app')
 @section('title', '生徒を一斉に追加（'.$year->label.'）')
-@push('styles')
-<style>
-    .bulk-table td { padding: 2px; vertical-align: middle; }
-    .bulk-table input, .bulk-table select { width: 100%; box-sizing: border-box; }
-    .bulk-table .row-no { width: 3em; text-align: right; color: #6b7280; }
-    .bulk-table .invalid { border-color: #b91c1c; background: #fef2f2; }
-</style>
-@endpush
 @section('content')
 
 <main class="main">
@@ -75,7 +67,7 @@
                 <button type="button" id="apply-class">全行に反映</button>
             </p>
 
-            <table class="bulk-table">
+            <table class="table-container">
                 <thead>
                     <tr>
                         <th></th>
