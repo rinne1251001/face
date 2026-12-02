@@ -23,8 +23,15 @@ class LoginController extends Controller
     public function login(Request $request): RedirectResponse
     {
         $credentials = $request->validate([
-            'login_id' => ['required', 'string', 'max:50'],
+            'login_id' => [
+                'required',
+                'string',
+                'max:50',
+                'regex:/^[a-zA-Z0-9_-]+$/',
+            ],
             'password' => ['required', 'string'],
+        ], [
+            'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください。',
         ]);
 
         // can_login が false の教師は、IDとパスワードが合っていてもログインできない

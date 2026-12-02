@@ -23,7 +23,16 @@
             <input type="hidden" name="year" value="{{ $year?->year }}">
 
             <p><label>名前<br><input name="name" value="{{ old('name', $teacher->name) }}" required></label></p>
-            <p><label>ログインID<br><input name="login_id" value="{{ old('login_id', $teacher->login_id) }}" required></label></p>
+            <p><label>ログインID<br>
+                <input name="login_id"
+                       value="{{ old('login_id', $teacher->login_id) }}"
+                       pattern="[a-zA-Z0-9_-]+"
+                       title="半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください"
+                       maxlength="50"
+                       required>
+            </label>
+            <br><span class="muted">半角英数字・ハイフン（-）・アンダースコア（_）のみ使えます。空白や全角文字は入力できません。</span>
+            </p>
             <p><label>パスワード（8文字以上）<br>
                 <input type="password" name="password" autocomplete="new-password" @required(! $teacher->exists)>
             </label>

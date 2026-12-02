@@ -39,7 +39,7 @@ class TeacherController extends Controller
 
         // 空白（全角の空白も）で区切って、キーワードごとに分ける
         // 例：「山田 数学」→ ['山田', '数学']（両方に当てはまる教師だけを出す）
-        $keywords = preg_split('/[\s　]+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $keywords = preg_split('/[\s ]+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         // リレーションごとに with() を分ける（1つの配列にまとめると、引数がどちらのリレーションか PHPStan が区別できない）
         // 受け持ちクラス・担当授業は、その年度の分だけ
@@ -89,7 +89,6 @@ class TeacherController extends Controller
     {
         return view('admin.teachers.show', compact('teacher'));
     }
-
 
     public function edit(Request $request, Teacher $teacher): View
     {
@@ -190,7 +189,13 @@ class TeacherController extends Controller
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
-            'login_id' => ['required', 'string', 'max:50', Rule::unique('teachers')->ignore($teacher)],
+            'login_id' => [
+                'required',
+                'string',
+                'max:50',
+                'regex:/^[a-zA-Z0-9_-]+$/',
+                Rule::unique('teachers')->ignore($teacher),
+            ],
             // 新規登録では必須。編集では空欄なら今のパスワードのまま
             'password' => [$teacher ? 'nullable' : 'required', 'string', 'min:8', 'max:100'],
             'class_ids' => ['nullable', 'array'],             // 受け持ちクラスは0個でもよい
@@ -198,7 +203,9 @@ class TeacherController extends Controller
             'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $yearId)],
             'subject_ids' => ['nullable', 'array'],           // 担当授業も0個でもよい（あとから授業の画面でも設定できる）
             'subject_ids.*' => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $yearId)],
-        ], [], [
+        ], [
+            'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください（空白や全角文字は使えません）。',
+        ], [
             'class_ids.*' => '受け持ちクラス',
             'subject_ids.*' => '担当授業',
         ]);
