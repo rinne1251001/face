@@ -46,6 +46,10 @@
                 <h2>顔写真一覧</h2>
             </a>
 
+            <a class="link" href="{{ route('admin.faces.lookalikes') }}">
+                <h2>そっくり一覧</h2>
+            </a>
+
             <a class="link" href="{{ route('admin.cards.index') }}">
                 <h2>入校証一覧</h2>
             </a>

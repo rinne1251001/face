@@ -58,6 +58,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         // 顔写真
         Route::get('faces', [Admin\FaceSampleController::class, 'index'])->name('faces.index');
+        Route::get('faces/lookalikes', [Admin\FaceSampleController::class, 'lookalikes'])->name('faces.lookalikes');
         Route::get('students/{student}/faces', [Admin\FaceSampleController::class, 'create'])->name('faces.create');
         Route::post('students/{student}/faces', [Admin\FaceSampleController::class, 'store'])->name('faces.store');
         Route::get('face-samples/{faceSample}/image', [Admin\FaceSampleController::class, 'image'])->name('faces.image');
@@ -85,7 +86,6 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::delete('schedules/lesson-changes/{group}', [Admin\ScheduleController::class, 'destroyLessonChange'])->name('schedules.lesson-changes.destroy')->whereUuid('group');
 
         // 照合
-        Route::get('matches/faces', [Admin\FaceSampleController::class, 'index'])->name('faces.index');
         Route::get('matches', [Admin\MatchController::class, 'index'])->name('matches.index');
         Route::get('matches/link', [Admin\MatchController::class, 'link'])->name('matches.link');
 
@@ -130,7 +130,7 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::post('logout', [Teacher\LoginController::class, 'logout'])->name('logout');
 
         // 担当授業：詳細・出席一覧と、表からの出欠の変更
-        Route::resource('subjects', SubjectController::class)->only(['index', 'show']);
+        Route::resource('subjects', Teacher\SubjectController::class)->only(['show']); // Teacher\ を付ける。index メソッドはまだないので show だけ
         Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
         Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
 

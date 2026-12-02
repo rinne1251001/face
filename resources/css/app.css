@@ -412,6 +412,7 @@ button {
     border: 1px solid var(--color-bg);
     padding-block: 7px;
     padding-inline: 20px;
+    white-space: nowrap;
 }
 .table-container td {
     color: var(--color-font);
