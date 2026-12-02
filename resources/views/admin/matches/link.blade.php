@@ -42,19 +42,19 @@
                 <h2>照合ログ一覧</h2>
             </a>
 
-            <a class="link" href="#">
-                <h2>顔認証</h2>
+            <a class="link" href="{{ route('admin.faces.index') }}">
+                <h2>顔写真一覧</h2>
             </a>
 
-            <a class="link" href="#">
+            <a class="link" href="{{ route('admin.cards.index') }}">
                 <h2>入校証一覧</h2>
             </a>
 
-            <a class="link" href="#">
+            <a class="link" href="{{ route('admin.face.match.show') }}">
                 <h2>顔認証テスト</h2>
             </a>
 
-            <a class="link" href="#">
+            <a class="link" href="{{ route('admin.cards.match.show') }}">
                 <h2>入校証テスト</h2>
             </a>
         </div>

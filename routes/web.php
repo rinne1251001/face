@@ -57,6 +57,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::resource('students', Admin\StudentController::class);
 
         // 顔写真
+        Route::get('faces', [Admin\FaceSampleController::class, 'index'])->name('faces.index');
         Route::get('students/{student}/faces', [Admin\FaceSampleController::class, 'create'])->name('faces.create');
         Route::post('students/{student}/faces', [Admin\FaceSampleController::class, 'store'])->name('faces.store');
         Route::get('face-samples/{faceSample}/image', [Admin\FaceSampleController::class, 'image'])->name('faces.image');
@@ -84,6 +85,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::delete('schedules/lesson-changes/{group}', [Admin\ScheduleController::class, 'destroyLessonChange'])->name('schedules.lesson-changes.destroy')->whereUuid('group');
 
         // 照合
+        Route::get('matches/faces', [Admin\FaceSampleController::class, 'index'])->name('faces.index');
         Route::get('matches', [Admin\MatchController::class, 'index'])->name('matches.index');
         Route::get('matches/link', [Admin\MatchController::class, 'link'])->name('matches.link');
 

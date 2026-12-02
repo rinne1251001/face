@@ -6,8 +6,8 @@
     @endif
 </div>
 
-<div class="table-wrapper">
-    <table class="table-container">
+<div class="table-container">
+    <table>
         <thead>
             <tr>
                 {{-- 並び替えを増やすときは、<th> をこの形に変えて、コントローラーの sortColumns() に1行足す --}}
@@ -36,13 +36,15 @@
                         @if ($student->face_samples_count > 0)
                             {{ $student->face_samples_count }}枚
                         @else
-                            <span class="badge-photo-none">未登録</span>
+                            <span class="badge-status inactive">未登録</span>
                         @endif
                     </td>
-                    <td class="action-links">
-                        {{-- 読み取り専用の年度では、見るだけの画面になる --}}
-                        <a href="{{ route('admin.students.edit', [$student, 'year' => $year->year]) }}" class="btn-action">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
-                        <a href="{{ route('admin.faces.create', $student) }}">顔を登録</a>
+                    <td>
+                        <div class="action-links">
+                            {{-- 読み取り専用の年度では、見るだけの画面になる --}}
+                            <a href="{{ route('admin.students.edit', [$student, 'year' => $year->year]) }}" class="btn-action">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
+                            <a href="{{ route('admin.faces.create', $student) }}">顔を登録</a>
+                        </div>
                     </td>
                 </tr>
             @empty

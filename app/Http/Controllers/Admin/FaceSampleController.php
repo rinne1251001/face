@@ -22,6 +22,13 @@ class FaceSampleController extends Controller
 {
     public function __construct(private FaceMatcher $matcher) {}
 
+    public function index(): View
+    {
+        $students = Student::all();
+
+        return view('admin.faces.index', compact('students'));
+    }
+
     // admin/faces/register.blade.php（顔の登録画面）を表示
     public function create(Student $student): View
     {

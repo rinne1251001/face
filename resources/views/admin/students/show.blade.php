@@ -18,14 +18,15 @@
     }
 @endphp
 
-
 @extends('layouts.app')
-
 @section('title', $student->name . ' - 生徒詳細')
-
 @section('content')
     <main class="main">
-        <div>
+        <div class="content-wrapper">
+
+            <div class="page-header">
+                <h1>{{ $student->name }}</h1>
+            </div>
             <table class="table-container">
                 <tr>
                     <th>学籍番号</th>

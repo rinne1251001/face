@@ -2,18 +2,6 @@
 @section('title', '生徒一覧')
 @push('styles')
 <style>
-:root {
-    /* ステータスバッジ（有効・無効・写真なし） */
-    --color-status-active-bg: #dcfce7;
-    --color-status-active-text: #166534;
-    --color-status-inactive-bg: #fee2e2;
-    --color-status-inactive-text: #991b1b;
-    --color-status-warning-text: #d97706;
-}
-
-/* 全体 */
-.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-
 /* ボタン */
 .btn-action { color: var(--color-main); text-decoration: none; font-size: 13px; padding: 4px 8px; border: 1px solid var(--color-font-light); border-radius: 4px; background: var(--color-bg); }
 .btn-action:hover { background: var(--color-bg); }
@@ -28,13 +16,6 @@
 
 /* テーブル */
 .table-info { display: flex; justify-content: space-between; font-size: 14px; color: var(--color-font-light); margin-bottom: 10px; }
-.table-wrapper { overflow-x: auto; border: 1px solid var(--color-font-light); border-radius: 8px; background: var(--color-bg); }
-.student-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
-.student-table th { background: var(--color-bg); color: var(--color-font-light); padding: 12px 16px; font-weight: 600; border-bottom: 1px solid var(--color-font-light); white-space: nowrap; }
-.student-table th.sortable { padding: 0; }
-.student-table td { padding: 12px 16px; border-bottom: 1px solid var(--color-bg); vertical-align: middle; }
-.student-table tr:last-child td { border-bottom: none; }
-.student-table tr:hover { background: var(--color-bg); }
 
 /* 並び替え（見出し全体をリンクにして、どこを押しても並び替わるようにする） */
 .sort-link { display: flex; align-items: center; gap: 2px; padding: 12px 16px; color: inherit; text-decoration: none; user-select: none; }
@@ -43,10 +24,7 @@
 [data-ajax-list][aria-busy="true"] { opacity: .5; transition: opacity .2s; } /* 読み込み中は少し薄くする */
 
 /* バッジ・その他 */
-.badge-status { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
-.badge-status.active { background: var(--color-status-active-bg); color: var(--color-status-active-text); }
-.badge-status.inactive { background: var(--color-status-inactive-bg); color: var(--color-status-inactive-text); }
-.badge-photo-none { color: var(--color-status-warning-text); font-weight: 500; }
+.badge-status.inactive { color: var(--color-accent); }
 .action-links { display: flex; gap: 8px; }
 .year-switch { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
 
