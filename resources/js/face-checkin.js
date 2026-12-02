@@ -1,6 +1,9 @@
 // 出席受付（教師の画面）
 // 流れ：入校証をリーダーにかざす → カメラの上に持ち主の名前を出す → 顔認証で本人か確かめる → 出席を記録する
-// 「入校証なしで受付」に切り替えると、これまでどおり顔認証だけで受け付ける（カメラに顔が写るたびに自動で照合する）
+// 受付の方法（mode）は、ボタンで次の3つから切り替えられる
+//   card_face … 入校証をかざしてから顔認証（ふだんの受付）
+//   face      … 顔認証だけ（入校証なし。カメラに顔が写るたびに自動で照合する）
+//   card      … 入校証だけ（顔認証なし。かざした時点で出席を記録する。カメラが使えないときは自動でこれになる）
 import {
     init, startCamera, warmupDetection, attachOverlay, showLabel,
     analyze, averageEmbedding, sleep, esc, MODEL_VERSION,
@@ -16,7 +19,8 @@ const video = document.getElementById('video');
 const overlayCanvas = document.getElementById('overlay');
 const toggleBtn = document.getElementById('toggleBtn');
 const readerBtn = document.getElementById('readerBtn');
-const modeBtn = document.getElementById('modeBtn');
+const faceOnlyBtn = document.getElementById('faceOnlyBtn');
+const cardOnlyBtn = document.getElementById('cardOnlyBtn');
 const logEl = document.getElementById('log');
 const recordedCountEl = document.getElementById('recordedCount');
 
@@ -72,7 +76,8 @@ function showNotice(notice) {
 const readerUnsupported = CardWatcher.unsupportedReason();
 
 let running = true;                   // 受付中か（一時停止中は照合しない）
-let useCard = true;                   // 入校証を使うか（false なら顔認証だけ）
+let mode = 'card_face';               // 受付の方法（card_face／face／card。いちばん上の説明を参照）
+let cameraError = null;               // カメラや顔認証の準備に失敗したときの理由（そのときは入校証のみで受け付ける）
 let touchedIdm = null;                // かざされた入校証の IDm（まだ処理していないもの）
 let currentIdm = null;                // いま処理している入校証の IDm
 let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
@@ -83,7 +88,7 @@ let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
 const watcher = new CardWatcher({
     // 入校証がかざされた（置きっぱなしの間は1回だけ呼ばれる）。ここでは覚えるだけで、処理は loop() がする
     onTouch: (idm) => {
-        if (running && useCard && idm !== currentIdm) touchedIdm = idm;
+        if (running && mode !== 'face' && idm !== currentIdm) touchedIdm = idm;
     },
     onState: (state, message) => {
         const label = { idle: '未接続', connecting: '接続中', ready: '接続済み' }[state];
@@ -155,8 +160,8 @@ async function post(url, body) {
     return data;
 }
 
-// 入校証の持ち主を調べる
-const postCard = (idm) => post(root.dataset.cardUrl, { idm });
+// 入校証の持ち主を調べる（cardOnly が true なら、顔認証をしないで、サーバーがそのまま出席を記録する）
+const postCard = (idm, cardOnly = false) => post(root.dataset.cardUrl, { idm, card_only: cardOnly });
 
 // 顔の特徴量を送って、出席を記録する（入校証をかざしたあとなら、その IDm も一緒に送る）
 const postCheckin = (embedding, idm = null) => post(root.dataset.checkinUrl, {
@@ -197,9 +202,11 @@ function report(r) {
 // 入校証 → 顔認証 の受付（1人分）
 // =====================================================================
 
-// 入校証がかざされるのを待つ（一時停止・顔認証のみへの切り替え・リーダーの切断で待つのをやめたときは null）
+// 入校証がかざされるのを待つ（一時停止・受付の方法の切り替え・リーダーの切断で待つのをやめたときは null）
+//   待っている間に方法が変わったら、一度抜ける（新しい方法の案内を出し直すため）
 async function waitTouch() {
-    while (running && useCard && watcher.connected) {
+    const startMode = mode;
+    while (running && mode === startMode && watcher.connected) {
         if (touchedIdm) {
             const idm = touchedIdm;
             touchedIdm = null;
@@ -223,7 +230,7 @@ async function verifyFace(student, idm) {
     const until = Date.now() + FACE_WAIT;
     let last = null;
 
-    for (let tries = 0; tries < FACE_TRIES && Date.now() < until && running && useCard;) {
+    for (let tries = 0; tries < FACE_TRIES && Date.now() < until && running && mode === 'card_face';) {
         // 案内を上に細く出す（顔が見えるように）
         showNotice({ title: name, sub: 'カメラの正面に立ってください', place: 'top' });
         const collected = await collectFrames();
@@ -245,32 +252,43 @@ async function verifyFace(student, idm) {
 // リーダーがつながっていないときに、カメラの上に出す案内
 function readerNotice() {
     if (readerUnsupported) {
-        return { title: 'リーダーを使えません', sub: '「入校証なしで受付」に切り替えてください', tone: 'ng' };
+        return { title: 'リーダーを使えません', sub: '「顔認証のみ」に切り替えてください', tone: 'ng' };
     }
     if (watcher.state === 'connecting') return { title: 'リーダーに接続しています…' };
-    return { title: 'リーダーを接続してください', sub: '下の「リーダーに接続」を押してください' };
+    return { title: 'リーダーを接続してください', sub: '下の「リーダー接続」を押してください' };
+}
+
+// 受付の方法ごとに、状態の行に出す案内
+function modeStatus() {
+    if (mode === 'face') return '顔認証のみで受付中です。1人ずつカメラの正面に立ってください。';
+    if (mode === 'card_face') return '受付中です。入校証をリーダーにかざしてください。';
+    return cameraError === null
+        ? '入校証のみで受付中です（顔認証はしません）。入校証をリーダーにかざしてください。'
+        : `カメラを使えないため、入校証のみで受付中です（${cameraError}）。入校証をリーダーにかざしてください。`;
 }
 
 async function cardRound() {
+    const cardOnly = mode === 'card'; // 入校証のみ（顔認証をしない）か
+
     // 1. 入校証を待つ（待っている間は顔の検出をしない）
     if (!watcher.connected) {
         showNotice(readerNotice());
-        setStatus('入校証リーダーがつながっていません。');
+        setStatus('入校証リーダーがつながっていません');
         await sleep(300);
         return;
     }
-    showNotice({ title: '入校証をかざしてください' });
-    setStatus('受付中です。入校証をリーダーにかざしてください。');
+    showNotice({ title: '入校証をかざしてください', sub: cardOnly ? '入校証のみで受付中です（顔認証はしません）' : null });
+    setStatus(modeStatus());
     const idm = await waitTouch();
     if (!idm) return;
 
     currentIdm = idm;
     try {
-        // 2. 入校証の持ち主を調べる
-        setStatus('入校証を確認しています…');
-        let r = await postCard(idm);
+        // 2. 入校証の持ち主を調べる（入校証のみのときは、サーバーがそのまま出席を記録して、結果を返す）
+        setStatus(cardOnly ? '出席を記録しています…' : '入校証を確認しています…');
+        let r = await postCard(idm, cardOnly);
 
-        // 3. 持ち主が分かったら、名前を出して顔認証をする
+        // 3. 持ち主が分かったら、名前を出して顔認証をする（入校証のみのときは ready は返ってこない）
         if (r.result === 'ready') {
             const student = r.student;
             setStatus(r.message);
@@ -319,7 +337,7 @@ async function loop() {
         }
 
         try {
-            await (useCard ? cardRound() : faceRound());
+            await (mode === 'face' ? faceRound() : cardRound());
         } catch (e) {
             if (e.status === 401 || e.status === 419) {
                 // 401：ログインしていない／419：ページを開いてから時間がたちすぎた
@@ -327,12 +345,14 @@ async function loop() {
                 showNotice({ title: 'ページを再読み込みしてください', sub: 'ログインの有効期限が切れました', tone: 'ng' });
                 running = false;
                 toggleBtn.disabled = true;
-                modeBtn.disabled = true;
+                faceOnlyBtn.disabled = true;
+                cardOnlyBtn.disabled = true;
                 return;
             }
             setStatus('エラー：' + e.message);
-            if (useCard) showNotice({ title: 'エラーが起きました', sub: 'もう一度かざしてください', tone: 'ng' });
-            await watch(RESULT_HOLD);
+            if (mode !== 'face') showNotice({ title: 'エラーが起きました', sub: 'もう一度かざしてください', tone: 'ng' });
+            // 入校証のみのときはカメラを使わない（カメラが使えないこともある）ので、顔の枠の更新はしないで待つ
+            await (mode === 'card' ? hold(RESULT_HOLD) : watch(RESULT_HOLD));
         }
     }
 }
@@ -349,12 +369,15 @@ function toggle() {
     setStatus(running ? '受付を再開しました。' : '受付を一時停止しています。');
 }
 
-// 入校証を使う受付 ⇔ 顔認証だけの受付
-function switchMode() {
-    useCard = !useCard;
+// 受付の方法を切り替える
+//   「顔認証のみ」「入校証のみ」のボタンは、押すとその方法になり、もう一度押すと入校証＋顔認証（ふだんの受付）に戻る
+//   ボタンの文字は「押すとどうなるか」にする
+function setMode(next) {
+    mode = next;
     touchedIdm = null;
-    modeBtn.textContent = useCard ? '入校証なしで受付（顔認証のみ）' : '入校証を使って受付';
-    if (running && !useCard) setStatus('顔認証のみで受付中です。1人ずつカメラの正面に立ってください。');
+    faceOnlyBtn.textContent = mode === 'face' ? '入校証＋顔認証' : '顔認証のみ';
+    cardOnlyBtn.textContent = mode === 'card' ? '入校証＋顔認証' : '入校証のみ';
+    if (running) setStatus(modeStatus());
 }
 
 async function main() {
@@ -364,9 +387,13 @@ async function main() {
         attachOverlay(video, overlayCanvas);
         await warmupDetection(video, setStatus);
     } catch (e) {
-        setStatus('初期化に失敗しました：' + e.message);
         console.error(e);
-        return;
+        // カメラや顔認証の準備ができなくても、入校証リーダーを使えるなら「入校証のみ」で受け付ける
+        if (readerUnsupported) {
+            setStatus('初期化に失敗しました：' + e.message);
+            return;
+        }
+        cameraError = e.message || 'カメラを準備できませんでした';
     }
 
     // 入校証リーダー：前に許可したリーダーが挿さっていれば、すぐにつなぐ
@@ -379,10 +406,19 @@ async function main() {
     }
 
     toggleBtn.disabled = false;
-    modeBtn.disabled = false;
+    if (cameraError === null) {
+        faceOnlyBtn.disabled = false;
+        cardOnlyBtn.disabled = Boolean(readerUnsupported); // リーダーを使えないブラウザでは、入校証のみにはできない
+    } else {
+        // カメラが使えないので、入校証のみで受け付ける（ほかの方法には切り替えられないので、ボタンは隠す）
+        setMode('card');
+        faceOnlyBtn.hidden = true;
+        cardOnlyBtn.hidden = true;
+    }
     loop();
 }
 
 toggleBtn.addEventListener('click', toggle);
-modeBtn.addEventListener('click', switchMode);
+faceOnlyBtn.addEventListener('click', () => setMode(mode === 'face' ? 'card_face' : 'face'));
+cardOnlyBtn.addEventListener('click', () => setMode(mode === 'card' ? 'card_face' : 'card'));
 main();

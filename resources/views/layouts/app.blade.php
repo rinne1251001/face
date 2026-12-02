@@ -42,7 +42,7 @@
                 ['label' => '教師',       'url' => route('admin.teachers.index')],
                 ['label' => '年度',       'url' => route('admin.years.index')],
                 ['label' => '学科',       'url' => route('admin.departments.index')],
-                ['label' => '照合テスト', 'url' => route('admin.match.show')],
+                ['label' => '照合',       'url' => route('admin.matches.link')],
             ];
  
             // ユーザーメニュー（PC右側・スマホヘッダー）

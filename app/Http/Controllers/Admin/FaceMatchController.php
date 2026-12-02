@@ -74,7 +74,7 @@ class FaceMatchController extends Controller
         $enabled = ! $request->session()->get('match_log_enabled', true);
         $request->session()->put('match_log_enabled', $enabled);
 
-        return redirect()->route('admin.match.show')
+        return redirect()->route('admin.face.match.show')
             ->with('status', $enabled ? '照合ログを取るようにしました。' : '照合ログを取らないようにしました。');
     }
 }

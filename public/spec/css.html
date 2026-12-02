@@ -1539,13 +1539,13 @@ place-items: center;    /* 個々のアイテムを縦横に中央 */</code></pr
 Route::view('/design1', 'tests/design1')->name('design1');
 
 Route::prefix('admin')->name('admin.')->group(function () {
-    // 例：ルート名は「->name('admin.')」+「->name('match.show')」= 「admin.match.show」
-    Route::get('match', [Admin\FaceMatchController::class, 'show'])->name('match.show');
+    // 例：ルート名は「->name('admin.')」+「->name('face.match.show')」= 「admin.face.match.show」
+    Route::get('match', [Admin\FaceMatchController::class, 'show'])->name('face.match.show');
 });</code></pre>
                 <pre><code class="php">&lt;a href="{{ route('ルート名') }}">
 
 &lt;a href="{{ route('design1') }}">デザインテスト&lt;/a>
-&lt;a href="{{ route('admin.match.show') }}">照合テスト&lt;/a></code></pre>
+&lt;a href="{{ route('admin.face.match.show') }}">照合テスト&lt;/a></code></pre>
 
                 <p>
                     index、create、store、show、edit、update、destroyの７つはresourcesでまとめることができます<br>

@@ -19,6 +19,7 @@ use Illuminate\View\View;
 // 出席受付（記録するのは今日の日付だけ）
 // 流れ：入校証をかざす（card）→ 画面に持ち主の名前を出す → 顔認証で本人か確かめて記録する（store）
 // 入校証を使わない受付（顔認証だけ）のときは、store だけが呼ばれる
+// 顔認証をしない受付（入校証だけ）のときは、card だけが呼ばれ、card でそのまま記録する（card_only）
 class CheckinController extends Controller
 {
     // IDm のバリデーションで出すメッセージ
@@ -63,6 +64,7 @@ class CheckinController extends Controller
     }
 
     // 入校証がかざされたとき：持ち主を調べて、顔認証に進めるかを返す（出席はまだ記録しない）
+    // 入校証のみの受付（card_only が true）のときは、顔認証をしないで、ここで出席を記録する
     public function card(Request $request, Subject $subject): JsonResponse
     {
         $teacher = $request->user('teacher');
@@ -72,13 +74,16 @@ class CheckinController extends Controller
             'idm' => ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             // 何限の出席か（受付画面の URL の ?period= で送られてくる）
             'period' => ['required', 'integer', Rule::in($subject->periodsOn(today()))],
+            // 入校証のみの受付か（受付画面で「入校証のみ」に切り替えたときに true が送られてくる）
+            'card_only' => ['sometimes', 'boolean'],
         ], self::IDM_MESSAGES);
 
         $period = $request->integer('period');
 
-        // 0. 受付時間か（受付時間の外は、顔認証に進ませない）
+        // 0. 受付時間か（受付時間の外は、顔認証に進ませない。入校証のみのときも記録しない）
         $window = CheckinWindow::for(today(), $period);
-        if ($window->statusAt(now()) === null) {
+        $status = $window->statusAt(now()); // 出席（開始時刻まで）か遅刻（開始時刻を過ぎてから）。受付時間の外は null
+        if ($status === null) {
             return response()->json(['result' => 'closed', 'message' => $this->closedMessage($window, $period)]);
         }
 
@@ -130,7 +135,12 @@ class CheckinController extends Controller
             ]);
         }
 
-        // 4. 顔認証へ進む
+        // 4. 入校証のみの受付なら、顔認証をしないで、ここで出席か遅刻を記録する（記録の方法は card）
+        if ($request->boolean('card_only')) {
+            return $this->record($subject, $student, $period, $status, 'card');
+        }
+
+        // 5. 顔認証へ進む
         return response()->json([
             'result' => 'ready',
             'student' => $summary,
@@ -224,12 +234,21 @@ class CheckinController extends Controller
         }
 
         // 3. 出席（開始時刻まで）か遅刻（開始時刻を過ぎてから）を記録する
-        //    今日のこの時限にすでに記録があれば（教師が手動で公欠にした場合なども）、上書きせずにそのまま返す
-        //    （createOrFirst は、同時に2回送られて二重登録になりそうなときも1件にしてくれる）
+        //    記録の方法：入校証をかざしてから顔認証をしたら card_face、顔認証だけなら face
+        return $this->record($subject, $student, $period, $status, $cardStudent !== null ? 'card_face' : 'face', $log->id);
+    }
+
+    // 出席を記録して、画面への返事を作る（store と、入校証のみの受付の card で使う）
+    //   今日のこの時限にすでに記録があれば（教師が手動で公欠にした場合なども）、上書きせずに「記録済み」を返す
+    //   （createOrFirst は、同時に2回送られて二重登録になりそうなときも1件にしてくれる）
+    //   $matchLogId … 顔認証の照合ログ（入校証のみのときは照合しないので null）
+    private function record(Subject $subject, Student $student, int $period, string $status, string $method, ?int $matchLogId = null): JsonResponse
+    {
+        $summary = FaceMatcher::summary($student);
+
         $attendance = Attendance::createOrFirst(
             ['student_id' => $student->id, 'subject_id' => $subject->id, 'date' => today()->toDateString(), 'period' => $period],
-            // 記録の方法：入校証をかざしてから顔認証をしたら card_face、顔認証だけなら face
-            ['status' => $status, 'method' => $cardStudent !== null ? 'card_face' : 'face', 'match_log_id' => $log->id],
+            ['status' => $status, 'method' => $method, 'match_log_id' => $matchLogId],
         );
 
         if (! $attendance->wasRecentlyCreated) {

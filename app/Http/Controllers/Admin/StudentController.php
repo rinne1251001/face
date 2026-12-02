@@ -190,7 +190,7 @@ class StudentController extends Controller
             'grade'                      => ['required', 'integer', "between:1,{$maxGrade}"],
             'students'                   => ['required', 'array', 'max:200'],
             'students.*.name'            => ['required', 'string', 'max:100'],
-            'students.*.furigana'        => ['required', 'string', 'max:300'],
+            'students.*.furigana'        => ['required', 'string', 'max:300', 'regex:/^[ァ-ヶー  ]+$/u'],
             // distinct:strict … 表の中での重複チェック（strict がないと "001" と "1" が同じ扱いになる）
             'students.*.student_number'  => ['required', 'string', 'max:20', 'distinct:strict,ignore_case', 'unique:students,student_number'],
             // クラスは未定（空）でもよい。選ぶなら、この年度のクラスだけ
@@ -200,6 +200,7 @@ class StudentController extends Controller
         ];
         $messages = [
             'students.required'                  => '名前と学籍番号を1人分以上入力してください。',
+            'students.*.furigana.regex'          => ':position行目のフリガナは全角カタカナで入力してください。',
             'students.*.student_number.distinct' => ':position行目の学籍番号「:input」が表の中で重複しています。',
             'students.*.student_number.unique'   => ':position行目の学籍番号「:input」は既に登録されています。',
             'grade.between'                      => '学年は、学科の修業年限（:max年）までで選んでください。',
@@ -412,7 +413,7 @@ class StudentController extends Controller
 
         $data = $request->validate([
             'name'            => ['required', 'string', 'max:100'],
-            'furigana'        => ['required', 'string', 'max:300'],
+            'furigana'        => ['required', 'string', 'max:300', 'regex:/^[ァ-ヶー  ]+$/u'],
             'student_number'  => ['required', 'string', 'max:20', Rule::unique('students')->ignore($student)],
             'department_id'   => ['required', 'integer', 'exists:departments,id'],
             'grade'           => ['required', 'integer', "between:1,{$maxGrade}"],
@@ -427,11 +428,13 @@ class StudentController extends Controller
             'subject_ids'     => ['nullable', 'array'], // 授業がまだ決まっていない時期もあるので、空でも可
             'subject_ids.*'   => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $year->id)],
         ], [
+            'furigana.regex'           => 'フリガナは全角カタカナで入力してください。',
             'grade.between'            => '学年は、学科の修業年限（:max年）までで選んでください。',
             'attend_number.prohibited' => '出席番号は、クラスを選んでから入力してください。',
             'attend_number.regex'      => '出席番号は、1〜999 の数字で入力してください。',
             'attend_number.unique'     => 'このクラスには、出席番号「:input」の生徒が既にいます。',
         ], [
+            'furigana'        => 'フリガナ',
             'department_id'   => '学科',
             'grade'           => '学年',
             'school_class_id' => 'クラス',
