@@ -83,11 +83,15 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('schedules/lesson-changes', [Admin\ScheduleController::class, 'storeLessonChange'])->name('schedules.lesson-changes.store');
         Route::delete('schedules/lesson-changes/{group}', [Admin\ScheduleController::class, 'destroyLessonChange'])->name('schedules.lesson-changes.destroy')->whereUuid('group');
 
+        // 照合
+        Route::get('matches', [Admin\MatchController::class, 'index'])->name('matches.index');
+        Route::get('matches/link', [Admin\MatchController::class, 'link'])->name('matches.link');
+
         // 照合テスト（しきい値の調整用）
-        Route::get('match', [Admin\FaceMatchController::class, 'show'])->name('match.show');
-        Route::post('match', [Admin\FaceMatchController::class, 'match'])->name('match.run')->middleware('throttle:face-match');
-        Route::get('match/logs', [Admin\FaceMatchController::class, 'logs'])->name('match.logs');      // 照合ログの表の中身
-        Route::post('match/log', [Admin\FaceMatchController::class, 'toggleLog'])->name('match.log');  // ログを取る／取らないの切り替え
+        Route::get('face/match', [Admin\FaceMatchController::class, 'show'])->name('face.match.show');
+        Route::post('face/match', [Admin\FaceMatchController::class, 'match'])->name('face.match.run')->middleware('throttle:face-match');
+        Route::get('face/match/logs', [Admin\FaceMatchController::class, 'logs'])->name('face.match.logs');      // 照合ログの表の中身
+        Route::post('face/match/log', [Admin\FaceMatchController::class, 'toggleLog'])->name('face.match.log');  // ログを取る／取らないの切り替え
 
         // cards/match は、resource の cards/{card} より先に書く（後に書くと「match」が入校証のIDとして扱われ、404 になる）
         Route::get('cards/match', [Admin\CardMatchController::class, 'show'])->name('cards.match.show');
@@ -124,7 +128,7 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::post('logout', [Teacher\LoginController::class, 'logout'])->name('logout');
 
         // 担当授業：詳細・出席一覧と、表からの出欠の変更
-        Route::get('subjects/{subject}', [Teacher\SubjectController::class, 'show'])->name('subjects.show');
+        Route::resource('subjects', SubjectController::class)->only(['index', 'show']);
         Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
         Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
 

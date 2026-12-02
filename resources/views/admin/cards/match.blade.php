@@ -153,7 +153,7 @@
         <div class="page-header">
             <h1>入校証の照合・登録</h1>
             <div>
-                <a class="btn" href="{{ route('admin.match.show') }}">顔の照合テスト</a>
+                <a class="btn" href="{{ route('admin.face.match.show') }}">顔の照合テスト</a>
             </div>
         </div>
 

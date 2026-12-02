@@ -20,12 +20,13 @@ class Attendance extends Model
     public const METHODS = [
         'face' => '顔認証',
         'card_face' => '入校証＋顔認証',
+        'card' => '入校証のみ', // 顔認証をしていない（他人の入校証でも記録できてしまうので、ほかと区別しておく）
         'manual' => '手動',
     ];
 
     // date は 'Y-m-d' の文字列のまま扱う（DB の date 型と比べやすくするため、日付型への変換はしない）
     protected $fillable = ['student_id', 'subject_id', 'date', 'period', 'status', 'method', 'match_log_id', 'teacher_id'];
-    
+
     /** @return BelongsTo<Student, $this> */
     public function student(): BelongsTo
     {
@@ -38,14 +39,14 @@ class Attendance extends Model
         return $this->belongsTo(Subject::class);
     }
 
-    // 手動で登録した教師（顔認証のときは null）
+    // 手動で登録した教師（顔認証・入校証のときは null）
     /** @return BelongsTo<Teacher, $this> */
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
     }
 
-    // 顔認証で記録したときの照合ログ（手動で登録したときは null）
+    // 顔認証で記録したときの照合ログ（手動・入校証のみで登録したときは null）
     /** @return BelongsTo<MatchLog, $this> */
     public function matchLog(): BelongsTo
     {
