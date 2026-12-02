@@ -9,10 +9,15 @@
                 @if ($room->exists)
                     @method('PUT')
                 @endif
-
+                
                 <div>
-                    <label for="name">教室名</label>
-                    <input id="name" name="name" value="{{ old('name', $room->name) }}" required>
+                    <div class="input">
+                        <label for="name">教室名</label>
+                        <input id="name" name="name" value="{{ old('name', $room->name) }}" required>
+                    </div>
+                    @error('name')
+                        <p class="input-error">{{ $message }}</p>
+                    @enderror
                 </div>
 
                 <div>

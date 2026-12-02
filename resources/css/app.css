@@ -441,6 +441,33 @@ button {
     transition: opacity .2s;
 }
 
+/* =========================
+    input
+========================= */
+
+.input {
+    display: grid;
+    gap: 5px;
+}
+
+.input label {
+    font-size: 0.95em;
+    padding-left: 2px;
+}
+
+.input input {
+    min-width: 0;
+    background-color: color-mix(in srgb, var(--color-font-light), transparent 80%);
+    border: none;
+    outline: none;
+    padding: 7px 10px;
+    font-size: 1.05em;
+}
+
+.input-error {
+    color: var(--color-error-font);
+    font-size: 0.8em;
+}
 
 
 

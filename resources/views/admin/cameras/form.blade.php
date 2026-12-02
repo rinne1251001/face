@@ -25,15 +25,25 @@
                         <p>カメラを置ける教室がありません（すべての教室に、もうカメラがあります）。</p>
                     @endif
                 </div>
-
+                
                 <div>
-                    <label>ログインID（五文字以上）</label>
-                    <input name="login_id" value="{{ old('login_id', $camera->login_id) }}" required>
+                    <div class="input">
+                        <label>ログインID（五文字以上）</label>
+                        <input name="login_id" value="{{ old('login_id', $camera->login_id) }}" required>
+                    </div>
+                    @error('login_id')
+                        <p class="input-error">{{ $message }}</p>
+                    @enderror
                 </div>
 
                 <div>
-                    <label>パスワード（8文字以上）</label>
-                    <input type="password" name="password" autocomplete="new-password" @required(! $camera->exists)>
+                    <div class="input">
+                        <label>パスワード（8文字以上）</label>
+                        <input type="password" name="password" autocomplete="new-password" @required(! $camera->exists)>
+                    </div>
+                    @error('password')
+                        <p class="input-error">{{ $message }}</p>
+                    @enderror
                 </div>
 
                 @if ($errors->any())

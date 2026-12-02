@@ -21,7 +21,16 @@
 
             {{-- 読み取り専用の年度では、入力欄をまとめて押せなくする --}}
             <fieldset @disabled(! $year->isEditable()) style="border: none; margin: 0; padding: 0;">
-                <p><label>クラス名<br><input name="name" value="{{ old('name', $schoolClass->name) }}" placeholder="例：1T1" required></label></p>
+                <div>        
+                    <div class="input">
+                        <label for="name">クラス名</label>
+                        <input name="name" value="{{ old('name', $schoolClass->name) }}" placeholder="例：1T1" required>
+                    </div>
+                     @error('year')
+                        <p class="input-error">{{ $message }}</p>
+                    @enderror
+                </div>
+
                 <p>
                     <label>学年<br>
                         <select name="grade" required>

@@ -147,29 +147,6 @@
         gap: 15px;
     }
 
-    .ay-input {
-        display: grid;
-        gap: 5px;
-    }
-
-    .ay-input label {
-        font-size: 0.95em;
-        padding-left: 2px;
-    }
-
-    .ay-input input {
-        min-width: 0;
-        background-color: color-mix(in srgb, var(--color-font-light), transparent 80%);
-        border: none;
-        outline: none;
-        padding: 7px 10px;
-        font-size: 1.05em;
-    }
-
-    .ay-error {
-        color: var(--color-error-font);
-        font-size: 0.8em;
-    }
 
     .add-btn {
         display: inline-block;
@@ -370,17 +347,17 @@
                     <div>年度作成</div>
                     <div class="ay-input-container">
                         <div>
-                            <div class="ay-input">
+                            <div class="input">
                                 <label for="year">新年度</label>
                                 <input type="number" id="year" name="year" min="2000" max="2100" step="1"
                                     value="{{ old('year', $newYear) }}" placeholder="{{ $newYear }}">
                             </div>
                             @error('year')
-                                <p class="ay-error">{{ $message }}</p>
+                                <p class="input-error">{{ $message }}</p>
                             @enderror
                         </div>
                         <div>
-                            <div class="ay-input">
+                            <div class="input">
                                 {{-- 新年度を入れると、4月1日〜翌年3月31日が自動で入る（手で直すこともできる） --}}
                                 <label for="start_date">年度範囲</label>
                                 <div style="display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 3px;">
@@ -390,7 +367,7 @@
                                 </div>
                             </div>
                             @foreach ([...$errors->get('start_date'), ...$errors->get('end_date')] as $message)
-                                <p class="ay-error">{{ $message }}</p>
+                                <p class="input-error">{{ $message }}</p>
                             @endforeach
                         </div>
                     </div>
@@ -439,7 +416,7 @@
                             </tbody>
                         </table>
                         @foreach (collect($errors->get('adjustments*'))->flatten()->unique() as $message)
-                            <p class="ay-error">{{ $message }}</p>
+                            <p class="input-error">{{ $message }}</p>
                         @endforeach
                     </div>
                     <div class="btn-container">
@@ -479,7 +456,7 @@
                             </tbody>
                         </table>
                         @foreach (collect($errors->get('teachers_off*'))->flatten()->unique() as $message)
-                            <p class="ay-error">{{ $message }}</p>
+                            <p class="input-error">{{ $message }}</p>
                         @endforeach
                     </div>
                     <div class="btn-container">
