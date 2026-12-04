@@ -11,8 +11,7 @@
 
             <div>
                 <h2>生徒の出席率一覧</h2>
-                {{-- 出席率が7割未満の月と、先月より10ポイント以上下がった月のセルは、背景に色が付く（partials.rate-cell） --}}
-                <div class="table-container">
+                <div class="list-table">
                     <table>
                         <thead>
                             <tr>
@@ -34,6 +33,9 @@
                                 <tr><td colspan="{{ count($months) + 1 }}">いません</td></tr>
                             @endforelse
                         </tbody>
+                        <caption class="desc">
+                            <p><span></span>出席率が7割未満の月＆先月より10ポイント以上下がった月</p>
+                        </caption>
                     </table>
                 </div>
             </div>
@@ -62,12 +64,12 @@
                                 <tr><td colspan="{{ count($months) + 1 }}">まだ出席の記録がありません</td></tr>
                             @endforelse
                         </tbody>
+                        <caption class="desc">
+                            <p><span></span>出席率が7割未満の月＆先月より10ポイント以上下がった月</p>
+                        </caption>
                     </table>
                 </div>
             </div>
-
-            @include('teacher.analyses.partials.note')
-
         </div>
     </main>
 

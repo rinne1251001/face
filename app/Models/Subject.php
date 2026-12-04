@@ -153,14 +153,13 @@ class Subject extends Model
         // 受講生と、その在籍を読み込む（読み込み済みなら SQL は増えない）
         $this->loadMissing('students.enrollments');
 
-        return $this->students
+        return array_values($this->students
             ->map(fn (Student $student) => $student->enrollments->firstWhere('academic_year_id', $this->academic_year_id)?->school_class_id)
             ->filter()
             ->map(fn ($id) => (int) $id)
             ->unique()
             ->sort()
-            ->values()
-            ->all();
+            ->all());
     }
 
     // ある日の、この授業に関係するクラスごとの授業変更

@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', '休校・振替・変則授業の登録')
 @push('styles')
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=swap_horiz" />
     <style>
         .tab-container {
             display: grid;
@@ -26,8 +27,8 @@
 
         .view-content {
             width: 100%;
-            background-color: var(--color-sub);
-            color: color-mix(in srgb, var(--color-font), var(--color-sub) 30%);
+            background-color: var(--color-white);
+            border: var(--color-main) 1px solid;
         }
 
         .view-content[hidden] {
@@ -48,6 +49,89 @@
         .view-content select {
             max-width: 100%;
         }
+
+        /* 休校・振替の日付（個別に選ぶ／期間で選ぶ） */
+        .date-mode {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px 20px;
+        }
+        /* ラジオボタンには、.input の入力欄の見た目（背景・余白）を付けない */
+        .input .date-mode input {
+            padding: 0;
+            background: none;
+        }
+        .date-list {
+            display: grid;
+            gap: 5px;
+            margin-block: 5px;
+        }
+        .date-row {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .date-range {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: 3px;
+        }
+        .date-range[hidden],
+        .date-list-field[hidden] {
+            display: none;
+        }
+
+        /* クラスの授業変更：元の授業（左）⇄ 変更後（右）を並べる */
+        .swap {
+            display: grid;
+            justify-content: center;
+            align-content: center;
+            grid-template-columns: 1fr 40px 1fr;
+        }
+        .swap-icon {
+            display: grid;
+            place-items: center;
+        }
+        .swap .material-symbols-outlined {
+            color: var(--color-main);
+        }
+        .swap-from,
+        .swap-to {
+            display: grid;
+            align-content: start;
+            gap: 10px;
+            border: var(--color-sub) 4px solid;
+            border-radius: 10px;
+            padding: 10px;
+        }
+
+        /* 休講・授業を追加のときは、左右に並べない（枠も ⇄ も出さず、ほかの欄と同じように縦に並べる） */
+        .swap.swap-off {
+            grid-template-columns: 1fr;
+            gap: 10px;
+        }
+        .swap.swap-off .swap-icon {
+            display: none;
+        }
+        .swap.swap-off :is(.swap-from, .swap-to) {
+            border: none;
+            border-radius: 0;
+            padding: 0;
+        }
+        /* 中の欄がすべて隠れている側は、場所も取らないようにする */
+        .swap :is(.swap-from, .swap-to):not(:has(> :not([hidden]):not(:empty))) {
+            display: none;
+        }
+
+        @media(max-width: 800px) {
+            .swap {
+                grid-template-columns: 1fr;
+            }
+            .swap .material-symbols-outlined {
+                transform: rotate(90deg);
+            }
+        }
     </style>
 @endpush
 
@@ -55,6 +139,15 @@
 @php
     // バリデーションエラーで戻ってきたときは、送信した側のタブを開いた状態で表示する
     $activeTab = in_array(old('_tab'), ['special', 'change'], true) ? old('_tab') : 'day';
+
+    // 休校・振替の日付：個別に選ぶ（dates）か、期間で選ぶ（range）か
+    $dateMode = old('date_mode') === 'range' ? 'range' : 'dates';
+    // 個別の日付の欄（入力エラーで戻ってきたときは、さっきの日付。なければ URL の ?date= の日付を1つ）
+    $oldDates = old('dates');
+    $dayDates = is_array($oldDates) ? array_values(array_filter($oldDates, 'is_string')) : [];
+    if ($dayDates === []) {
+        $dayDates = [$date ?? ''];
+    }
 @endphp
 <main class="main">
     <div class="content-wrapper">
@@ -73,23 +166,49 @@
                         aria-selected="{{ $activeTab === 'special' ? 'true' : 'false' }}">変則授業</button>
                 <button type="button" class="tab-item" role="tab" id="tab-change"
                         aria-controls="panel-change"
-                        aria-selected="{{ $activeTab === 'change' ? 'true' : 'false' }}">クラスの授業変更</button>
+                        aria-selected="{{ $activeTab === 'change' ? 'true' : 'false' }}">クラス</button>
             </div>
 
             <div class="view-content" role="tabpanel" id="panel-day" aria-labelledby="tab-day" @if ($activeTab !== 'day') hidden @endif>
                 <h2>休校・振替</h2>
-                <form method="POST" action="{{ route('admin.schedules.days.store') }}" id="day-form">
+                <form style="display: grid; gap: 20px;" method="POST" action="{{ route('admin.schedules.days.store') }}" id="day-form">
                     @csrf
                     <input type="hidden" name="_tab" value="day">
 
                     <div>
-                        <label for="day-date">日付</label>
-                        <input id="day-date" type="date" name="date" value="{{ old('date', $date) }}" required>
-                        @if ($errors->has('date'))
-                            @foreach ($errors->get('date') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+                        <div class="input">
+                            {{-- 「日付」を押すと、いま出ている最初の日付の欄へ（for は下の JavaScript が切り替える） --}}
+                            <label for="day-date-first" id="day-date-label">日付</label>
+                            <div class="date-mode" role="radiogroup" aria-labelledby="day-date-label">
+                                <label><input type="radio" name="date_mode" value="dates" @checked($dateMode === 'dates')> 個別</label>
+                                <label><input type="radio" name="date_mode" value="range" @checked($dateMode === 'range')> 期間</label>
+                            </div>
+
+                            {{-- 個別に選ぶ --}}
+                            <div class="date-list-field" id="day-dates-field" @if ($dateMode !== 'dates') hidden @endif>
+                                <div class="date-list" id="day-date-list">
+                                    @foreach ($dayDates as $value)
+                                        <div class="date-row">
+                                            <input type="date" name="dates[]" value="{{ $value }}" aria-label="日付" @if ($loop->first) id="day-date-first" @endif>
+                                            <button type="button" class="date-remove" aria-label="この日付を消す">×</button>
+                                        </div>
+                                    @endforeach
+                                </div>
+                                <button type="button" id="day-date-add">＋ 日付を追加</button>
+                            </div>
+
+                            {{-- 期間で選ぶ --}}
+                            <div class="date-range" id="day-range-field" @if ($dateMode !== 'range') hidden @endif>
+                                <input type="date" id="day-start-date" name="start_date" value="{{ old('start_date', $date) }}" aria-label="開始日">
+                                <span>～</span>
+                                <input type="date" id="day-end-date" name="end_date" value="{{ old('end_date', $date) }}" aria-label="終了日">
+                            </div>
+                        </div>
+
+                        {{-- 日付のエラー（どの欄のものも、ここにまとめて出す） --}}
+                        @foreach (collect(['date', 'date_mode', 'dates', 'dates.*', 'start_date', 'end_date'])->flatMap(fn ($key) => \Illuminate\Support\Arr::flatten($errors->get($key))) as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     <div>
@@ -100,11 +219,11 @@
                                 <option value="{{ $number }}" @selected(old('day_of_week') == $number)>{{ $label }}曜日の時間割で授業</option>
                             @endforeach
                         </select>
-                        @if ($errors->has('day_of_week'))
-                            @foreach ($errors->get('day_of_week') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+
+                        <p id="day-multi-note" class="muted" hidden>2日以上を選んだときは「授業なし（休校）」だけ登録できます。振替は1日ずつ登録してください。</p>
+                        @foreach ($errors->get('day_of_week') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     {{-- 曜日を選んだときだけ出る。選択肢（日付の年度の週）は、下の JavaScript が並べる --}}
@@ -115,21 +234,19 @@
                         </select>
                         {{-- 例：→ 11月3日（火・文化の日）の時間割で授業します --}}
                         <p id="day-week-preview" aria-live="polite"></p>
-                        @if ($errors->has('week'))
-                            @foreach ($errors->get('week') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+                        @foreach ($errors->get('week') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     <div>
-                        <label for="day-note">メモ（任意）</label>
-                        <input id="day-note" name="note" value="{{ old('note') }}" maxlength="100" placeholder="例：文化祭、11/3の振替">
-                        @if ($errors->has('note'))
-                            @foreach ($errors->get('note') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+                        <div class="input">
+                            <label for="day-note">メモ（任意）</label>
+                            <input id="day-note" name="note" value="{{ old('note') }}" maxlength="100" placeholder="例：文化祭、11/3の振替">
+                        </div>
+                        @foreach ($errors->get('note') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     <div>
@@ -152,21 +269,19 @@
                                 <option value="{{ $subject->id }}" @selected(old('subject_id') == $subject->id)>{{ $subject->name }}（{{ $subject->academicYear->label }}）</option>
                             @endforeach
                         </select>
-                        @if ($errors->has('subject_id'))
-                            @foreach ($errors->get('subject_id') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+                        @foreach ($errors->get('subject_id') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     <div>
-                        <label for="special-date">日付</label>
-                        <input id="special-date" type="date" name="date" value="{{ old('date', $date) }}" required>
-                        @if ($errors->has('date'))
-                            @foreach ($errors->get('date') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+                        <div class="input">
+                            <label for="special-date">日付</label>
+                            <input id="special-date" type="date" name="date" value="{{ old('date', $date) }}" required>
+                        </div>
+                        @foreach ($errors->get('date') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     <div>
@@ -183,18 +298,18 @@
                             @endfor
                         </select>
                         @foreach (collect($errors->get('period_start'))->merge($errors->get('period_end')) as $message)
-                            <p>{{ $message }}</p>
+                            <p class="input-error">{{ $message }}</p>
                         @endforeach
                     </div>
 
                     <div>
-                        <label for="special-note">メモ（任意）</label>
-                        <input id="special-note" name="note" value="{{ old('note') }}" maxlength="100" placeholder="例：特別講義">
-                        @if ($errors->has('note'))
-                            @foreach ($errors->get('note') as $message)
-                                <p>{{ $message }}</p>
-                            @endforeach
-                        @endif
+                        <div class="input">
+                            <label for="special-note">メモ（任意）</label>
+                            <input id="special-note" name="note" value="{{ old('note') }}" maxlength="100" placeholder="例：特別講義">
+                        </div>
+                        @foreach ($errors->get('note') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
 
                     <div>
@@ -230,83 +345,106 @@
                         </select>
                     </div>
 
+
+                    {{-- 元の授業（左）⇄ 変更後（右）。変更の種類によって、下の JavaScript が並べ方を変える
+                         ・移動・入れ替え：日付も左に入れて、相手の日付と左右に並べる
+                         ・別の授業に変更：日付は上に出して、授業 ⇄ 代わりにする授業 を左右に並べる
+                         ・休講・授業を追加：左右に並べない（相手がないので、⇄ も枠も出さない） --}}
+                    <div class="swap" id="change-swap">
+                        <div class="swap-from">
+                            {{-- 日付の欄（種類によって、ここか、⇄ の上に置かれる） --}}
+                            <div id="change-date-field">
+                                <div class="input">
+                                    <label for="change-date">日付</label>
+                                    <input id="change-date" type="date" name="date" value="{{ old('date', $date) }}" required>
+                                </div>
+                            </div>
+
+                            <div data-show-for="change cancel move swap">
+                                <label for="change-lesson">授業</label>
+                                <select id="change-lesson" name="lesson" data-lessons-for="change-date">
+                                    <option value="">クラスと日付を選んでください</option>
+                                </select>
+                            </div>
+
+                            {{-- 2時限以上続く授業のときだけ出る（一部の時限だけ変えるとき）。出し入れは下の JavaScript がする --}}
+                            <div data-periods-for="change-lesson" hidden
+                                    data-old-start="{{ old('lesson_period_start') }}" data-old-end="{{ old('lesson_period_end') }}">
+                                <span>変更する時限</span>
+                                <select name="lesson_period_start" aria-label="変更する時限（開始）"></select>
+                                〜
+                                <select name="lesson_period_end" aria-label="変更する時限（終了）"></select>
+                            </div>
+                        </div>
+
+                        <div class="swap-icon">
+                            <span class="material-symbols-outlined" aria-hidden="true">swap_horiz</span>
+                        </div>
+
+                        <div class="swap-to">
+                            <div data-show-for="change add">
+                                <label for="change-to-subject">代わりにする授業</label>
+                                <select id="change-to-subject" name="to_subject_id">
+                                    <option value="">選択してください</option>
+                                    @foreach ($subjects as $subject)
+                                        <option value="{{ $subject->id }}" @selected(old('to_subject_id') == $subject->id)>{{ $subject->name }}（{{ $subject->academicYear->label }}）</option>
+                                    @endforeach
+                                </select>
+                            </div>
+
+                            {{-- data-show-for は外側の div に付ける（.input は display: grid なので、hidden を付けても隠れないため） --}}
+                            <div data-show-for="move swap">
+                                <div class="input">
+                                    <label for="change-to-date">移動先・入れ替える相手の日付</label>
+                                    <input id="change-to-date" type="date" name="to_date" value="{{ old('to_date') }}">
+                                </div>
+                            </div>
+
+                            <div data-show-for="swap">
+                                <label for="change-to-lesson">入れ替える相手の授業</label>
+                                <select id="change-to-lesson" name="to_lesson" data-lessons-for="change-to-date">
+                                    <option value="">相手の日付を選んでください</option>
+                                </select>
+                            </div>
+
+                            {{-- 相手の授業が2時限以上続くときだけ出る（一部の時限だけ入れ替えるとき） --}}
+                            <div data-periods-for="change-to-lesson" hidden
+                                    data-old-start="{{ old('to_lesson_period_start') }}" data-old-end="{{ old('to_lesson_period_end') }}">
+                                <span>入れ替える時限</span>
+                                <select name="to_lesson_period_start" aria-label="入れ替える時限（開始）"></select>
+                                〜
+                                <select name="to_lesson_period_end" aria-label="入れ替える時限（終了）"></select>
+                            </div>
+                            <p id="swap-hint" class="muted" aria-live="polite"></p>
+
+                            {{-- 移動先・追加する時限（移動のときは、元の授業と同じ時限の数に自動でそろえる） --}}
+                            <div data-show-for="move add">
+                                <label for="change-to-period-start">移動先・追加する時限</label>
+                                <select name="to_period_start" id="change-to-period-start" aria-label="開始時限">
+                                    @for ($p = 1; $p <= \App\Models\Subject::maxPeriod(); $p++)
+                                        <option value="{{ $p }}" @selected(old('to_period_start', 1) == $p)>{{ $p }}限</option>
+                                    @endfor
+                                </select>
+                                〜
+                                <select name="to_period_end" id="change-to-period-end" aria-label="終了時限">
+                                    @for ($p = 1; $p <= \App\Models\Subject::maxPeriod(); $p++)
+                                        <option value="{{ $p }}" @selected(old('to_period_end', 1) == $p)>{{ $p }}限</option>
+                                    @endfor
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
                     <div>
-                        <label for="change-date">日付</label>
-                        <input id="change-date" type="date" name="date" value="{{ old('date', $date) }}" required>
-                    </div>
-
-                    <div data-show-for="change cancel move swap">
-                        <label for="change-lesson">授業</label>
-                        <select id="change-lesson" name="lesson" data-lessons-for="change-date">
-                            <option value="">クラスと日付を選んでください</option>
-                        </select>
-                    </div>
-
-                    {{-- 2時限以上続く授業のときだけ出る（一部の時限だけ変えるとき）。出し入れは下の JavaScript がする --}}
-                    <div data-periods-for="change-lesson" hidden
-                            data-old-start="{{ old('lesson_period_start') }}" data-old-end="{{ old('lesson_period_end') }}">
-                        <span>変更する時限</span>
-                        <select name="lesson_period_start" aria-label="変更する時限（開始）"></select>
-                        〜
-                        <select name="lesson_period_end" aria-label="変更する時限（終了）"></select>
-                    </div>
-
-                    <div data-show-for="change add">
-                        <label for="change-to-subject">代わりにする授業</label>
-                        <select id="change-to-subject" name="to_subject_id">
-                            <option value="">選択してください</option>
-                            @foreach ($subjects as $subject)
-                                <option value="{{ $subject->id }}" @selected(old('to_subject_id') == $subject->id)>{{ $subject->name }}（{{ $subject->academicYear->label }}）</option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    <div data-show-for="move swap">
-                        <label for="change-to-date">移動先・入れ替える相手の日付</label>
-                        <input id="change-to-date" type="date" name="to_date" value="{{ old('to_date') }}">
-                    </div>
-
-                    <div data-show-for="swap">
-                        <label for="change-to-lesson">入れ替える相手の授業</label>
-                        <select id="change-to-lesson" name="to_lesson" data-lessons-for="change-to-date">
-                            <option value="">相手の日付を選んでください</option>
-                        </select>
-                    </div>
-
-                    {{-- 相手の授業が2時限以上続くときだけ出る（一部の時限だけ入れ替えるとき） --}}
-                    <div data-periods-for="change-to-lesson" hidden
-                            data-old-start="{{ old('to_lesson_period_start') }}" data-old-end="{{ old('to_lesson_period_end') }}">
-                        <span>入れ替える時限</span>
-                        <select name="to_lesson_period_start" aria-label="入れ替える時限（開始）"></select>
-                        〜
-                        <select name="to_lesson_period_end" aria-label="入れ替える時限（終了）"></select>
-                    </div>
-                    <p id="swap-hint" class="muted" aria-live="polite"></p>
-
-                    {{-- 移動先・追加する時限（移動のときは、元の授業と同じ時限の数に自動でそろえる） --}}
-                    <div data-show-for="move add">
-                        <label for="change-to-period-start">移動先・追加する時限</label>
-                        <select name="to_period_start" id="change-to-period-start" aria-label="開始時限">
-                            @for ($p = 1; $p <= \App\Models\Subject::maxPeriod(); $p++)
-                                <option value="{{ $p }}" @selected(old('to_period_start', 1) == $p)>{{ $p }}限</option>
-                            @endfor
-                        </select>
-                        〜
-                        <select name="to_period_end" id="change-to-period-end" aria-label="終了時限">
-                            @for ($p = 1; $p <= \App\Models\Subject::maxPeriod(); $p++)
-                                <option value="{{ $p }}" @selected(old('to_period_end', 1) == $p)>{{ $p }}限</option>
-                            @endfor
-                        </select>
-                    </div>
-
-                    <div>
-                        <label for="change-note">メモ（任意）</label>
-                        <input id="change-note" name="note" value="{{ old('note') }}" maxlength="100" placeholder="例：先生の出張のため">
+                        <div class="input">
+                            <label for="change-note">メモ（任意）</label>
+                            <input id="change-note" name="note" value="{{ old('note') }}" maxlength="100" placeholder="例：先生の出張のため">
+                        </div>
                     </div>
 
                     @if (old('_tab') === 'change' && $errors->any())
                         @foreach ($errors->all() as $message)
-                            <p>{{ $message }}</p>
+                            <p class="input-error">{{ $message }}</p>
                         @endforeach
                     @endif
 
@@ -337,13 +475,20 @@
             });
         });
 
-        // 休校・振替：「どの週の」曜日の時間割で授業をするかを選ぶ
+        // 休校・振替：日付（個別に選ぶ／期間で選ぶ）と、「どの週の」曜日の時間割で授業をするかを選ぶ
         const dayForm = document.getElementById('day-form');
         if (dayForm) {
             const weekData = @json($weekData); // { years: [{ label, start, end }], offDays: { 日付: '文化の日' } }
             const DAYS = ['', '月', '火', '水', '木', '金', '土', '日'];
-            const dateInput = document.getElementById('day-date');
+            const modeInputs = dayForm.querySelectorAll('input[name="date_mode"]');
+            const datesField = document.getElementById('day-dates-field');
+            const dateList = document.getElementById('day-date-list');
+            const rangeField = document.getElementById('day-range-field');
+            const startInput = document.getElementById('day-start-date');
+            const endInput = document.getElementById('day-end-date');
+            const dateLabel = document.getElementById('day-date-label');
             const daySelect = document.getElementById('day_of_week');
+            const multiNote = document.getElementById('day-multi-note');
             const weekField = document.getElementById('day-week-field');
             const weekSelect = document.getElementById('day-week');
             const preview = document.getElementById('day-week-preview');
@@ -356,21 +501,61 @@
             const md = (date) => `${date.getUTCMonth() + 1}/${date.getUTCDate()}`;  // '11/3'
             const yearOf = (text) => weekData.years.find((year) => year.start <= text && text <= year.end) ?? null;
 
+            const mode = () => dayForm.querySelector('input[name="date_mode"]:checked')?.value ?? 'dates';
+            const dateInputs = () => [...dateList.querySelectorAll('input[type="date"]')];
+
+            // 選んでいる日付が何日か（期間なら開始日〜終了日の日数。終了日が前なら 0）
+            const dayCount = () => {
+                if (mode() === 'range') {
+                    if (!startInput.value || !endInput.value) return startInput.value || endInput.value ? 1 : 0;
+                    return Math.max(0, Math.round((parse(endInput.value) - parse(startInput.value)) / 86400000) + 1);
+                }
+                return new Set(dateInputs().map((input) => input.value).filter(Boolean)).size;
+            };
+            // 1日だけ選んでいるときの、その日付（振替の週を決めるのに使う）。2日以上や未入力なら ''
+            const singleDate = () => {
+                if (dayCount() !== 1) return '';
+                return mode() === 'range'
+                    ? (startInput.value || endInput.value)
+                    : dateInputs().map((input) => input.value).find(Boolean) ?? '';
+            };
+
+            // 個別の日付の欄を1つ増やす（いちばん下の欄の次の日を入れておく）
+            const addDateRow = () => {
+                const last = dateInputs().at(-1);
+                const row = dateList.querySelector('.date-row').cloneNode(true);
+                const input = row.querySelector('input');
+                input.removeAttribute('id'); // id は最初の欄だけ（同じ id が2つにならないように）
+                input.value = last?.value ? format(addDays(parse(last.value), 1)) : '';
+                dateList.append(row);
+                input.focus();
+                update();
+            };
+            // 個別の日付の欄を消す（最後の1つは消さずに、空にする）
+            const removeDateRow = (row) => {
+                if (dateInputs().length > 1) row.remove();
+                else row.querySelector('input').value = '';
+                update();
+            };
+
             // 週を自分で選んだか（選んでいなければ、日付を変えたときに「この日の週」に合わせる）
             let touched = weekSelect.dataset.old !== '';
+            // 2日以上を選んで「授業なし」に戻す前に、選んでいた曜日（1日に戻したら、元に戻す）
+            let savedDay = '';
 
             // 選んだ日付の年度の週を、選択肢に並べる（その週の祝日・休校の日も添える）
             const buildWeeks = () => {
                 const keep = touched ? (weekSelect.value || weekSelect.dataset.old) : '';
-                const year = yearOf(dateInput.value);
+                const date = singleDate();
+                const year = yearOf(date);
                 weekSelect.innerHTML = '';
                 if (!year) {
-                    weekSelect.add(new Option(dateInput.value ? 'この日付は、どの年度にも入っていません' : '先に日付を選んでください', ''));
+                    weekSelect.add(new Option(date ? 'この日付は、どの年度にも入っていません' : '先に日付を選んでください', ''));
                     showPreview();
                     return;
                 }
 
-                const own = format(mondayOf(parse(dateInput.value))); // この日の週
+                const own = format(mondayOf(parse(date))); // この日の週
                 for (let monday = mondayOf(parse(year.start)); format(monday) <= year.end; monday = addDays(monday, 7)) {
                     const notes = [];
                     for (let i = 0; i < 7; i++) {
@@ -398,24 +583,58 @@
                 preview.textContent = '';
                 if (!day || !weekSelect.value) return;
 
+                const date = singleDate();
                 const target = addDays(parse(weekSelect.value), day - 1);
                 const key = format(target);
-                const year = yearOf(dateInput.value);
+                const year = yearOf(date);
                 const off = weekData.offDays[key];
                 const label = `${target.getUTCMonth() + 1}月${target.getUTCDate()}日（${DAYS[day]}${off ? `・${off}` : ''}）`;
                 if (year && (key < year.start || key > year.end)) {
                     preview.textContent = `→ ${label}は${year.label}の外です。ほかの週か曜日を選んでください。`;
-                } else if (key === dateInput.value) {
+                } else if (key === date) {
                     preview.textContent = '→ この日自身の時間割で授業します（祝日に授業をするときなど）。';
                 } else {
                     preview.textContent = `→ ${label}の時間割で授業します。`;
                 }
             };
 
-            dateInput.addEventListener('input', buildWeeks);
+            // 日付の選び方・日付が変わったとき：使う欄だけ見せて送り（見せない欄は disabled にして送らない）、
+            // 2日以上なら「授業なし（休校）」だけにする
+            const update = () => {
+                const isRange = mode() === 'range';
+                datesField.hidden = isRange;
+                rangeField.hidden = !isRange;
+                dateInputs().forEach((input) => { input.disabled = isRange; });
+                startInput.disabled = endInput.disabled = !isRange;
+                // 「日付」の文字を押したときに入る欄（期間なら開始日、個別なら最初の日付の欄）
+                const first = dateInputs()[0];
+                if (first && !first.id) first.id = 'day-date-first'; // 最初の欄を消したときは、次の欄が最初になる
+                dateLabel.htmlFor = isRange ? startInput.id : first.id;
+
+                const multi = dayCount() > 1;
+                if (multi && !daySelect.disabled) {
+                    savedDay = daySelect.value;
+                    daySelect.value = '';
+                } else if (!multi && daySelect.disabled) {
+                    daySelect.value = savedDay;
+                }
+                daySelect.disabled = multi;
+                multiNote.hidden = !multi;
+                buildWeeks();
+            };
+
+            modeInputs.forEach((input) => input.addEventListener('change', update));
+            dayForm.addEventListener('input', (event) => {
+                if (event.target.matches('input[type="date"]')) update();
+            });
+            document.getElementById('day-date-add').addEventListener('click', addDateRow);
+            dateList.addEventListener('click', (event) => {
+                const button = event.target.closest('.date-remove');
+                if (button) removeDateRow(button.closest('.date-row'));
+            });
             daySelect.addEventListener('change', showPreview);
             weekSelect.addEventListener('change', () => { touched = true; showPreview(); });
-            buildWeeks();
+            update();
         }
 
         // クラスの授業変更：種類に合わせて入力欄を出し分け、クラスと日付からその日の授業を読み込む
@@ -429,6 +648,8 @@
             const toPeriodStart = document.getElementById('change-to-period-start');
             const toPeriodEnd = document.getElementById('change-to-period-end');
             const swapHint = document.getElementById('swap-hint');
+            const swapBox = document.getElementById('change-swap');
+            const dateField = document.getElementById('change-date-field');
 
             // 「時限」の欄（授業の select の下にある data-periods-for の div）
             const periodBox = (select) => changeForm.querySelector(`[data-periods-for="${select.id}"]`);
@@ -498,8 +719,23 @@
                     : '';
             };
 
+            // 日付の欄の置き場所と、左右（⇄）に並べるかどうかを、種類に合わせる
+            //   移動・入れ替え … 日付も左（元の授業の側）に入れて、右の「相手の日付」と並べる
+            //   別の授業に変更 … 日付は ⇄ の上に出す（授業 ⇄ 代わりにする授業 だけを並べる）
+            //   休講・授業を追加 … 相手がないので、左右に並べない
+            const arrange = () => {
+                const type = typeSelect.value;
+                if (['move', 'swap'].includes(type)) {
+                    swapBox.querySelector('.swap-from').prepend(dateField);
+                } else {
+                    swapBox.before(dateField);
+                }
+                swapBox.classList.toggle('swap-off', ['cancel', 'add'].includes(type));
+            };
+
             // 種類に関係する欄だけ見せる（data-show-for="change add" など）。見せない欄は送らない
             const toggleFields = () => {
+                arrange();
                 changeForm.querySelectorAll('[data-show-for]').forEach((field) => {
                     const show = field.dataset.showFor.split(' ').includes(typeSelect.value);
                     field.hidden = !show;

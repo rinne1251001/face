@@ -1,15 +1,14 @@
 @extends('layouts.app')
 @section('title', '照合')
-@push('styles')
-    <style>
-    </style>
-@endpush
 @section('content')
 <main class="main">
     <div class="content-wrapper">
         <div class="page-header">
             <h1>照合ログ一覧</h1>
         </div>
+
+        {{-- 全部で何件か（表には50件ずつ出す） --}}
+        <p>{{ $logs->total() }}件</p>
 
         <table>
             <thead>
@@ -58,6 +57,15 @@
                 @endforelse
             </tbody>
         </table>
+
+        {{-- ページ送り（50件ずつ） --}}
+        @if ($logs->lastPage() > 1)
+            <div>
+                @if ($logs->previousPageUrl())<a href="{{ $logs->previousPageUrl() }}">前へ</a>@endif
+                <span>{{ $logs->currentPage() }} / {{ $logs->lastPage() }}</span>
+                @if ($logs->nextPageUrl())<a href="{{ $logs->nextPageUrl() }}">次へ</a>@endif
+            </div>
+        @endif
     </div>
 </main>
 @endsection

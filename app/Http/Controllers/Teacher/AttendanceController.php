@@ -209,7 +209,7 @@ class AttendanceController extends Controller
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
             ->get()
             ->sortBy(fn (Student $student) => [
-                $student->enrollmentFor($year)?->schoolClass?->name ?? "\u{FFFF}",
+                $student->enrollmentFor($year)?->schoolClass->name ?? "\u{FFFF}", // ?? の左は、途中が null でもエラーにならない
                 $student->student_number,
             ])
             ->values();

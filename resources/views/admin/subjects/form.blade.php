@@ -20,58 +20,27 @@
 
         fieldset {
             display: grid;
-            gap: 10px;
+            gap: 30px;
             border: none;
             margin: 0;
             padding: 0;
             min-width: 0;
         }
 
-        .inp-container p {
-            color: var(--color-error-font);
-            font-size: 0.8em;
-            padding: 3px 0 0 10px;
+        /* チェックボックスには、.input の入力欄の見た目（背景・余白）を付けない */
+        .input input[type="checkbox"] {
+            padding: 0;
+            background: none;
         }
 
-        .inp-hov {
-            display: grid;
-            border: var(--color-border) 1.5px solid;
-            outline: transparent 0px solid;
-            border-radius: 5px;
-            padding: 5px 8px;
-            transition: border-color 0.3s ease, outline 0.3s ease;
-        }
-
-        .inp-hov:hover {
-            border: var(--color-main) 1.5px solid;
-            outline: var(--color-main) 0.5px solid;
-        }
-
-        .inp-hov input {
+        /* 学年の選択欄（.input は select の見た目を決めていないので、.input の入力欄と同じ見た目にする） */
+        .input > select {
             min-width: 0;
+            background-color: color-mix(in srgb, var(--color-font-light), transparent 80%);
             border: none;
-            font-size: 1.15em;
-            padding: 2px;
             outline: none;
-        }
-
-        .inp-hov select {
-            min-width: 0;
-            border: none;
-            font-size: 1.15em;
-            padding: 2px;
-            outline: none;
-        }
-
-        .inp-hov label {
-            color: var(--color-font-light1);
-            font-size: 0.9em;
-            padding: 2px;
-            transition: color 0.3s ease;
-        }
-
-        .inp-hov:hover label {
-            color: var(--color-main);
+            padding: 7px 10px;
+            font-size: 1.05em;
         }
 
         .check-container {
@@ -226,18 +195,28 @@
             text-decoration: underline;
         }
 
-        /* 欄の下の説明（.inp-container p は入力エラー用の赤い文字なので、説明は div にする） */
+        /* 欄の下の説明（入力エラーの赤い文字 .input-error とは別） */
         .hint {
             color: var(--color-font-light1);
             font-size: 0.85em;
             padding: 4px 2px 0;
         }
 
+        /* 時限の選択欄（教室・担当教師の選択欄と同じ枠にする） */
         .schedule-periods select {
             -webkit-appearance: none;
             -moz-appearance: none;
             appearance: none;
             cursor: pointer;
+            border: 1.5px solid var(--color-border);
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-size: 1em;
+        }
+
+        .schedule-periods select:hover,
+        .schedule-periods select:focus {
+            border-color: var(--color-main);
         }
 
         .search-container {
@@ -349,20 +328,18 @@
             {{-- 読み取り専用の年度では、入力欄をまとめて押せなくする --}}
             <fieldset @disabled(! $year->isEditable())>
 
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label for="name">授業名</label>
                         <input id="name" name="name" value="{{ old('name', $subject->name) }}" placeholder="例：数学" required autofocus>
                     </div>
-                    @if ($errors->has('name'))
-                        @foreach ($errors->get('name') as $message)
-                            <p>{{ $message }}</p>
-                        @endforeach
-                    @endif
+                    @foreach ($errors->get('name') as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
                 </div>
 
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label for="grade">学年</label>
                         <select id="grade" name="grade" required>
                             @for ($g = 1; $g <= $maxGrade; $g++)
@@ -371,13 +348,13 @@
                         </select>
                     </div>
                     @foreach ($errors->get('grade') as $message)
-                        <p>{{ $message }}</p>
+                        <p class="input-error">{{ $message }}</p>
                     @endforeach
                 </div>
 
                 {{-- 担当教師（複数可）：検索して選ぶと、下の一覧に追加される --}}
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label for="teacher-search">担当教師<span style="font-size: 0.9em;">（名前・ログインIDで検索して選ぶ。何人でも追加できます）</span></label>
                         <div class="search-container">
                             {{-- name を付けないので、検索の文字そのものは送信されない --}}
@@ -398,13 +375,13 @@
                         </div>
                     </div>
                     @foreach (collect($errors->get('teacher_ids'))->merge($errors->get('teacher_ids.*'))->flatten() as $message)
-                        <p>{{ $message }}</p>
+                        <p class="input-error">{{ $message }}</p>
                     @endforeach
                 </div>
 
                 {{-- クラス（複数可・選ばなくてもよい）：担当教師と同じように、検索して選ぶと下の一覧に追加される --}}
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label for="class-search">クラス<span style="font-size: 0.9em;">（クラス名で検索して選ぶ。何クラスでも追加できます。選ばなくても保存できます）</span></label>
                         <div class="search-container">
                             {{-- name を付けないので、検索の文字そのものは送信されない --}}
@@ -426,7 +403,7 @@
                         <div class="hint">選んだクラスの生徒は、保存すると全員この授業の受講生になります。クラスを外して保存すると、そのクラスの生徒は受講生からも外れます。</div>
                     </div>
                     @foreach (collect($errors->get('class_ids'))->merge($errors->get('class_ids.*'))->flatten() as $message)
-                        <p>{{ $message }}</p>
+                        <p class="input-error">{{ $message }}</p>
                     @endforeach
                 </div>
 
@@ -434,8 +411,8 @@
                     // チェックが入っている曜日（入力エラーで戻ってきたときは、さっきの状態）
                     $checkedDays = array_map('intval', old('days', $subject->schedules->pluck('day_of_week')->all()));
                 @endphp
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label>曜日と時限、教室と担当教師<span style="font-size: 0.9em;">（授業がある曜日にチェックして、時限を選ぶ。1限だけの授業は「1限〜1限」）</span></label>
 
                         <label class="same-periods">
@@ -482,7 +459,7 @@
                     </div>
                     {{-- 同じ文が何行分も出ないように、同じ文は1つにまとめる --}}
                     @foreach (collect($errors->get('days'))->merge($errors->get('days.*'))->merge($errors->get('schedules.*'))->flatten()->unique() as $message)
-                        <p>{{ $message }}</p>
+                        <p class="input-error">{{ $message }}</p>
                     @endforeach
                 </div>
 
@@ -504,29 +481,25 @@
                     </div>
                 </template>
 
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label for="start_date">授業開始日（空なら年度の初めから）</label>
                         {{-- 年度の外の日は選べないようにする（サーバーでもチェックする） --}}
                         <input type="date" id="start_date" name="start_date" value="{{ old('start_date', $subject->start_date?->format('Y-m-d')) }}" min="{{ $year->start_date->format('Y-m-d') }}" max="{{ $year->end_date->format('Y-m-d') }}">
                     </div>
-                    @if ($errors->has('start_date'))
-                        @foreach ($errors->get('start_date') as $message)
-                            <p>{{ $message }}</p>
-                        @endforeach
-                    @endif
+                    @foreach ($errors->get('start_date') as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
                 </div>
 
-                <div class="inp-container">
-                    <div class="inp-hov">
+                <div>
+                    <div class="input">
                         <label for="end_date">授業終了日（空なら年度の終わりまで）</label>
                         <input type="date" id="end_date" name="end_date" value="{{ old('end_date', $subject->end_date?->format('Y-m-d')) }}" min="{{ $year->start_date->format('Y-m-d') }}" max="{{ $year->end_date->format('Y-m-d') }}">
                     </div>
-                    @if ($errors->has('end_date'))
-                        @foreach ($errors->get('end_date') as $message)
-                            <p>{{ $message }}</p>
-                        @endforeach
-                    @endif
+                    @foreach ($errors->get('end_date') as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
                 </div>
 
             </fieldset>

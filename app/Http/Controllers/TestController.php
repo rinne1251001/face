@@ -24,36 +24,36 @@ class TestController extends Controller
     // 新規作成画面
     public function create(): View
     {
-        //
+        abort(404); // まだ作っていない（作るときは、この行を消して処理を書く）
     }
 
     // 新規作成保存処理
     public function store(Request $request): RedirectResponse
     {
-        //
+        abort(404); // まだ作っていない（作るときは、この行を消して処理を書く）
     }
 
     // 詳細画面
     public function show(string $id): View
     {
-        //
+        abort(404); // まだ作っていない（作るときは、この行を消して処理を書く）
     }
 
     // 編集画面
     public function edit(string $id): View
     {
-        //
+        abort(404); // まだ作っていない（作るときは、この行を消して処理を書く）
     }
 
     // 編集保存処理
     public function update(Request $request, string $id): RedirectResponse
     {
-        //
+        abort(404); // まだ作っていない（作るときは、この行を消して処理を書く）
     }
 
     // 削除処理
     public function destroy(string $id): RedirectResponse
     {
-        //
+        abort(404); // まだ作っていない（作るときは、この行を消して処理を書く）
     }
 }

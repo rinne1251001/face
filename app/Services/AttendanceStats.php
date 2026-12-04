@@ -107,6 +107,7 @@ class AttendanceStats
             ->get(['student_id', 'date', 'period', 'status'])
             ->groupBy(fn (Attendance $attendance) => $attendance->date.'|'.$attendance->period);
 
+        /** @var list<array<string, mixed>> $records 出欠の一覧（1件の形は、このファイルの上の説明のとおり） */
         $records = [];
         foreach ($lessons as $key => $rows) {
             [$day, $period] = explode('|', (string) $key);
@@ -170,10 +171,13 @@ class AttendanceStats
      */
     public static function summarize(Collection $records): array
     {
-        $counts = ['present' => 0, 'late' => 0, 'excused' => 0, 'absent' => 0];
-        foreach ($records as $record) {
-            $counts[$record['status']] = ($counts[$record['status']] ?? 0) + 1;
-        }
+        $byStatus = $records->countBy('status'); // 状態 => 件数
+        $counts = [
+            'present' => $byStatus->get('present', 0),
+            'late' => $byStatus->get('late', 0),
+            'excused' => $byStatus->get('excused', 0),
+            'absent' => $byStatus->get('absent', 0),
+        ];
 
         $total = array_sum($counts);
         $base = $total - $counts['excused']; // 公欠は分母から外す
@@ -279,10 +283,10 @@ class AttendanceStats
     {
         $byMonth = self::ratesBy($records, 'month');
 
-        return array_values(array_map(
+        return array_map(
             fn (string $month, string $label) => ['label' => $label, 'rate' => $byMonth[$month] ?? null],
             array_keys($months),
             $months,
-        ));
+        );
     }
 }

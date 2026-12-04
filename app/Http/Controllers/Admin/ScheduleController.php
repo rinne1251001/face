@@ -29,6 +29,9 @@ class ScheduleController extends Controller
 {
     use UsesAcademicYear; // ensureDateEditable()（読み取り専用の年度の日付は変更させない）
 
+    // 休校・振替を、一度に登録できる日数（期間なら1年分まで）
+    private const MAX_DAYS = 366;
+
     // 1週間の時間割（?date=2026-11-09 でその日を含む週。省略すると今週）と、月のカレンダー
     // 月のカレンダーは ?month=2026-12 でその月。省略すると ?date= の日付（なければ今日）の月
     public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable): View|RedirectResponse
@@ -163,32 +166,124 @@ class ScheduleController extends Controller
     }
 
     // 休校・振替を登録する（同じ日付がすでにあれば上書き）
-    //   day_of_week … 何曜日の時間割で授業をするか（空なら休校）
+    //   日付は「個別に選ぶ」（date_mode=dates：dates[] に飛び飛びの日付を何日でも）か
+    //   「期間で選ぶ」（date_mode=range：start_date〜end_date の毎日）
+    //   day_of_week … 何曜日の時間割で授業をするか（空なら休校）。振替は1日だけ選んだときだけ
     //   week        … どの週の曜日か（その週の月曜日の日付。省略すると、登録する日と同じ週）
-    //   例：11/7（土）に、11/3（火・祝日）の授業をする → date=11/7、day_of_week=2、week=11/2
+    //   例：11/7（土）に、11/3（火・祝日）の授業をする → dates=[11/7]、day_of_week=2、week=11/2
     public function storeDay(Request $request): RedirectResponse
     {
+        // 個別の日付の、空の欄は無視する（「＋ 日付を追加」で増やして、何も入れなかった欄）
+        if ($request->has('dates')) {
+            $request->merge(['dates' => $request->collect('dates')->filter(fn ($value) => filled($value))->values()->all()]);
+        }
+
         $data = $request->validate([
-            'date' => ['required', 'date_format:Y-m-d'],
+            'date_mode' => ['required', Rule::in(['dates', 'range'])],
+            // 個別に選ぶ：日付を1つ以上（同じ日付を2回は入れない）
+            'dates' => ['exclude_unless:date_mode,dates', 'required', 'array', 'max:'.self::MAX_DAYS],
+            'dates.*' => ['exclude_unless:date_mode,dates', 'date_format:Y-m-d', 'distinct'],
+            // 期間で選ぶ：開始日〜終了日の毎日（1日だけなら、開始日と終了日を同じ日に）
+            'start_date' => ['exclude_unless:date_mode,range', 'required', 'date_format:Y-m-d'],
+            'end_date' => ['exclude_unless:date_mode,range', 'required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'day_of_week' => ['nullable', 'integer', Rule::in(array_keys(Subject::DAYS))], // 空なら休校
             'week' => ['nullable', 'date_format:Y-m-d'],
             'note' => ['nullable', 'string', 'max:100'],
-        ], [], ['date' => '日付', 'day_of_week' => '時間割', 'week' => '週', 'note' => 'メモ']);
-        $this->ensureDateEditable($data['date']);
+        ], [
+            'dates.required' => '日付を1つ以上選んでください。',
+            'dates.max' => '日付は、一度に'.self::MAX_DAYS.'日までにしてください。',
+            'dates.*.distinct' => ':attributeが、ほかの欄と同じ日付です。',
+            'end_date.after_or_equal' => '終了日は、開始日と同じ日か、それより後にしてください。',
+        ], [
+            'date_mode' => '日付の選び方',
+            'dates' => '日付',
+            'dates.*' => ':position番目の日付',
+            'start_date' => '開始日',
+            'end_date' => '終了日',
+            'day_of_week' => '時間割',
+            'week' => '週',
+            'note' => 'メモ',
+        ]);
 
+        $dates = $this->selectedDates($data);
+        foreach ($dates as $date) {
+            $this->ensureDateEditable($date); // 読み取り専用の年度の日付は変更させない
+        }
+
+        // 振替（ほかの日の時間割で授業）は1日だけ。2日以上をまとめて登録できるのは休校だけ
+        if (isset($data['day_of_week']) && count($dates) > 1) {
+            throw ValidationException::withMessages([
+                'day_of_week' => '2日以上を選んだときは「授業なし（休校）」だけ登録できます。振替は1日ずつ登録してください。',
+            ]);
+        }
         $timetableDate = isset($data['day_of_week'])
-            ? $this->timetableDateOrFail(Carbon::parse($data['date']), (int) $data['day_of_week'], $data['week'] ?? null)
+            ? $this->timetableDateOrFail($dates[0], (int) $data['day_of_week'], $data['week'] ?? null)
             : null; // 休校
 
-        // whereDate で探す（DB によって日付の保存のされ方が違っても、日付だけで比べられるように）
-        $day = CalendarDay::whereDate('date', $data['date'])->first() ?? new CalendarDay(['date' => $data['date']]);
-        $day->fill([
-            'timetable_date' => $timetableDate?->toDateString(),
-            'note' => $data['note'] ?? null,
-        ])->save();
+        $days = DB::transaction(fn () => array_map(function (Carbon $date) use ($timetableDate, $data) {
+            // whereDate で探す（DB によって日付の保存のされ方が違っても、日付だけで比べられるように）
+            $day = CalendarDay::whereDate('date', $date->toDateString())->first() ?? new CalendarDay(['date' => $date->toDateString()]);
+            $day->fill([
+                'timetable_date' => $timetableDate?->toDateString(),
+                'note' => $data['note'] ?? null,
+            ])->save();
 
-        return redirect()->route('admin.schedules.index', ['date' => $data['date']])
-            ->with('status', "{$day->date->format('n月j日')}を「{$day->label}」にしました。");
+            return $day;
+        }, $dates));
+
+        return redirect()->route('admin.schedules.index', ['date' => $dates[0]->toDateString()])
+            ->with('status', self::datesLabel($dates, $data['date_mode'] === 'range')."を「{$days[0]->label}」にしました。");
+    }
+
+    // 選んだ日付（古い順。同じ日付は1つだけ）
+    /**
+     * @param  array<string, mixed>  $data
+     * @return non-empty-list<Carbon>
+     */
+    private function selectedDates(array $data): array
+    {
+        if ($data['date_mode'] === 'range') {
+            $start = Carbon::parse((string) $data['start_date']);
+            $end = Carbon::parse((string) $data['end_date']);
+            if ($start->diffInDays($end) + 1 > self::MAX_DAYS) {
+                throw ValidationException::withMessages(['end_date' => '期間は、'.self::MAX_DAYS.'日までにしてください。']);
+            }
+            $dates = [$start->copy()];
+            for ($date = $start->copy()->addDay(); $date->lte($end); $date->addDay()) {
+                $dates[] = $date->copy();
+            }
+
+            return $dates;
+        }
+
+        $dates = array_values(collect(is_array($data['dates']) ? $data['dates'] : [])
+            ->map(fn ($date) => Carbon::parse((string) $date))
+            ->sortBy(fn (Carbon $date) => $date->toDateString())
+            ->all());
+        if ($dates === []) { // validate の required で止まるので、ふつうは起きない
+            throw ValidationException::withMessages(['dates' => '日付を1つ以上選んでください。']);
+        }
+
+        return $dates;
+    }
+
+    // 登録した日付の、メッセージ用の書き方
+    //   期間：「12月24日〜1月7日（15日間）」、個別：「11月20日・11月27日」（6日以上は「11月20日・11月27日・12月4日ほか3日」）
+    /** @param  non-empty-list<Carbon>  $dates */
+    private static function datesLabel(array $dates, bool $isRange): string
+    {
+        $md = fn (Carbon $date) => $date->format('n月j日');
+        $count = count($dates);
+        if ($count === 1) {
+            return $md($dates[0]);
+        }
+        if ($isRange) {
+            return $md($dates[0]).'〜'.$md($dates[$count - 1])."（{$count}日間）";
+        }
+
+        return $count <= 5
+            ? implode('・', array_map($md, $dates))
+            : implode('・', array_map($md, array_slice($dates, 0, 3))).'ほか'.($count - 3).'日';
     }
 
     // 振替で使う時間割の日付：選んだ週の月曜日 ＋ 曜日（例：11/2 の週の火曜日 → 11/3）
@@ -278,7 +373,7 @@ class ScheduleController extends Controller
         $this->ensureDateEditable($data['date']);
 
         // 変則授業の日付は、その授業の年度の中だけ（ほかの年度の日に授業を入れないように）
-        $subject = Subject::with('academicYear')->findOrFail($data['subject_id']);
+        $subject = Subject::with('academicYear')->findOrFail((int) $data['subject_id']); // int にしないと、配列のときは Collection が返る型になる
         if (! Carbon::parse($data['date'])->between($subject->academicYear->start_date, $subject->academicYear->end_date)) {
             throw ValidationException::withMessages([
                 'date' => "日付は、この授業の年度（{$subject->academicYear->label}）の中から選んでください。",
@@ -513,6 +608,8 @@ class ScheduleController extends Controller
         return isset($data[$key]) && is_numeric($data[$key]) ? (int) $data[$key] : null;
     }
 
+    // あるクラスの、ある日の授業（続けて受ける時限は1つにまとめる。時限の順）
+    /** @return list<array{value: string, label: string, subject_id: int, period_start: int, period_end: int}> */
     private function lessonsFor(int $classId, CarbonInterface $date): array
     {
         $changedIds = ClassLessonChange::whereDate('date', $date->toDateString())
@@ -547,6 +644,11 @@ class ScheduleController extends Controller
         return $lessons;
     }
 
+    // 時限の一覧を、続いている時限ごとにまとめる（例：[1, 2, 4] → [[1, 2], [4, 4]]）
+    /**
+     * @param  list<int>  $periods  時限（小さい順）
+     * @return list<array{0: int, 1: int}>  [開始, 終了] の一覧
+     */
     private static function ranges(array $periods): array
     {
         $ranges = [];

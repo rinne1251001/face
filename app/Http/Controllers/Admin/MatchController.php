@@ -2,14 +2,9 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Models\Camera;
-use App\Models\Classroom;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Validation\Rule;
-use Illuminate\View\View;
 use App\Models\MatchLog;
+use Illuminate\View\View;
 
 class MatchController extends Controller
 {
@@ -18,13 +13,14 @@ class MatchController extends Controller
         return view('admin.matches.link');
     }
 
-    public function index()
+    // 照合ログの一覧（新しい順・50件ずつ）
+    public function index(): View
     {
         $logs = MatchLog::with(['student', 'teacher', 'attendance'])
             ->latest('created_at')
-            ->get();
+            ->latest('id') // 同じ時刻なら、あとに記録したほうが先
+            ->paginate(50);
 
         return view('admin.matches.index', compact('logs'));
     }
-
 }

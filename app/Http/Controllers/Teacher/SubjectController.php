@@ -26,7 +26,7 @@ class SubjectController extends Controller
 
         // クラスごとの受講生徒数（この授業の年度の在籍で数える）。例：['1T1' => 16, '1T2' => 3, '未定' => 1]
         // クラスが決まっていない生徒は「未定」として最後に出す
-        $byClass = $subject->students->countBy(fn (Student $student) => $student->enrollmentFor($year)?->schoolClass?->name ?? '');
+        $byClass = $subject->students->countBy(fn (Student $student) => $student->enrollmentFor($year)?->schoolClass->name ?? ''); // ?? の左は、途中が null でもエラーにならない
         $classCounts = $byClass->except('')->sortKeys()->all() + ($byClass->has('') ? ['未定' => $byClass->get('')] : []);
 
         // 期間：開始日・終了日がまだ登録されていなければ、年度の期間（isInTerm と同じ）

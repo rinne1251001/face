@@ -3,53 +3,18 @@
 
 @push('styles')
 <style>
-    .list-table {
-        overflow-x: auto;
-        max-width: 100%;
-    }
-    .list-table table {
-        border-collapse: separate;
-        border-spacing: 0;
-    }
-    .list-table th {
-        background-color: var(--color-main);
-        color: var(--color-bg);
-        border: 1px solid var(--color-bg);
-        padding: 7px 20px;
-    }
-    .list-table td {
-        color: var(--color-main);
-        border: 1px solid var(--color-main);
-        padding: 10px 20px;
-    }
-
-    .list-table th,
-    .list-table td {
-        white-space: nowrap;
-        border-width: 0 1px 1px 0;
-    }
-    /* 先頭の列（名前・時限・授業名）は左に固定して、横にスクロールして前の月を見ても見えるようにする
-        折り返してよいが、1〜2文字ずつにならないように、幅は 6em 以上 */
-    .list-table tr > :first-child {
-        position: sticky;
-        left: 0;
-        z-index: 1;
-        white-space: normal;
-        min-width: 6em;
-        border-left-width: 1px;
-    }
-    .list-table td:first-child {
-        background-color: var(--color-bg); /* 下を流れる列が透けないように */
-    }
-    .list-table thead th {
-        border-top-width: 1px;
-    }
-
     .list-table select {
         border: none;
         appearance: none;
         -webkit-appearance: none;
         -moz-appearance: none; 
+    }
+
+    /* 選択授業の列：セルの上に、その生徒が受けている授業の名前を小さく出す */
+    .list-table .elective-name {
+        display: block;
+        font-size: 0.8em;
+        color: var(--color-font-light);
     }
 
     /* 変更したけれど、まだ反映していないセル */
@@ -105,27 +70,40 @@
                     <div class="list-table">
                         <table>
                             <tr>
-                                <th>学籍番号</th>
                                 <th>名前</th>
-                                {{-- 列は「授業 × 時限」（3〜5限の授業なら3列） --}}
-                                @foreach ($columns as ['subject' => $subject, 'period' => $period])
+                                {{-- 列は「授業 × 時限」（3〜5限の授業なら3列）。生徒ごとに選んで受ける授業は、時限ごとに「選択授業」の1列 --}}
+                                @foreach ($columns as $column)
                                     <th>
-                                        @if (in_array($subject->id, $mySubjectIds, true))
-                                            <a href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()]) }}">{{ $subject->name }}</a>
+                                        @if ($column['elective'])
+                                            選択授業
                                         @else
-                                            {{ $subject->name }}
+                                            @php($subject = $column['subjects']->first())
+                                            @if (in_array($subject->id, $mySubjectIds, true))
+                                                <a href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()]) }}">{{ $subject->name }}</a>
+                                            @else
+                                                {{ $subject->name }}
+                                            @endif
                                         @endif
-                                        <br><span class="muted">{{ $period }}限</span>
+                                        <br><span class="muted">{{ $column['period'] }}限</span>
                                     </th>
                                 @endforeach
                             </tr>
                             @foreach ($students as $student)
                                 <tr>
-                                    <td>{{ $student->student_number }}</td>
                                     <td>{{ $student->name }}</td>
-                                    @foreach ($columns as ['subject' => $subject, 'period' => $period])
+                                    @foreach ($columns as ['subjects' => $columnSubjects, 'period' => $period, 'elective' => $elective])
                                         <td>
-                                            @if ($student->subjects->contains('id', $subject->id))
+                                            {{-- この列で、この生徒が受けている授業（クラスの授業の列なら0か1つ。選択授業の列なら、その生徒が選んだ授業） --}}
+                                            @forelse ($columnSubjects->filter(fn ($subject) => $student->subjects->contains('id', $subject->id)) as $subject)
+                                                @if ($elective)
+                                                    <span class="elective-name">
+                                                        @if (in_array($subject->id, $mySubjectIds, true))
+                                                            <a href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()]) }}">{{ $subject->name }}</a>
+                                                        @else
+                                                            {{ $subject->name }}
+                                                        @endif
+                                                    </span>
+                                                @endif
                                                 {{-- 最初は記録のとおり（記録がなければ「未記録」。受付が終わったコマは「欠席（記録なし）」）
                                                      反映できなかったときは、変更した値に戻す（data-original は記録のままなので、色も付く） --}}
                                                 @php($current = $attendances->get("{$student->id}-{$subject->id}-{$period}")?->status ?? 'none')
@@ -139,9 +117,9 @@
                                                         <option value="{{ $value }}" @selected($selected === $value)>{{ $label }}</option>
                                                     @endforeach
                                                 </select>
-                                            @else
+                                            @empty
                                                 <span>－</span>
-                                            @endif
+                                            @endforelse
                                         </td>
                                     @endforeach
                                 </tr>
@@ -157,7 +135,7 @@
                         <p class="muted">{{ $lockReason }}</p>
                     @endif
                 </form>
-                <p>「－」はその授業を受講していない生徒です。「反映」を押すと、変更したところだけが記録されます（記録方法は「手動」）。</p>
+                <p>「－」はその授業を受講していない生徒です。「選択授業」は、生徒ごとに選んで受ける授業です（どの授業かは、それぞれのセルの上に出ます）。「反映」を押すと、変更したところだけが記録されます（記録方法は「手動」）。</p>
             @endif
 
             <p><a class="btn-action" href="{{ route('teacher.dashboard') }}">ホームへ戻る</a></p>

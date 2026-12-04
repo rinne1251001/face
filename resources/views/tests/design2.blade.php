@@ -1,102 +1,204 @@
 @extends('layouts.app')
-@section('title', '生徒追加')
-
+@section('title', 'セレクトボックス')
 @push('styles')
-<style>
-:root {
-    --color-danger: #ef4444;
-}
+    <style>
+        .selectbox1 {
+            outline: none;
+            border: var(--color-font) 1px solid;
+            padding: 10px 50px 10px 20px;
+            appearance: none;
+            background:
+                linear-gradient(to bottom left,  var(--color-font) 50%, transparent 50%) right 25px center / 5px 6px no-repeat,
+                linear-gradient(to bottom right, var(--color-font) 50%, transparent 50%) right 20px center / 5px 6px no-repeat;
+        }
 
-/* レイアウト・カード */
-.form-container { max-width: 680px; margin: 30px auto; padding: 0 20px; font-family: sans-serif; color: var(--color-font); }
-.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-.page-title { font-size: 24px; font-weight: bold; margin: 0; }
-.btn-back { color: var(--color-accent); text-decoration: none; font-size: 14px; }
-.btn-back:hover { color: var(--color-font); }
-.form-card { background: var(--color-bg); border: 1px solid var(--color-font-light); border-radius: 8px; padding: 28px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+        .selectbox2 {
+            outline: none;
+            color: var(--color-main);
+            border: var(--color-main) 1px solid;
+            padding: 10px 50px 10px 20px;
+            appearance: none;
+            background:
+                linear-gradient(to bottom left,  var(--color-main) 50%, transparent 50%) right 25px center / 5px 6px no-repeat,
+                linear-gradient(to bottom right, var(--color-main) 50%, transparent 50%) right 20px center / 5px 6px no-repeat;
+        }
 
-/* フォームパーツ */
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.form-group { margin-bottom: 20px; }
-.form-label { display: block; font-size: 14px; font-weight: 600; color: var(--color-main); margin-bottom: 6px; }
-.required-badge { color: var(--color-danger); font-size: 12px; margin-left: 4px; }
-.form-input, .form-select { width: 100%; padding: 10px 12px; border: 1px solid var(--color-font-light); border-radius: 6px; font-size: 14px; outline: none; box-sizing: border-box; transition: border-color 0.2s; }
-.form-input:focus, .form-select:focus { border-color: var(--color-main); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+        .selectbox3 {
+            appearance: base-select;
+            align-items: center;
+            width: min(100%, 15rem);
+            padding: 1rem .7rem 1rem 1rem;
+            border: none;
+            border-radius: 0;
+            background: var(--color-main);
+            color: var(--color-white);
+            cursor: pointer;
 
-/* チェックボックス・カード */
-.checkbox-card { background: var(--color-sub); border: 1px solid var(--color-font-light); border-radius: 6px; padding: 14px; }
-.checkbox-item { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; margin-bottom: 8px; }
-.checkbox-item:last-child { margin-bottom: 0; }
-.checkbox-item input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--color-main); cursor: pointer; }
+            & selectedcontent {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
 
-/* ボタン */
-.form-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--color-font-light); }
-.btn-primary, .btn-secondary { padding: 10px 18px; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; }
-.btn-primary { background: var(--color-main); color: var(--color-bg); border: none; }
-.btn-primary:hover { background: var(--color-accent); }
-.btn-secondary { background: var(--color-bg); color: var(--color-main); border: 1px solid var(--color-font-light); }
-.btn-secondary:hover { background: var(--color-sub); }
-</style>
+            /* 開いている間は、選んだ名前の代わりに見出しを出す */
+            &:open selectedcontent { display: none; }
+            &:open > button::before { content: attr(data-placeholder); }
+
+            &::picker-icon { content: "\25BE"; transition: rotate .2s; }
+            &:open::picker-icon { rotate: -180deg; }
+
+            &::picker(select) {
+                appearance: base-select;
+                width: anchor-size(width);
+                max-height: min(15rem, 100%);
+                border: none;
+                scrollbar-width: none;
+                position-try-fallbacks: none;
+                clip-path: inset(0 0 100% 0);
+                transition: .2s allow-discrete;
+            }
+            &:open::picker(select) {
+                clip-path: inset(0);
+                @starting-style { clip-path: inset(0 0 100% 0); }
+            }
+
+            & option {
+                display: block;
+                padding: 1rem;
+                background: var(--color-sub);
+                color: var(--color-font);
+                text-align: center;
+
+                &:first-of-type:disabled { display: none; }
+                &:checked { font-weight: bold; }
+                &::checkmark { display: none; }
+            }
+        }
+
+        .selectbox4 {
+            appearance: base-select;
+            align-items: center;
+            width: min(100%, 350px);
+            padding: 5px;
+            border: none;
+            border-bottom: 2px solid var(--color-main);
+            border-radius: 0;
+            background: transparent;
+            font: 1rem 'Quicksand';
+            cursor: pointer;
+
+            /* 選んだ項目の名前 */
+            & > button {
+                display: block;
+                padding: .2em .5em;
+                color: var(--color-main);
+                font-weight: bolder;
+            }
+
+            /* 開いている間は、選んだ名前の代わりに見出しを出す */
+            &:open selectedcontent { display: none; }
+            &:open > button::before { content: attr(data-placeholder); }
+
+            /* 右側の矢印（開いているときは上下反転） */
+            &::picker-icon {
+                content: "\25BE";
+                margin-right: 15px;
+                color: var(--color-main);
+                transition: rotate .2s;
+            }
+            &:open::picker-icon { rotate: -180deg; }
+
+            /* 一覧：下線のすぐ下に出して、左右に 4px ずつはみ出す */
+            &::picker(select) {
+                appearance: base-select;
+                width: calc(anchor-size(width) + 8px);
+                max-height: 100%;
+                margin-left: -4px;
+                border: none;
+                background: var(--color-white);
+                scrollbar-width: none;
+                position-try-fallbacks: none;
+                clip-path: inset(0 0 100% 0);
+                transition: .2s allow-discrete;
+            }
+            &:open::picker(select) {
+                clip-path: inset(0);
+                @starting-style { clip-path: inset(0 0 100% 0); }
+            }
+
+            /* 一覧の項目 */
+            & option {
+                align-items: baseline;
+                gap: 10px;
+                padding: .5em 1em;
+                color: color-mix(in srgb, var(--color-font-light), var(--color-font) 70%);
+
+                &:first-of-type:disabled { display: none; }
+                &::checkmark { display: none; }
+                &:is(:hover, :focus-visible) {
+                    background: color-mix(in srgb, var(--color-font-light), var(--color-white) 90%);
+                    outline: none;
+                }
+            }
+
+            /* 一覧の中の、選んでいる項目にだけチェックを出す */
+            & .check {
+                opacity: 0;
+                width: .8em;
+                height: .65em;
+                stroke: currentColor;
+            }
+            & option:checked .check { opacity: 1; }
+        }
+    </style>
 @endpush
 
 @section('content')
-<main>
-    <div class="form-container">
-        <div class="page-header">
-            <h1 class="page-title">生徒の追加</h1>
-            <a href="#" class="btn-back">← 一覧に戻る</a>
-        </div>
+<div style="display: grid; padding: 30px; gap: 20px;">
 
-        <div class="form-card">
-            <form action="#" method="POST">
-                @csrf
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label class="form-label">名前 <span class="required-badge">*</span></label>
-                        <input type="text" class="form-input" placeholder="例: 山田 太郎">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">学籍番号 <span class="required-badge">*</span></label>
-                        <input type="text" class="form-input" placeholder="例: S0001">
-                    </div>
-                </div>
+    <select>
+        <option selected disabled>デフォルト</option>
+        <option>リスト１</option>
+        <option>リスト２</option>
+        <option>リスト３</option>
+    </select>
 
-                <div class="form-group">
-                    <label class="form-label">クラス <span class="required-badge">*</span></label>
-                    <select class="form-select">
-                        <option value="">選択してください</option>
-                        <option value="1A">1年A組</option>
-                        <option value="1B">1年B組</option>
-                    </select>
-                </div>
+    <select class="selectbox1">
+        <option selected disabled>セレクトボックス１</option>
+        <option>リスト１</option>
+        <option>リスト２</option>
+        <option>リスト３</option>
+    </select>
 
-                <div class="form-group">
-                    <label class="form-label">受講する授業（1つ以上）</label>
-                    <div class="checkbox-card">
-                        <label class="checkbox-item">
-                            <input type="checkbox" name="subject[]" value="math">
-                            <span>数学（月曜 1コマ）</span>
-                        </label>
-                        <label class="checkbox-item">
-                            <input type="checkbox" name="subject[]" value="info">
-                            <span>情報実習（水曜 3~5コマ）</span>
-                        </label>
-                    </div>
-                </div>
+    <select class="selectbox2">
+        <option selected disabled>セレクトボックス２</option>
+        <option>リスト１</option>
+        <option>リスト２</option>
+        <option>リスト３</option>
+    </select>
 
-                <div class="form-group">
-                    <label class="checkbox-item">
-                        <input type="checkbox" name="is_target" checked>
-                        <span style="font-weight: 600;">照会の対象にする</span>
-                    </label>
-                </div>
+    <select class="selectbox3">
+        <button data-placeholder="セレクトボックス３"><selectedcontent></selectedcontent></button>
+        <option selected disabled>セレクトボックス３</option>
+        <option>リスト１</option>
+        <option>リスト２</option>
+        <option>リスト３</option>
+    </select>
 
-                <div class="form-actions">
-                    <button type="submit" name="action" value="save_only" class="btn-secondary">保存のみ</button>
-                    <button type="submit" name="action" value="save_and_face" class="btn-primary">保存して顔画像を登録</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</main>
+    <select class="selectbox4">
+        <button data-placeholder="セレクトボックス４"><selectedcontent></selectedcontent></button>
+        <option selected disabled>セレクトボックス４</option>
+        <option><svg class="check"><use href="#check" /></svg>リスト１</option>
+        <option><svg class="check"><use href="#check" /></svg>リスト２</option>
+        <option><svg class="check"><use href="#check" /></svg>リスト３</option>
+    </select>
+
+</div>
 @endsection
+@push('scripts')
+    <svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="display: none;">
+        <symbol id="check" viewBox="0 0 32 26">
+            <path d="m4.5 14.4 7 7 16-17" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-miterlimit="10" fill="none"/>
+        </symbol>
+    </svg>
+@endpush

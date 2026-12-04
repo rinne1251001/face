@@ -1,9 +1,11 @@
 <?php
 
+use App\Support\OldInput;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 // URL がどの画面か（/admin … 管理者、/camera … カメラ、それ以外 … 教師）
 $area = fn (Request $request) => match (true) {
@@ -34,4 +36,18 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // 入力エラーで前の画面に戻す（Laravel の標準と同じ動き）。ただし「前回の入力」から、
+        // 文字や数字の欄に送られた配列は除く（画面の {{ old('name') }} が 500 エラーにならないように。くわしくは OldInput）
+        // JSON で返すときや、戻り先の画面を自分で決めているとき（$e->response）は、null を返して標準の処理に任せる
+        $exceptions->render(function (ValidationException $e, Request $request) {
+            if ($e->response !== null || $request->is('api/*') || $request->expectsJson()) {
+                return null;
+            }
+            $errorBag = $request->input('_error_bag');
+
+            return redirect($e->redirectTo ?? url()->previous())
+                ->withInput(OldInput::from($request, $e->validator))
+                ->withErrors($e->errors(), is_string($errorBag) ? $errorBag : $e->errorBag);
+        });
     })->create();

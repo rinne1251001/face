@@ -56,4 +56,12 @@ class SchoolClass extends Model
     {
         return $this->hasMany(Enrollment::class);
     }
+
+    // クラスの授業（授業の画面の「クラス」で、このクラスを選んだ授業。Subject::schoolClasses() の逆）
+    // これ以外に生徒が受けている授業は、生徒ごとに選んで受ける「選択授業」
+    /** @return BelongsToMany<Subject, $this> */
+    public function subjects(): BelongsToMany
+    {
+        return $this->belongsToMany(Subject::class);
+    }
 }

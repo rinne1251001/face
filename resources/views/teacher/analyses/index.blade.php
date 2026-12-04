@@ -297,9 +297,6 @@
                     @endif
                 </div>
             </div>
-
-            @include('teacher.analyses.partials.note')
-
         </div>
     </main>
 

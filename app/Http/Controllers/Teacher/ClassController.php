@@ -125,12 +125,15 @@ class ClassController extends Controller
         $this->ensureDateEditable($date);
 
         // 変更してよいセル：この日の表に出ているもの（このクラスの生徒 × その生徒が受講する授業 × このクラスの時限）
+        //   選択授業の列には授業がいくつか入っているので、その生徒が受けている授業のセルだけ
         [$students, , $columns] = $this->tableFor($schoolClass, $date);
         $allowed = [];
         foreach ($students as $student) {
-            foreach ($columns as ['subject' => $subject, 'period' => $period]) {
-                if ($student->subjects->contains('id', $subject->id)) {
-                    $allowed["{$student->id}-{$subject->id}-{$period}"] = true;
+            foreach ($columns as ['subjects' => $columnSubjects, 'period' => $period]) {
+                foreach ($columnSubjects as $subject) {
+                    if ($student->subjects->contains('id', $subject->id)) {
+                        $allowed["{$student->id}-{$subject->id}-{$period}"] = true;
+                    }
                 }
             }
         }
@@ -179,8 +182,10 @@ class ClassController extends Controller
     // 表の行・授業・列（画面の表示と、変更してよいセルの確認の両方で使う）
     //   students … クラスの生徒（出席番号の順）。それぞれが受講している授業（subjects）も読み込む
     //   subjects … このクラスの誰かが受講していて、その日に授業があるもの
-    //   columns  … 「授業 × 時限」（3〜5限の授業なら3列）。時限の順
-    /** @return array{0: Collection<int, Student>, 1: Collection<int, Subject>, 2: Collection<int, array{subject: Subject, period: int}>} */
+    //   columns  … 表の列（時限の順）。1列は [period（時限）, elective（選択授業の列か）, subjects（その列の授業）]
+    //              ・クラスの授業：「授業 × 時限」で1列ずつ（3〜5限の授業なら3列）。subjects は1つ
+    //              ・選択授業：同じ時限のものを1列にまとめる（見出しは「選択授業」。どの授業かは、生徒のセルに出す）
+    /** @return array{0: Collection<int, Student>, 1: Collection<int, Subject>, 2: Collection<int, array{period: int, elective: bool, subjects: Collection<int, Subject>}>} */
     private function tableFor(SchoolClass $schoolClass, Carbon $date): array
     {
         // クラスの生徒と、それぞれがその曜日に受講している授業
@@ -197,16 +202,33 @@ class ClassController extends Controller
             ->filter(fn ($subject) => $subject->periodsOn($date) !== []) // その日に授業があるものに絞る
             ->values();
 
-        // 表の列：「授業 × 時限」（3〜5限の授業なら3列）。時限の順に並べる
+        // 「授業 × 時限」の一覧（3〜5限の授業なら3つ）
         // （クラスの授業変更で、このクラスが受けない時限は出さない）
-        $columns = $subjects
+        $lessons = $subjects
             ->flatMap(fn ($subject) => collect($subject->periodsOn($date))
             ->filter(fn ($period) => in_array($schoolClass->id, $subject->classIdsOn($date, $period), true))
-            ->map(fn ($period) => ['subject' => $subject, 'period' => $period]))
-            // 時限の順 → 同じ時限なら授業名の順（2つ目は2つの列を比べる関数。[...] で囲まずにそのまま渡す）
-            ->sortBy([['period', 'asc'], fn (array $a, array $b) => $a['subject']->name <=> $b['subject']->name])
-            ->values();
+            ->map(fn ($period) => ['subject' => $subject, 'period' => $period]));
 
-        return [$students, $subjects, $columns];
+        // クラスの授業（授業の画面の「クラス」で、このクラスを選んだ授業）。それ以外は「選択授業」
+        $classSubjectIds = $schoolClass->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->all();
+
+        // 表の列：時限の順。同じ時限の中は、クラスの授業（授業名の順）→ 選択授業（1列にまとめる）
+        /** @var list<array{period: int, elective: bool, subjects: Collection<int, Subject>}> $columns */
+        $columns = [];
+        foreach ($lessons->groupBy('period')->sortKeys() as $period => $items) {
+            [$classLessons, $electives] = $items->partition(fn (array $item) => in_array($item['subject']->id, $classSubjectIds, true));
+            foreach ($classLessons->sortBy(fn (array $item) => $item['subject']->name) as $item) {
+                $columns[] = ['period' => (int) $period, 'elective' => false, 'subjects' => collect([$item['subject']])];
+            }
+            if ($electives->isNotEmpty()) {
+                $columns[] = [
+                    'period' => (int) $period,
+                    'elective' => true,
+                    'subjects' => $electives->map(fn (array $item) => $item['subject'])->sortBy('name')->values(),
+                ];
+            }
+        }
+
+        return [$students, $subjects, collect($columns)];
     }
 }

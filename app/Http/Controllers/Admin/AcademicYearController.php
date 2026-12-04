@@ -59,7 +59,7 @@ class AcademicYearController extends Controller
                     'name' => $enrollment->student->name,
                     'furigana' => $enrollment->student->furigana,
                     'number' => $enrollment->student->student_number,
-                    'class' => $enrollment->schoolClass?->name ?? '未定', // クラスがまだ決まっていない生徒もいる
+                    'class' => $enrollment->schoolClass->name ?? '未定', // クラスがまだ決まっていない生徒もいる（?? の左は、途中が null でもエラーにならない）
                     'grade' => $enrollment->grade,
                     'years' => $enrollment->department->years, // 今の年度の学科の修業年限
                 ])
@@ -85,7 +85,7 @@ class AcademicYearController extends Controller
             $year = AcademicYear::create(Arr::only($data, ['year', 'start_date', 'end_date']));
 
             // 2. 在校生の進級（生徒ID => 個別調整）
-            $adjustments = collect($data['adjustments'] ?? [])->keyBy('student_id');
+            $adjustments = collect(is_array($data['adjustments'] ?? null) ? $data['adjustments'] : [])->keyBy('student_id');
             $results = [];  // 年度末の結果 => 在籍IDの一覧（コピー元の年度の在籍に書き込む）
             $next = [];     // 新しい年度の在籍
             $leaving = [];  // 卒業・退学する生徒のID（照合の対象から外す）

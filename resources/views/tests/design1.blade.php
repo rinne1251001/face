@@ -1,219 +1,226 @@
 @extends('layouts.app')
-@section('title', 'クラス一覧')
+@section('title', 'チェックボックス')
+@push('styles')
+    <style>
+        .checkbox1 input { accent-color: var(--color-main); }
+
+        .checkbox2 {
+            justify-self: start;
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            stroke: var(--color-font-light);
+            cursor: pointer;
+            transition: .2s;
+
+            & input { position: absolute; opacity: 0; }
+            & svg {
+                box-sizing: border-box;
+                width: 1.4em;
+                height: 1.4em;
+                padding: 4px;
+                border: 1.5px solid var(--color-font-light);
+                border-radius: 50%;
+                margin-top: 1px;
+            }
+            &:has(:checked) {
+                color: var(--color-main);
+                stroke: var(--color-bg);
+                font-weight: bolder;
+                & svg {
+                    background: var(--color-main);
+                    border-color: var(--color-main);
+                }
+            }
+            @media (hover: hover) {
+                &:hover {
+                    opacity: .8;
+                }
+            }
+        }
+
+        .checkbox3 {
+            justify-self: start;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 5px 20px;
+            border: 1.5px solid var(--color-font-light);
+            border-radius: 30px;
+            stroke: var(--color-font-light);
+            transition: .2s;
+            cursor: pointer;
+
+            & input { position: absolute; opacity: 0; }
+            & svg   {
+                width: 19.2px;
+                height: 15.6px;
+                margin-top: 2px;
+            }
+            &:has(:checked) {
+                color: var(--color-bg);
+                stroke: var(--color-bg);
+                background: var(--color-main);
+                border-color: var(--color-main);
+            }
+            @media (hover: hover) {
+                &:hover {
+                    opacity: .8;
+                }
+            }
+        }
+
+        .checkbox4 {
+            justify-self: start;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 5px 20px;
+            border: 1.5px solid var(--color-font-light);
+            stroke: var(--color-font-light);
+            transition: .2s;
+            cursor: pointer;
+
+            & input { position: absolute; opacity: 0; }
+            & svg   {
+                width: 19.2px;
+                height: 15.6px;
+                margin-top: 2px;
+            }
+            &:has(:checked) {
+                color: var(--color-bg);
+                stroke: var(--color-bg);
+                background: var(--color-main);
+                border-color: var(--color-main);
+            }
+            @media (hover: hover) {
+                &:hover {
+                    opacity: .8;
+                }
+            }
+        }
+
+        .checkbox5 {
+            justify-self: start;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 5px 20px;
+            border: 1.5px solid var(--color-font-light);
+            border-radius: 30px;
+            background-color: var(--color-font-light);
+            color: var(--color-bg);
+            transition: .2s;
+            cursor: pointer;
+
+            & input { position: absolute; opacity: 0; }
+            & svg {
+                box-sizing: border-box;
+                width: 1.2em;
+                height: 1.2em;
+                padding: 4px;
+                background: var(--color-white);
+                border-radius: 50%;
+                margin-top: 1px;
+            }
+            &:has(:checked) {
+                background: var(--color-main);
+                stroke: var(--color-main);
+                border-color: var(--color-main);
+            }
+            @media (hover: hover) {
+                &:hover {
+                    opacity: .8;
+                }
+            }
+        }
+
+        .checkbox6 {
+            justify-self: start;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 5px 20px;
+            border: 1.5px solid var(--color-font-light);
+            background-color: var(--color-font-light);
+            color: var(--color-bg);
+            transition: .2s;
+            cursor: pointer;
+
+            & input { position: absolute; opacity: 0; }
+            & svg {
+                box-sizing: border-box;
+                width: 1.2em;
+                height: 1.2em;
+                padding: 4px;
+                background: var(--color-white);
+                margin-top: 1px;
+            }
+            &:has(:checked) {
+                background: var(--color-main);
+                stroke: var(--color-main);
+                border-color: var(--color-main);
+            }
+            @media (hover: hover) {
+                &:hover {
+                    opacity: .8;
+                }
+            }
+        }
+    </style>
+@endpush
 
 @section('content')
-<style>
-    /* ------------------------------------------
-       1. ヘッダー（ナビゲーションバー）
-    ------------------------------------------ */
-    .top-navbar {
-        background-color: #ffffff;
-        border-bottom: 1px solid #e2e8f0;
-        padding: 12px 40px;
-    }
 
-    /* Gridで「左側・中央ロゴ・右側」の3コラムにし、ロゴを完全中央配置 */
-    .top-navbar-inner {
-        max-width: 1200px;
-        margin: 0 auto;
-        display: grid;
-        grid-template-columns: 1fr auto 1fr;
-        align-items: center;
-    }
+<div style="display: grid; padding: 30px; gap: 20px;">
 
-    .nav-links-left {
-        display: flex;
-        align-items: center;
-        gap: 24px;
-    }
+    <label>
+        <input type="checkbox">
+        デフォルト
+    </label>
 
-    .nav-item {
-        color: #2563eb;
-        text-decoration: none;
-        font-size: 15px;
-        font-weight: 500;
-    }
+    <label class="checkbox1">
+        <input type="checkbox">
+        チェックボックス１
+    </label>
 
-    .nav-item:hover {
-        text-decoration: underline;
-    }
+    <label class="checkbox2">
+        <input type="checkbox">
+        <svg><use href="#check" /></svg>
+        チェックボックス２
+    </label>
 
-    /* ★ 中央ロゴアイコン（サイズ調整はここ） ★ */
-    .header-logo-container {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        padding: 0 20px;
-    }
+    <label class="checkbox3">
+        <input type="checkbox">
+        <svg><use href="#check" /></svg>
+        チェックボックス３
+    </label>
 
-    .header-logo-img {
-        height: 75px; /* ロゴの大きさ */
-        width: auto;
-        display: block;
-    }
+    <label class="checkbox4">
+        <input type="checkbox">
+        <svg><use href="#check" /></svg>
+        チェックボックス４
+    </label>
 
-    .nav-right-group {
-        display: flex;
-        align-items: center;
-        gap: 20px;
-        justify-content: flex-end;
-    }
+    <label class="checkbox5">
+        <input type="checkbox">
+        <svg><use href="#check" /></svg>
+        チェックボックス５
+    </label>
 
-    .user-area {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-        font-size: 15px;
-        color: #334155;
-    }
+    <label class="checkbox6">
+        <input type="checkbox">
+        <svg><use href="#check" /></svg>
+        チェックボックス６
+    </label>
 
-    .btn-logout {
-        padding: 6px 16px;
-        background-color: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-radius: 6px;
-        cursor: pointer;
-    }
-
-    /* ------------------------------------------
-       2. メインコンテンツ・テーブル
-    ------------------------------------------ */
-    .page-container {
-        max-width: 1000px;
-        margin: 0 auto;
-        padding: 32px 20px;
-    }
-
-    .page-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 20px;
-        padding-bottom: 12px;
-        border-bottom: 2px solid #e2e8f0;
-    }
-
-    .btn-create {
-        background-color: #2563eb;
-        color: #ffffff !important;
-        padding: 9px 18px;
-        border-radius: 6px;
-        text-decoration: none;
-        font-weight: 600;
-    }
-
-    .control-panel {
-        display: flex;
-        justify-content: space-between;
-        margin-bottom: 20px;
-        background: #ffffff;
-        padding: 14px 18px;
-        border-radius: 10px;
-        border: 1px solid #e2e8f0;
-    }
-
-    .table-container {
-        background: #ffffff;
-        border-radius: 10px;
-        border: 1px solid #e2e8f0;
-        overflow: hidden;
-    }
-
-    .custom-table {
-        width: 100%;
-        border-collapse: collapse;
-    }
-
-    .custom-table th, .custom-table td {
-        padding: 14px 20px;
-        border-bottom: 1px solid #e2e8f0;
-        text-align: left;
-    }
-
-    .btn-edit {
-        padding: 6px 14px;
-        border: 1px solid #cbd5e1;
-        border-radius: 6px;
-        text-decoration: none;
-        color: #334155 !important;
-    }
-
-    .btn-delete {
-        padding: 6px 14px;
-        background-color: #fff1f2;
-        color: #e11d48;
-        border: 1px solid #fecdd3;
-        border-radius: 6px;
-        cursor: pointer;
-    }
-</style>
-
-
-<!-- ページコンテンツ -->
-<div class="page-container">
-    <div class="page-header">
-        <h1>クラス一覧</h1>
-        @if (Route::has('admin.classes.create'))
-            <a href="{{ route('admin.classes.create') }}" class="btn-create">＋ クラスを追加</a>
-        @else
-            <a href="#" class="btn-create">＋ クラスを追加</a>
-        @endif
-    </div>
-
-    <div class="control-panel">
-        <input type="text" placeholder="クラス名や担当教師名で検索..." style="padding: 8px; width: 300px;">
-        <select style="padding: 8px;">
-            <option>クラス名順（昇順）</option>
-            <option>生徒数が多い順</option>
-        </select>
-    </div>
-
-    <div class="table-container">
-        <table class="custom-table">
-            <thead>
-                <tr>
-                    <th>クラス名</th>
-                    <th>生徒数</th>
-                    <th>受け持ちの教師</th>
-                    <th>操作</th>
-                </tr>
-            </thead>
-            <tbody>
-                @if (isset($classes) && count($classes) > 0)
-                    @foreach ($classes as $schoolClass)
-                        <tr>
-                            <td><strong>{{ $schoolClass->name }}</strong></td>
-                            <td>{{ $schoolClass->students_count }} 人</td>
-                            <td>
-                                @forelse ($schoolClass->teachers as $teacher)
-                                    {{ $teacher->name }}@if (! $loop->last)、@endif
-                                @empty
-                                    なし
-                                @endforelse
-                            </td>
-                            <td>
-                                <a href="{{ route('admin.classes.edit', $schoolClass) }}" class="btn-edit">編集</a>
-                                <form method="POST" action="{{ route('admin.classes.destroy', $schoolClass) }}" style="display:inline;">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button class="btn-delete">削除</button>
-                                </form>
-                            </td>
-                        </tr>
-                    @endforeach
-                @else
-                    <tr>
-                        <td><strong>1年A組</strong></td>
-                        <td>7 人</td>
-                        <td>テスト教師</td>
-                        <td>
-                            <a href="#" class="btn-edit">編集</a>
-                            <button type="button" class="btn-delete">削除</button>
-                        </td>
-                    </tr>
-                @endif
-            </tbody>
-        </table>
-    </div>
 </div>
+
 @endsection
+@push('scripts')
+    <svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="display: none;">
+        <symbol id="check" viewBox="0 0 32 26">
+            <path d="m4.5 14.4 7 7 16-17" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-miterlimit="10" fill="none"/>
+        </symbol>
+    </svg>
+@endpush
