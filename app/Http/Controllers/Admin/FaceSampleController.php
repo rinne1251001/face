@@ -10,7 +10,6 @@ use App\Services\FaceMatcher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -46,8 +45,8 @@ class FaceSampleController extends Controller
 
         return view('admin.faces.index', [
             'students' => $students,
-            // 生徒ID => 登録品質（下の quality() を参照）
-            'qualities' => $students->mapWithKeys(fn (Student $student) => [$student->id => $this->quality($student->faceSamples)])->all(),
+            // 生徒ID => 登録品質（FaceMatcher の quality() を参照）
+            'qualities' => $students->mapWithKeys(fn (Student $student) => [$student->id => $this->matcher->quality($student->faceSamples)])->all(),
             // 生徒ID => ['total' => 照合の回数, 'accepted' => 本人と認められた回数]
             'matchCounts' => $logs->map(fn ($row) => ['total' => (int) $row->total, 'accepted' => (int) $row->accepted])->all(),
             'modelVersion' => config('face.model_version'),
@@ -92,7 +91,7 @@ class FaceSampleController extends Controller
         $faces = fn ($q) => $q->where('model_version', config('face.model_version'))->whereNotNull('image_path')->orderBy('id');
         $logs = MatchLog::query()
             ->where($isLookalike)
-            ->with(['teacher', 'student.faceSamples' => $faces, 'secondStudent.faceSamples' => $faces])
+            ->with(['teacher', 'camera.classroom', 'student.faceSamples' => $faces, 'secondStudent.faceSamples' => $faces])
             ->orderByDesc('created_at') // 新しい順（同じ時刻なら、あとに記録したほうが先）
             ->orderByDesc('id')
             ->paginate(30)
@@ -126,59 +125,6 @@ class FaceSampleController extends Controller
             'margin' => config('face.margin'),
             'threshold' => config('face.threshold'),
         ]);
-    }
-
-    // 登録品質：登録した写真どうしが、照合で「同じ人」と認められるくらい似ているか
-    //   写真ごとに、同じ生徒のほかの写真との類似度のうち一番高いものを出し、照合のしきい値（config の face.threshold）以上なら合格
-    //   （照合と同じ考え方：照合では、生徒ごとに一番近い写真の類似度を使う）
-    //   使うのは、今の照合モデルの写真だけ（古いモデルの写真は照合に使われないため）
-    /**
-     * @param  Collection<int, FaceSample>  $samples
-     * @return array{level: string, label: string, passed: int, usable: int, scores: array<int, float>}
-     *   level … none（今のモデルの写真がない）／few（1枚だけで判定できない）／good／fair／poor
-     *   scores … 写真ID => 一番似ているほかの写真との類似度（一覧で、低い写真に印を付ける）
-     */
-    private function quality(Collection $samples): array
-    {
-        $usable = $samples->where('model_version', config('face.model_version'))->values();
-        $result = ['passed' => 0, 'usable' => $usable->count(), 'scores' => []];
-
-        if ($usable->count() < 2) {
-            return $result + ($usable->isEmpty()
-                ? ['level' => 'none', 'label' => '未登録']
-                : ['level' => 'few', 'label' => '1枚だけ（2枚以上で判定）']);
-        }
-
-        // 写真ID => 特徴量（$sample->embedding は読むたびに JSON から作り直されて遅いので、先に1回だけ取り出す）
-        $vectors = $usable->mapWithKeys(fn (FaceSample $sample) => [$sample->id => $sample->embedding])->all();
-
-        foreach ($vectors as $id => $vector) {
-            $best = null;
-            foreach ($vectors as $otherId => $other) {
-                if ($otherId === $id || count($other) !== count($vector)) {
-                    continue;
-                }
-                // 登録した特徴量は長さ1にそろえてあるので、内積 = コサイン類似度
-                $dot = 0.0;
-                foreach ($vector as $i => $value) {
-                    $dot += $value * $other[$i];
-                }
-                $best = max($best ?? $dot, $dot);
-            }
-            if ($best !== null) {
-                $result['scores'][$id] = round($best, 3);
-                $result['passed'] += $best >= config('face.threshold') ? 1 : 0;
-            }
-        }
-
-        $level = match (true) {
-            $result['passed'] === $usable->count() => 'good',
-            $result['passed'] * 2 >= $usable->count() => 'fair',
-            default => 'poor',
-        };
-        $label = ['good' => '良い', 'fair' => 'ふつう', 'poor' => '要再登録'][$level];
-
-        return $result + ['level' => $level, 'label' => "{$label}（{$result['passed']}/{$usable->count()}枚）"];
     }
 
     // admin/faces/register.blade.php（顔の登録画面）を表示

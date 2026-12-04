@@ -119,8 +119,8 @@
                             </td>
                             <td>
                                 {{ $log->created_at->format('Y/n/j H:i') }}
-                                {{-- だれの照合か（先生の受付か、管理者の照合テストか） --}}
-                                <br><span class="small">{{ $log->teacher ? "{$log->teacher->name}先生の受付" : '照合テスト' }}</span>
+                                {{-- だれの照合か（先生の受付・教室のカメラ・管理者の照合テスト） --}}
+                                <br><span class="small">{{ $log->sourceLabel() }}</span>
                             </td>
                         </tr>
                     @empty

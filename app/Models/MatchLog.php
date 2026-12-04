@@ -11,7 +11,7 @@ class MatchLog extends Model
 {
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'accepted', 'model_version', 'teacher_id'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'accepted', 'model_version', 'teacher_id', 'camera_id'];
 
     protected function casts(): array
     {
@@ -32,11 +32,28 @@ class MatchLog extends Model
         return $this->belongsTo(Student::class, 'second_student_id');
     }
 
-    // 照合した教師（管理者の照合テストのときは null）
+    // 照合した教師（教室のカメラの受付・管理者の照合テストのときは null）
     /** @return BelongsTo<Teacher, $this> */
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
+    }
+
+    // 照合した教室のカメラ（先生の受付・管理者の照合テストのときは null）
+    /** @return BelongsTo<Camera, $this> */
+    public function camera(): BelongsTo
+    {
+        return $this->belongsTo(Camera::class);
+    }
+
+    // 画面表示用：だれの照合か（「山田先生の受付」「301教室のカメラ」「照合テスト」）
+    public function sourceLabel(): string
+    {
+        return match (true) {
+            $this->teacher !== null => "{$this->teacher->name}先生の受付",
+            $this->camera !== null => ($this->camera->classroom->name ?? '教室').'のカメラ',
+            default => '照合テスト',
+        };
     }
 
     // この照合で記録した出席（出席にならなかった照合なら null）

@@ -179,7 +179,17 @@ Route::prefix('camera')->name('camera.')->group(function () {
 
     // EnsureCameraCanLogin … 「ログインできない」設定になったカメラは、ログイン中でもログアウトさせる
     Route::middleware(['auth:camera', EnsureCameraCanLogin::class])->group(function () {
+        // 出席受付（どの授業の受付かは、時刻と教室で自動で決まる）
         Route::get('/', [Camera\MatchController::class, 'index'])->name('match');
+        Route::get('lessons', [Camera\MatchController::class, 'lessons'])->name('lessons'); // 画面の上の「いまの授業」
+        Route::post('checkin/card', [Camera\MatchController::class, 'card'])
+            ->name('checkin.card')
+            ->middleware('throttle:camera-checkin');
+        Route::post('checkin', [Camera\MatchController::class, 'store'])
+            ->name('checkin.store')
+            ->middleware('throttle:camera-checkin');
+        // 受付の一時停止・方法の切り替えと、ログアウトは、パスワードがいる（間違えた回数は CameraUnlock が数える）
+        Route::post('mode', [Camera\MatchController::class, 'mode'])->name('mode');
         Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');
     });
 });

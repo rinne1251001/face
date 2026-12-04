@@ -39,6 +39,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('checkin', fn (Request $request) => Limit::perMinute(120)
             ->by('teacher:'.$request->user('teacher')?->getAuthIdentifier()));
 
+        // 教室のカメラの受付：カメラごとに1分に120回まで
+        RateLimiter::for('camera-checkin', fn (Request $request) => Limit::perMinute(120)
+            ->by('camera:'.$request->user('camera')?->getAuthIdentifier()));
+
         // 照合テスト：管理者ごとに1分に60回まで
         RateLimiter::for('face-match', fn (Request $request) => Limit::perMinute(60)
             ->by('admin:'.$request->user('admin')?->getAuthIdentifier()));

@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', '授業一覧')
 @push('styles')
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
 <style>
     :root {
         /* ボーダー・ライン色 */
@@ -77,64 +78,70 @@
         @include('admin.partials.year-switch', ['year' => $year])
         @include('admin.partials.year-lock-notice', ['year' => $year])
 
-        <section aria-label="授業一覧">
-
+        {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+        <form class="search-container" method="GET" action="{{ route('admin.subjects.index') }}" role="search">
+            <div style="display: flex;">
+                <input type="search" name="q" value="{{ $q }}" placeholder="授業名・教師名・クラスで検索" aria-label="授業を検索">
+                <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+            </div>
             <div>
-                <h2>登録済みの授業</h2>
-                <span class="subjects-count">全 {{ $subjects->count() }} 件</span>
+                {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む --}}
+                {{-- 期間の選択肢は、この年度の授業にある期間だけ（例：通年・4月1日 - 9月30日・10月1日 - 3月31日） --}}
+                <select name="term" aria-label="期間で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての期間</option>
+                    @foreach ($terms as $value => $label)
+                        <option value="{{ $value }}" @selected($term === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+                {{-- その時限を含む曜日がある授業（3限 → 「水曜 3〜5限」の授業も入る） --}}
+                <select name="period" aria-label="時限で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての時限</option>
+                    @for ($p = 1; $p <= $maxPeriod; $p++)
+                        <option value="{{ $p }}" @selected($period === $p)>{{ $p }}限</option>
+                    @endfor
+                </select>
+                <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての学年</option>
+                    @for ($g = 1; $g <= $maxGrade; $g++)
+                        <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
+                    @endfor
+                </select>
+                <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべてのクラス</option>
+                    <option value="none" @selected($classId === 'none')>クラスなし</option>
+                    @foreach ($classes as $class)
+                        <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
+                    @endforeach
+                </select>
+                <select name="students" aria-label="生徒数で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての生徒数</option>
+                    @foreach ($studentRanges as $value => $range)
+                        <option value="{{ $value }}" @selected($students === (string) $value)>{{ $range['label'] }}</option>
+                    @endforeach
+                </select>
             </div>
+            {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
+            <input type="hidden" name="year" value="{{ $year->year }}">
+            <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
+            <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
+            {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
+            @if ($filtering)
+                <a class="clear-link" href="{{ route('admin.subjects.index', ['year' => $year->year]) }}">クリア</a>
+            @endif
+        </form>
 
-            <div class ="table-container">
-                <table>
-                    <thead>
-                        <tr>
-                            <th scope="col">期間</th>
-                            <th scope="col">時限</th>
-                            <th scope="col">授業名</th>
-                            <th scope="col">クラス</th>
-                            <th scope="col">受講生徒数</th>
-                            <th scope="col">担当の教師</th>
-                            <th scope="col">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse ($subjects as $subject)
-                            <tr>
-                                <td>{{ $subject->start_date?->format('n月j日') }} - {{ $subject->end_date?->format('n月j日') }}</td>
-                                <td>{{ $subject->schedule_label }}</td>
-                                <td><a href="{{ route('admin.subjects.show', $subject) }}">{{ $subject->name }}</a>
-                                </td>
-                                <td>{{ $subject->schoolClasses->pluck('name')->implode('・') ?: '—' }}</td>
-                                <td>{{ $subject->students_count }}人</td>
-                                <td>
-                                    @forelse ($subject->teachers as $teacher)
-                                        {{ $teacher->name }}@if (! $loop->last)、@endif
-                                    @empty
-                                        <span>未設定</span>
-                                    @endforelse
-                                </td>
-                                <td>
-                                    <div class="subject-actions">
-                                        {{-- 読み取り専用の年度では、見るだけ（削除のボタンも出さない） --}}
-                                        <a class="subject-edit-button" href="{{ route('admin.subjects.edit', $subject) }}">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
-                                        @if ($year->isEditable())
-                                            <form method="POST" action="{{ route('admin.subjects.destroy', $subject) }}" class="inline"
-                                                onsubmit="return confirm('この授業を削除しますか？受講・担当の設定も外れます。')">
-                                                @csrf
-                                                @method('DELETE')
-                                                <button class="subject-delete-button">削除</button>
-                                            </form>
-                                        @endif
-                                    </div>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="7">授業が登録されていません。</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-        </section>
+        <div>
+            <h2>登録済みの授業</h2>
+            <span class="subjects-count">全 {{ $subjects->count() }} 件</span>
+        </div>
+
+        {{-- data-ajax-list：この中の見出し（data-ajax が付いたリンク）を押すと、リロードせずにここだけ入れ替わる --}}
+        <div data-ajax-list>
+            @include('admin.subjects.partials.list')
+        </div>
     </div>
 </main>
 @endsection
+@push('scripts')
+    @vite('resources/js/ajax-list.js')
+@endpush

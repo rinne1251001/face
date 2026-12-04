@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Camera;
 
 use App\Http\Controllers\Controller;
+use App\Services\CameraUnlock;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -40,12 +42,20 @@ class LoginController extends Controller
         return $this->redirectAfterLogin($request, 'camera', route('camera.match'));
     }
 
-    public function logout(Request $request): RedirectResponse
+    // ログアウトするときも、パスワードを入れる（生徒がログアウトできないように。CameraUnlock を参照）
+    // カメラの画面からは JavaScript で送られてくるので、ログイン画面の URL を JSON で返す
+    public function logout(Request $request, CameraUnlock $unlock): RedirectResponse|JsonResponse
     {
+        /** @var \App\Models\Camera $camera */
+        $camera = $request->user('camera');
+        $unlock->check($request, $camera);
+
         Auth::guard('camera')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('camera.login');
+        return $request->expectsJson()
+            ? response()->json(['redirect' => route('camera.login')])
+            : redirect()->route('camera.login');
     }
 }

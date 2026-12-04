@@ -248,12 +248,13 @@ class Subject extends Model
             ->implode('・'));
     }
 
-    // 画面表示用：「4月1日〜7月31日」（$subject->term_label で使える。未設定なら null）
-    /** @return Attribute<string|null, never> */
+    // 画面表示用：「4月1日 - 9月30日」（$subject->term_label で使える。授業一覧の「期間」の欄と、期間の絞り込みの選択肢）
+    // 開始日・終了日がどちらも空なら「通年」（年度の間ずっと）。片方だけ空なら、その側は書かない
+    /** @return Attribute<string, never> */
     protected function termLabel(): Attribute
     {
-        return Attribute::make(get: fn () => $this->start_date && $this->end_date
-            ? $this->start_date->format('n月j日').'〜'.$this->end_date->format('n月j日')
-            : null);
+        return Attribute::make(get: fn () => $this->start_date === null && $this->end_date === null
+            ? '通年'
+            : $this->start_date?->format('n月j日').' - '.$this->end_date?->format('n月j日'));
     }
 }

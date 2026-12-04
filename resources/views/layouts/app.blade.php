@@ -13,7 +13,7 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @stack('styles')
 </head>
-<body class="{{ request()->routeIs('admin.*') ? 'admin-layout' : '' }}">
+<body>
  
     @php
         // ログインしていないときの初期値（未定義エラー防止）

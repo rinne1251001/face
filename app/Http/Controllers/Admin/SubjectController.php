@@ -2,17 +2,21 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
 use App\Models\Enrollment;
+use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\Teacher;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -22,27 +26,181 @@ use Illuminate\View\View;
 // 過去の年度は読み取り専用（年度の画面で「編集を許可」したときだけ変更できる）
 class SubjectController extends Controller
 {
+    use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
 
-    public function index(Request $request): View|RedirectResponse
+    // 受講生徒数での絞り込みの選択肢（URL の ?students= の値 => 表示と人数の範囲。max が null なら上限なし）
+    private const STUDENT_RANGES = [
+        '0' => ['label' => '0人', 'min' => 0, 'max' => 0],
+        '1-20' => ['label' => '1〜20人', 'min' => 1, 'max' => 20],
+        '21-40' => ['label' => '21〜40人', 'min' => 21, 'max' => 40],
+        '41-60' => ['label' => '41〜60人', 'min' => 41, 'max' => 60],
+        '61-' => ['label' => '61人以上', 'min' => 61, 'max' => null],
+    ];
+
+    // 一覧（検索・期間・時限・学年・クラス・受講生徒数での絞り込み・並び替え）
+    public function index(Request $request): Response|RedirectResponse
     {
         if (! AcademicYear::query()->exists()) {
             return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
         }
         $year = $this->yearOrFail($request);
 
-        $subjects = Subject::query()
+        // 検索の文字（空のときや、URL をいじって文字以外が送られてきたときは絞り込まない）
+        // 空白（全角の空白も）で区切って、キーワードごとに分ける（例：「数学 山田」→ 両方に当てはまる授業だけ）
+        $input = $request->query('q');
+        $q = is_string($input) ? trim($input) : '';
+        $keywords = preg_split('/[\s　]+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        // 期間：この年度の授業にある期間（選択肢のキー）だけ受け付ける。それ以外は「すべて」
+        $terms = $this->termsOf($year);
+        $term = $request->query('term');
+        if (! is_string($term) || ! array_key_exists($term, $terms)) {
+            $term = '';
+        }
+        // 時限・学年：範囲の外や数字以外は 0（すべて）
+        $maxPeriod = Subject::maxPeriod();
+        $period = $request->integer('period');
+        if ($period < 1 || $period > $maxPeriod) {
+            $period = 0;
+        }
+        $maxGrade = Department::maxYears();
+        $grade = $request->integer('grade');
+        if ($grade < 1 || $grade > $maxGrade) {
+            $grade = 0;
+        }
+        // クラス：'none' ならクラスを選んでいない授業だけ。数字ならそのクラスの授業。どちらでもなければ 0（すべて）
+        $classId = $request->query('class_id') === 'none' ? 'none' : $request->integer('class_id');
+        // 受講生徒数：STUDENT_RANGES のキーだけ受け付ける。それ以外は「すべて」
+        $students = $request->query('students');
+        if (! is_string($students) || ! array_key_exists($students, self::STUDENT_RANGES)) {
+            $students = '';
+        }
+
+        $query = Subject::query()
             ->where('subjects.academic_year_id', $year->id) // 選んでいる年度の授業だけ
             ->with([
                 'schedules',
                 'teachers' => fn ($q) => $q->orderBy('name'),
                 'schoolClasses' => fn ($q) => $q->orderBy('name'),
             ])
-            ->withCount('students')
-            ->orderBySchedule()
+            ->withCount('students') // 受講生徒数（$subject->students_count で使える。並び替えにも使う）
+            ->when($term !== '', fn ($w) => $this->whereTerm($w, $term))
+            // その時限を含む曜日がある授業（例：3限 → 「水曜 3〜5限」の授業も入る）
+            ->when($period > 0, fn ($w) => $w->whereHas('schedules', fn ($s) => $s
+                ->where('period_start', '<=', $period)
+                ->where('period_end', '>=', $period)))
+            ->when($grade > 0, fn ($w) => $w->where('grade', $grade))
+            ->when($classId === 'none', fn ($w) => $w->doesntHave('schoolClasses'))
+            ->when(is_int($classId) && $classId > 0, fn ($w) => $w->whereHas('schoolClasses', fn ($c) => $c->whereKey($classId)));
+
+        // 受講生徒数で絞り込む（has('students', '>=', 21) …「受講生が21人以上いる授業」）
+        if ($students !== '') {
+            $range = self::STUDENT_RANGES[$students];
+            $query->has('students', '>=', $range['min']);
+            if ($range['max'] !== null) {
+                $query->has('students', '<=', $range['max']);
+            }
+        }
+
+        // キーワードが、授業名・担当の教師の名前・クラス名のどれかに含まれる授業
+        foreach ($keywords as $keyword) {
+            $like = "%{$keyword}%";
+            $query->where(fn ($w) => $w
+                ->where('name', 'like', $like)
+                ->orWhereHas('teachers', fn ($t) => $t->where('name', 'like', $like))
+                ->orWhereHas('schoolClasses', fn ($c) => $c->where('name', 'like', $like)));
+        }
+
+        // 並び替え（何も指定がなければ時間割の順）
+        [$sort, $direction] = $this->applySort($query, $request, $this->sortColumns(), 'schedule');
+
+        $subjects = $query
+            ->orderBySchedule() // 同じ値どうしは時間割の順 → 授業名の順
+            ->orderBy('id')
             ->get();
 
-        return view('admin.subjects.index', compact('year', 'subjects'));
+        // 何か1つでも絞り込んでいるか（「クリア」の表示に使う）
+        $filtering = $q !== '' || $term !== '' || $period > 0 || $grade > 0 || $classId !== 0 || $students !== '';
+
+        // Ajax（見出しを押した並び替え）のときは、一覧の表の部分だけを返す
+        $view = $request->ajax() ? 'admin.subjects.partials.list' : 'admin.subjects.index';
+
+        return response()
+            ->view($view, [
+                'year' => $year,
+                'subjects' => $subjects,
+                // 絞り込みの選択肢
+                'terms' => $terms,                                                              // 期間（キー => 「4月1日 - 9月30日」「通年」）
+                'maxPeriod' => $maxPeriod,                                                      // 時限（1〜最後の時限）
+                'maxGrade' => $maxGrade,                                                        // 学年（1〜いちばん長い学科の年数）
+                'classes' => $year->schoolClasses()->orderBy('grade')->orderBy('name')->get(), // クラス（その年度のクラスだけ）
+                'studentRanges' => self::STUDENT_RANGES,                                        // 受講生徒数
+                ...compact('q', 'term', 'period', 'grade', 'classId', 'students', 'filtering', 'sort', 'direction'),
+            ])
+            // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
+            ->header('Vary', 'X-Requested-With');
+    }
+
+    // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）
+    // クラスと担当の教師は、複数あるときは名前がいちばん前のもの（一覧に出している順の先頭）で並べる
+    /** @return array<string, mixed> */
+    private function sortColumns(): array
+    {
+        return [
+            // 期間：開始日の順（通年の授業は開始日が空なので、昇順では先頭、降順では最後になる）
+            'term' => 'start_date',
+            // 時限：いちばん早い曜日・時限の順（scopeOrderBySchedule と同じ。月曜1限 → 100＋1 = 101）
+            'schedule' => SubjectSchedule::selectRaw('min(day_of_week * 100 + period_start)')
+                ->whereColumn('subject_schedules.subject_id', 'subjects.id'),
+            'name' => 'name',
+            // クラス・担当の教師は別のテーブル（中間テーブル）にあるので、サブクエリで取り出して並び替える
+            'class' => SchoolClass::selectRaw('min(school_classes.name)')
+                ->join('school_class_subject', 'school_class_subject.school_class_id', '=', 'school_classes.id')
+                ->whereColumn('school_class_subject.subject_id', 'subjects.id'),
+            'students' => 'students_count', // withCount('students') で作られる「受講生徒数」の列
+            'teacher' => Teacher::selectRaw('min(teachers.name)')
+                ->join('subject_teacher', 'subject_teacher.teacher_id', '=', 'teachers.id')
+                ->whereColumn('subject_teacher.subject_id', 'subjects.id'),
+        ];
+    }
+
+    // その年度の授業の期間（絞り込みの選択肢。キー => 表示。開始日の順で、通年が先）
+    //   キーは「開始日~終了日」（例：2026-04-01~2026-09-30）。開始日・終了日がどちらも空（通年）なら 'none'
+    /** @return array<string, string> */
+    private function termsOf(AcademicYear $year): array
+    {
+        return $year->subjects()
+            ->select(['start_date', 'end_date'])
+            ->distinct()
+            ->orderBy('start_date')
+            ->orderBy('end_date')
+            ->get()
+            ->mapWithKeys(fn (Subject $subject) => [
+                $subject->start_date === null && $subject->end_date === null
+                    ? 'none'
+                    : $subject->start_date?->toDateString().'~'.$subject->end_date?->toDateString() => $subject->term_label,
+            ])
+            ->all();
+    }
+
+    // 期間で絞り込む（$term は termsOf() のキー）
+    /** @param Builder<Subject> $query */
+    private function whereTerm(Builder $query, string $term): void
+    {
+        [$start, $end] = $term === 'none' ? ['', ''] : explode('~', $term, 2);
+
+        // 日付は whereDate で比べる（SQLite では「2026-04-01 00:00:00」の形で保存されることがあるため）
+        if ($start === '') {
+            $query->whereNull('start_date');
+        } else {
+            $query->whereDate('start_date', $start);
+        }
+        if ($end === '') {
+            $query->whereNull('end_date');
+        } else {
+            $query->whereDate('end_date', $end);
+        }
     }
 
     public function create(Request $request): View

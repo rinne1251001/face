@@ -25,39 +25,6 @@
             opacity: .5;
             transition: opacity .2s;
         }
-
-        .room-search-container {
-            display: flex;
-            flex-wrap: wrap; /* スマホの幅では、絞り込みの欄を次の行に回す（横にはみ出さないように） */
-            gap: 5px;
-            color: var(--color-main);
-        }
-        .room-search-container button {
-            background-color: var(--color-main);
-            border: var(--color-main) 1px solid;
-            color: var(--color-bg);
-            padding: 10px;
-            display: grid;
-            place-content: center;
-        }
-        .room-search-container input {
-            min-width: 0;
-            border: var(--color-main) 1px solid;
-            outline: none;
-            padding: 10px 20px;
-        }
-        .room-search-container select {
-            outline: none;
-            border: var(--color-main) 1px solid;
-            padding: 10px 50px 10px 20px;
-            appearance: none;
-            /* 画像（data:）の中では var(--color-main) が使えないので、色を直接書く（# は %23 と書く） */
-            background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M0 0l5 6 5-6z' fill='%238090C1'/></svg>") no-repeat right 20px center / 10px;
-        }
-        .room-search-container .clear-link {
-            align-self: center;
-            padding-inline: 10px;
-        }
     </style>
 @endpush
 
@@ -76,7 +43,7 @@
             </div>
 
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
-            <form class="room-search-container" method="GET" action="{{ route('admin.rooms.index') }}" role="search">
+            <form class="search-container" method="GET" action="{{ route('admin.rooms.index') }}" role="search">
                 <div style="display: flex;">
                     <input type="search" name="q" value="{{ $q }}" placeholder="教室名・クラス名で検索" aria-label="教室を検索">
                     <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>

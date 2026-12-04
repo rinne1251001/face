@@ -12,6 +12,7 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\FaceMatcher;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -30,9 +31,20 @@ class StudentController extends Controller
 {
     use SortsList, UsesAcademicYear;
 
+    // 顔写真での絞り込み（URL の ?faces= の値 => 選択肢の名前）
+    //   good・fair・poor は登録品質（顔写真の一覧と同じ判定。FaceMatcher の quality()）
+    private const FACE_FILTERS = [
+        'registered' => '登録済',
+        'unregistered' => '未登録',
+        'good' => '良い',
+        'fair' => 'ふつう',
+        'poor' => '要再登録',
+    ];
+
     public function __construct(private FaceMatcher $matcher) {}
 
     // 一覧：選んだ年度に在籍している生徒だけを出す（卒業生は、過去の年度を選ぶと見える）
+    // 検索・学科・学年・クラス・顔写真での絞り込み・並び替え
     public function index(Request $request): Response|RedirectResponse
     {
         if (! AcademicYear::query()->exists()) {
@@ -43,20 +55,31 @@ class StudentController extends Controller
 
         $input = $request->query('q');
         $q = is_string($input) ? trim($input) : '';
+        // 学科・学年：選んでいなければ 0（すべて）。URL をいじって数字以外が送られてきたときも 0
+        $departmentId = $request->integer('department_id');
+        $maxGrade = Department::maxYears();
+        $grade = $request->integer('grade');
+        if ($grade < 1 || $grade > $maxGrade) {
+            $grade = 0;
+        }
         // クラス：'none' ならクラス未定の生徒だけ。数字ならそのクラス。どちらでもなければ 0（すべて）
         $classId = $request->query('class_id') === 'none' ? 'none' : $request->integer('class_id');
-        $faces = $request->query('faces');           // 'registered'（登録済）か 'unregistered'（未登録）
-        if (! in_array($faces, ['registered', 'unregistered'], true)) {
-            $faces = '';                             // それ以外は「すべて」
+        // 顔写真：FACE_FILTERS のキーだけ受け付ける。それ以外は「すべて」
+        $faces = $request->query('faces');
+        if (! is_string($faces) || ! array_key_exists($faces, self::FACE_FILTERS)) {
+            $faces = '';
         }
 
         $query = Student::query()
             // その年度の在籍（クラス・出席番号）も一緒に読み込む。ビューでは $student->enrollmentFor($year) で使う
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
             ->withCount('faceSamples')
-            // その年度に在籍している生徒だけ（クラスを選んだときは、その年度のそのクラスの生徒だけ）
+            // その年度に在籍している生徒だけ
+            // 学科・学年・クラスは年度ごとの在籍に記録しているので、その年度の在籍で絞り込む
             ->whereHas('enrollments', fn ($e) => $e
                 ->where('academic_year_id', $year->id)
+                ->when($departmentId > 0, fn ($e) => $e->where('department_id', $departmentId))
+                ->when($grade > 0, fn ($e) => $e->where('grade', $grade))
                 ->when($classId === 'none', fn ($e) => $e->whereNull('school_class_id'))
                 ->when(is_int($classId) && $classId > 0, fn ($e) => $e->where('school_class_id', $classId)))
             // キーワード（空なら絞り込まない：名前・フリガナ・学籍番号・出席番号・クラス名）
@@ -70,9 +93,14 @@ class StudentController extends Controller
                     ->where(fn ($e) => $e
                         ->where('attend_number', 'like', "%{$q}%")
                         ->orWhereHas('schoolClass', fn ($c) => $c->where('name', 'like', "%{$q}%"))))))
-            // 顔写真
+            // 顔写真（登録済・未登録）
             ->when($faces === 'registered', fn ($query) => $query->has('faceSamples'))
             ->when($faces === 'unregistered', fn ($query) => $query->doesntHave('faceSamples'));
+
+        // 顔写真の登録品質（良い・ふつう・要再登録）。ほかの条件で絞り込んだあとに判定する
+        if (in_array($faces, ['good', 'fair', 'poor'], true)) {
+            $this->whereFaceQuality($query, $faces);
+        }
 
         // 並び替え（何も指定がなければクラス順）
         [$sort, $direction] = $this->applySort($query, $request, $this->sortColumns($year), 'class');
@@ -83,6 +111,9 @@ class StudentController extends Controller
             ->paginate(20)
             ->withQueryString();       // ページ送りのリンクにも、年度・検索・並び替えの条件を付ける
 
+        // 何か1つでも絞り込んでいるか（「クリア」の表示に使う）
+        $filtering = $q !== '' || $departmentId > 0 || $grade > 0 || $classId !== 0 || $faces !== '';
+
         // Ajax（並び替え・ページ送り）のときは、一覧の表の部分だけを返す
         $view = $request->ajax() ? 'admin.students.partials.list' : 'admin.students.index';
 
@@ -90,11 +121,28 @@ class StudentController extends Controller
             ->view($view, [
                 'year' => $year,
                 'years' => AcademicYear::query()->orderByDesc('year')->get(), // 年度の切り替えの選択肢
+                'departments' => Department::orderBy('id')->get(),             // 学科の絞り込みの選択肢
+                'maxGrade' => $maxGrade,                                       // 学年の絞り込みの選択肢（1〜いちばん長い学科の年数）
                 'classes' => $this->classesOf($year),                          // クラスの絞り込みの選択肢（その年度のクラスだけ）
-                ...compact('students', 'q', 'classId', 'faces', 'sort', 'direction'),
+                'faceFilters' => self::FACE_FILTERS,                            // 顔写真の絞り込みの選択肢
+                ...compact('students', 'q', 'departmentId', 'grade', 'classId', 'faces', 'filtering', 'sort', 'direction'),
             ])
             // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
             ->header('Vary', 'X-Requested-With');
+    }
+
+    // 顔写真の登録品質（good・fair・poor）で絞り込む
+    //   登録品質は、写真どうしの似ている度合いを PHP で計算して決める（顔写真の一覧と同じ判定）ので、SQL だけでは絞り込めない
+    //   そこで、ほかの条件で絞り込んだ生徒の登録品質を FaceMatcher に聞いて（結果は写真が変わるまでキャッシュされる）、
+    //   当てはまった生徒の ID で絞り込む（並び替え・ページ送りは、そのあとにふつうにできる）
+    /** @param  Builder<Student>  $query */
+    private function whereFaceQuality(Builder $query, string $level): void
+    {
+        // 生徒ID => good／fair／poor（今のモデルの写真が2枚以上ある生徒だけ）
+        // select で生徒の ID だけにする（withCount の写真の枚数の列などは付けない）
+        $levels = $this->matcher->qualityLevels((clone $query)->select('students.id'));
+
+        $query->whereIn('students.id', array_keys($levels, $level, true)); // 1人もいなければ、0件になる
     }
 
     // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）

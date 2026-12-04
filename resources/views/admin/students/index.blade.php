@@ -1,18 +1,11 @@
 @extends('layouts.app')
 @section('title', '生徒一覧')
 @push('styles')
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
 <style>
 /* ボタン */
 .btn-action { color: var(--color-main); text-decoration: none; font-size: 13px; padding: 4px 8px; border: 1px solid var(--color-font-light); border-radius: 4px; background: var(--color-bg); }
 .btn-action:hover { background: var(--color-bg); }
-
-/* 検索・フィルター */
-.filter-card { background: var(--color-bg); border: 1px solid var(--color-font-light); border-radius: 8px; padding: 16px; margin-bottom: 20px; }
-.filter-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-.search-input-wrapper { position: relative; flex: 1; min-width: 220px; }
-.search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--color-sub); pointer-events: none; }
-.input-search { width: 100%; padding: 8px 12px 8px 34px; border: 1px solid var(--color-font-light); border-radius: 6px; font-size: 14px; outline: none; box-sizing: border-box; }
-.select-filter { padding: 8px 12px; border: 1px solid var(--color-font-light); border-radius: 6px; font-size: 14px; outline: none; }
 
 /* テーブル */
 .table-info { display: flex; justify-content: space-between; font-size: 14px; color: var(--color-font-light); margin-bottom: 10px; }
@@ -63,33 +56,50 @@
 
         @include('admin.partials.year-lock-notice', ['year' => $year])
 
-        <div class="filter-card">
-            <form class="filter-form" method="GET">
-                <input type="hidden" name="year" value="{{ $year->year }}">
-                <div class="search-input-wrapper">
-                    <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                    </svg>
-                    <input type="text" class="input-search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索...">
-                </div>
-                <select class="select-filter" name="class_id">
+        {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+        <form class="search-container" method="GET" action="{{ route('admin.students.index') }}" role="search">
+            <div style="display: flex;">
+                <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索..." aria-label="生徒を検索">
+                <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+            </div>
+            <div>
+                {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、選んでいる年度の在籍で絞り込む） --}}
+                <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての学科</option>
+                    @foreach ($departments as $department)
+                        <option value="{{ $department->id }}" @selected($departmentId === $department->id)>{{ $department->name }}</option>
+                    @endforeach
+                </select>
+                <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての学年</option>
+                    @for ($g = 1; $g <= $maxGrade; $g++)
+                        <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
+                    @endfor
+                </select>
+                <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
                     <option value="">すべてのクラス</option>
                     <option value="none" @selected($classId === 'none')>クラス未定</option>
                     @foreach ($classes as $class)
                         <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
                     @endforeach
                 </select>
-                <select class="select-filter" name="faces">
-                    <option value="">顔写真：すべて</option>
-                    <option value="registered" @selected($faces === 'registered')>登録済</option>
-                    <option value="unregistered" @selected($faces === 'unregistered')>未登録</option>
+                {{-- 良い・ふつう・要再登録 は、顔写真の一覧の「登録品質」と同じ判定（今のモデルの写真が2枚以上ある生徒だけが当てはまる） --}}
+                <select name="faces" aria-label="顔写真で絞り込む" onchange="this.form.requestSubmit()">
+                    <option value="">すべての顔写真</option>
+                    @foreach ($faceFilters as $value => $label)
+                        <option value="{{ $value }}" @selected($faces === $value)>{{ $label }}</option>
+                    @endforeach
                 </select>
-                {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに JS が値を書き換える） --}}
-                <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
-                <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
-                <button type="submit" class="btn">検索</button>
-            </form>
-        </div>
+            </div>
+            {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
+            <input type="hidden" name="year" value="{{ $year->year }}">
+            <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
+            <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
+            {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
+            @if ($filtering)
+                <a class="clear-link" href="{{ route('admin.students.index', ['year' => $year->year]) }}">クリア</a>
+            @endif
+        </form>
 
         {{-- data-ajax-list：この中の data-ajax が付いたリンクを押すと、リロードせずにここだけ入れ替わる --}}
         <div data-ajax-list>

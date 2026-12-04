@@ -4,6 +4,12 @@
 //   card_face … 入校証をかざしてから顔認証（ふだんの受付）
 //   face      … 顔認証だけ（入校証なし。カメラに顔が写るたびに自動で照合する）
 //   card      … 入校証だけ（顔認証なし。かざした時点で出席を記録する。カメラが使えないときは自動でこれになる）
+//
+// 教室に置いたカメラの画面（camera/match.blade.php。#face-checkin に data-kiosk がある）でも使う。先生の画面と違うところ
+//   ・受付の一時停止・受付の方法の切り替え・ログアウトは、パスワードを入れないとできない（サーバーでも確かめる）
+//   ・カメラが使えなくても、自動で「入校証のみ」にはしない（先生がパスワードを入れて切り替える）
+//   ・受付の結果の表は、直前の1人だけを出し、3分たったら消す
+//   ・どの授業の受付かは、サーバーが時刻と教室で決める。画面の上の授業は、表示が変わる時刻に読み込み直す
 import {
     init, startCamera, warmupDetection, attachOverlay, showLabel,
     analyze, averageEmbedding, sleep, esc, MODEL_VERSION,
@@ -24,11 +30,14 @@ const cardOnlyBtn = document.getElementById('cardOnlyBtn');
 const logEl = document.getElementById('log');
 const recordedCountEl = document.getElementById('recordedCount');
 
+const kiosk = 'kiosk' in root.dataset; // 教室に置いたカメラの画面か（いちばん上の説明を参照）
+
 const FRAMES_PER_MATCH = 3;  // 平均に使うフレーム数
 const RESULT_HOLD = 2500;    // 結果を表示しておく時間（ミリ秒）。この間は次の照合をしない
 const SAME_PERSON = 10000;   // 同じ人の「記録済み」を記録欄に何度も出さないための時間（ミリ秒）
 const FACE_WAIT = 15000;     // 入校証をかざしてから、顔認証が終わるのを待つ時間（ミリ秒）
 const FACE_TRIES = 3;        // 顔が一致しなかったときに、やり直せる回数
+const LOG_KEEP = 180000;     // カメラの画面で、受付の結果を表に出しておく時間（ミリ秒。3分）
 
 // 顔認証だけのとき：サーバーの結果ごとの、顔の枠に出す文字と色（r はサーバーの返事。status_label は「出席」か「遅刻」）
 const RESULT_VIEW = {
@@ -44,7 +53,8 @@ const san = (r) => `${r.student.name} さん`;
 const RESULT_NOTICE = {
     recorded: (r) => ({ title: san(r), sub: `${r.status_label}を記録しました`, tone: 'ok' }),
     already: (r) => ({ title: san(r), sub: `記録済みです（${r.status_label}）`, tone: 'ok' }),
-    not_enrolled: (r) => ({ title: san(r), sub: 'この時限の受講者ではありません', tone: 'ng' }),
+    // hint … カメラの画面のときに、サーバーが入れる（例：今の授業（2限 数学）は、302教室です）
+    not_enrolled: (r) => ({ title: san(r), sub: r.hint ?? 'この時限の受講者ではありません', tone: 'ng' }),
     mismatch: (r) => ({ title: san(r), sub: '顔が一致しませんでした', tone: 'ng' }),
     unknown_card: () => ({ title: '登録されていない入校証です', sub: '管理者に登録を依頼してください', tone: 'ng' }),
     card_inactive: () => ({ title: 'この入校証は使えません', sub: '先生に確認してください', tone: 'ng' }),
@@ -75,8 +85,11 @@ function showNotice(notice) {
 // このブラウザ・このアドレスで入校証リーダーを使えないときは、その理由（使えるなら null）
 const readerUnsupported = CardWatcher.unsupportedReason();
 
-let running = true;                   // 受付中か（一時停止中は照合しない）
-let mode = 'card_face';               // 受付の方法（card_face／face／card。いちばん上の説明を参照）
+// カメラの画面では、受付の状態をサーバーのセッションに入れておくので、はじめの状態は data-mode・data-paused から読む
+let running = root.dataset.paused !== '1'; // 受付中か（一時停止中は照合しない）
+let mode = root.dataset.mode ?? 'card_face'; // 受付の方法（card_face／face／card。いちばん上の説明を参照）
+let lessonsOpen = root.dataset.open !== '0'; // いま受付時間の授業があるか（先生の画面はいつも true。受付時間はサーバーが確かめる）
+let idleNotice = null;                // 受付時間の外に、カメラの上に出す案内（カメラの画面だけ）
 let cameraError = null;               // カメラや顔認証の準備に失敗したときの理由（そのときは入校証のみで受け付ける）
 let touchedIdm = null;                // かざされた入校証の IDm（まだ処理していないもの）
 let currentIdm = null;                // いま処理している入校証の IDm
@@ -151,6 +164,12 @@ async function post(url, body) {
         },
         body: JSON.stringify(body),
     });
+    // ログインの画面に移された（「ログインできない」設定になった など）→ ログイン切れと同じに扱う
+    if (res.redirected) {
+        const error = new Error('ログインが切れました。');
+        error.status = 401;
+        throw error;
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         const error = new Error(data.message ?? `通信エラー（${res.status}）`);
@@ -171,6 +190,7 @@ const postCheckin = (embedding, idm = null) => post(root.dataset.checkinUrl, {
 });
 
 // 受付記録の表に1行追加する（新しいものを上に）
+let logTimer = null; // カメラの画面で、受付の結果を消すタイマー
 function addLog(r) {
     const s = r.student;
     if (!s) return;
@@ -181,10 +201,21 @@ function addLog(r) {
     const text = {
         recorded: `${r.status_label}を記録しました`,
         already: `記録済み（${r.status_label}）`,
-        not_enrolled: 'この授業の受講者ではありません',
+        not_enrolled: r.hint ?? 'この授業の受講者ではありません',
         mismatch: '入校証の持ち主の顔と一致しませんでした',
     }[r.result] ?? r.message;
     const cls = ['recorded', 'already'].includes(r.result) ? 'ok' : 'error';
+
+    // カメラの画面：直前の1人だけを出して、3分たったら消す（消したあとは、空の行を1つ残す）
+    //   lesson_label … どの授業の記録か（例：ITパスポート対策（1限））。サーバーが入れる
+    if (kiosk) {
+        logEl.innerHTML = `
+            <tr><td>${esc(s.name)}</td><td>${esc(r.lesson_label ?? '')}</td>
+            <td class="${cls}">${esc(text)}</td><td>${esc(new Date().toLocaleString('ja-JP'))}</td></tr>`;
+        clearTimeout(logTimer);
+        logTimer = setTimeout(() => { logEl.innerHTML = '<tr><td></td><td></td><td></td><td></td></tr>'; }, LOG_KEEP);
+        return;
+    }
 
     logEl.insertAdjacentHTML('afterbegin', `
         <tr><td>${new Date().toLocaleTimeString()}</td><td>${esc(s.name)}</td>
@@ -196,17 +227,19 @@ function report(r) {
     setStatus(r.message);
     addLog(r);
     if (r.recorded_count !== undefined) recordedCountEl.textContent = r.recorded_count;
+    // カメラの画面：受付時間外・一時停止中・方法が変わった と言われたら、画面の状態をサーバーに合わせる
+    if (kiosk && ['closed', 'paused', 'mode_changed'].includes(r.result)) refreshLessons();
 }
 
 // =====================================================================
 // 入校証 → 顔認証 の受付（1人分）
 // =====================================================================
 
-// 入校証がかざされるのを待つ（一時停止・受付の方法の切り替え・リーダーの切断で待つのをやめたときは null）
+// 入校証がかざされるのを待つ（一時停止・受付の方法の切り替え・リーダーの切断・受付時間の終わりで待つのをやめたときは null）
 //   待っている間に方法が変わったら、一度抜ける（新しい方法の案内を出し直すため）
 async function waitTouch() {
     const startMode = mode;
-    while (running && mode === startMode && watcher.connected) {
+    while (running && lessonsOpen && mode === startMode && watcher.connected) {
         if (touchedIdm) {
             const idm = touchedIdm;
             touchedIdm = null;
@@ -335,6 +368,22 @@ async function loop() {
             await sleep(300);
             continue;
         }
+        // カメラの画面：この教室の受付時間の外は、受け付けない（次の授業を案内する）
+        if (!lessonsOpen) {
+            showNotice(idleNotice ?? { title: '受付時間外です' });
+            setStatus('受付時間外です。');
+            touchedIdm = null;
+            await sleep(300);
+            continue;
+        }
+        // カメラの画面：カメラが使えないときは、先生が「入校証のみ」に切り替えるまで受け付けない
+        //（先生の画面は、カメラが使えないと自動で「入校証のみ」になるので、ここには来ない）
+        if (cameraError !== null && mode !== 'card') {
+            showNotice({ title: 'カメラを使えません', sub: '先生に連絡してください', tone: 'ng' });
+            setStatus(`カメラを使えません（${cameraError}）。「入校証のみ」に切り替えると、入校証だけで受け付けます。`);
+            await sleep(300);
+            continue;
+        }
 
         try {
             await (mode === 'face' ? faceRound() : cardRound());
@@ -347,6 +396,8 @@ async function loop() {
                 toggleBtn.disabled = true;
                 faceOnlyBtn.disabled = true;
                 cardOnlyBtn.disabled = true;
+                // カメラの画面は、そばに人がいないので、10秒後に自動で読み込み直す（ログインが切れていればログインの画面になる）
+                if (kiosk) setTimeout(() => location.reload(), 10000);
                 return;
             }
             setStatus('エラー：' + e.message);
@@ -363,7 +414,11 @@ async function loop() {
 
 // 受付の一時停止・再開
 function toggle() {
-    running = !running;
+    setRunning(!running);
+}
+
+function setRunning(next) {
+    running = next;
     touchedIdm = null;
     toggleBtn.textContent = running ? '受付を一時停止' : '受付を再開';
     setStatus(running ? '受付を再開しました。' : '受付を一時停止しています。');
@@ -378,6 +433,121 @@ function setMode(next) {
     faceOnlyBtn.textContent = mode === 'face' ? '入校証＋顔認証' : '顔認証のみ';
     cardOnlyBtn.textContent = mode === 'card' ? '入校証＋顔認証' : '入校証のみ';
     if (running) setStatus(modeStatus());
+}
+
+// =====================================================================
+// カメラの画面だけ：パスワードを聞く画面と、いまの授業
+// =====================================================================
+const unlockDialog = document.getElementById('unlockDialog');
+const unlockForm = document.getElementById('unlockForm');
+const unlockTitleEl = document.getElementById('unlockTitle');
+const unlockLoginIdEl = document.getElementById('unlockLoginId');
+const unlockPasswordEl = document.getElementById('unlockPassword');
+const unlockErrorEl = document.getElementById('unlockError');
+const unlockSubmitBtn = document.getElementById('unlockSubmit');
+const lessonTitleEl = document.getElementById('lessonTitle');
+
+// パスワードが合ったときにすること（サーバーの camera.mode の action、または logout）と、画面の見出し
+const UNLOCK_TITLES = {
+    pause: '受付を一時停止します',
+    resume: '受付を再開します',
+    card_face: '「入校証＋顔認証」に戻します',
+    face: '「顔認証のみ」に切り替えます',
+    card: '「入校証のみ」に切り替えます',
+    logout: 'ログアウトします',
+};
+let unlockAction = null;
+
+// パスワードを聞く画面を開く
+function askPassword(action) {
+    unlockAction = action;
+    unlockTitleEl.textContent = UNLOCK_TITLES[action];
+    unlockErrorEl.textContent = '';
+    unlockForm.reset();
+    unlockDialog.showModal();
+    unlockLoginIdEl.focus();
+}
+
+// パスワードを送る（確かめるのはサーバー。合っていれば、受付の状態が返ってくる）
+async function unlock(e) {
+    e.preventDefault();
+    unlockSubmitBtn.disabled = true;
+    unlockErrorEl.textContent = '';
+    const body = { login_id: unlockLoginIdEl.value, password: unlockPasswordEl.value };
+    try {
+        if (unlockAction === 'logout') {
+            const r = await post(root.dataset.logoutUrl, body);
+            location.href = r.redirect; // ログインの画面へ
+            return;
+        }
+        applyState(await post(root.dataset.modeUrl, { ...body, action: unlockAction }));
+        unlockDialog.close();
+    } catch (err) {
+        // ページを開いてから時間がたちすぎた・ログインが切れた → 読み込み直す
+        if (err.status === 401 || err.status === 419) {
+            location.reload();
+            return;
+        }
+        unlockErrorEl.textContent = err.message; // 例：ログインIDまたはパスワードが違います。
+        unlockPasswordEl.value = '';
+        unlockPasswordEl.focus();
+    } finally {
+        unlockSubmitBtn.disabled = false;
+    }
+}
+
+// サーバーの受付の状態（mode・paused）に、画面を合わせる
+function applyState(state) {
+    if (state.paused === running) setRunning(!state.paused);
+    if (state.mode !== mode) setMode(state.mode);
+}
+
+// 画面の上の授業を書き換える（camera/match.blade.php の <h1> の中と同じ形にする）
+function renderLessons(lessons) {
+    lessonTitleEl.replaceChildren(...lessons.map(({ title, sub }) => {
+        const lesson = document.createElement('span');
+        lesson.className = 'lesson';
+        const name = document.createElement('span');
+        name.className = 'lesson-name';
+        name.textContent = title; // textContent なので、授業名をそのまま入れてよい
+        const time = document.createElement('span');
+        time.textContent = sub;
+        lesson.append(name, time);
+        return lesson;
+    }));
+}
+
+// いまの授業と受付の状態を、サーバーに聞く
+// 次に表示が変わる時刻（受付が始まる・遅刻になる・受付が終わる）に、もう一度聞く（長くても1分ごと。ログインが切れないようにもなる）
+let refreshTimer = null;
+async function refreshLessons() {
+    clearTimeout(refreshTimer);
+    let wait = 10000; // うまくいかなかったら10秒後にもう一度
+    try {
+        const res = await fetch(root.dataset.lessonsUrl, { headers: { Accept: 'application/json' } });
+        // ログインが切れた（ログインの画面に移された）→ 読み込み直して、ログインの画面を出す
+        if (res.status === 401 || res.redirected) {
+            location.reload();
+            return;
+        }
+        if (!res.ok) throw new Error(`通信エラー（${res.status}）`);
+        const data = await res.json();
+        renderLessons(data.lessons);
+        lessonsOpen = data.open;
+        idleNotice = data.open ? null : { title: '受付時間外です', sub: data.lessons[0]?.sub };
+        applyState(data);
+        wait = data.refresh_in * 1000 + 500; // 分が変わって少したってから
+    } catch (e) {
+        console.warn(e);
+    }
+    refreshTimer = setTimeout(refreshLessons, wait);
+}
+
+// ボタンの文字を、いまの状態に合わせる（ボタンの文字は「押すとどうなるか」）
+function updateButtons() {
+    toggleBtn.textContent = running ? '受付を一時停止' : '受付を再開';
+    faceOnlyBtn.textContent = mode === 'face' ? '入校証＋顔認証' : '顔認証のみ';
+    cardOnlyBtn.textContent = mode === 'card' ? '入校証＋顔認証' : '入校証のみ';
 }
 
 async function main() {
@@ -409,16 +579,47 @@ async function main() {
     if (cameraError === null) {
         faceOnlyBtn.disabled = false;
         cardOnlyBtn.disabled = Boolean(readerUnsupported); // リーダーを使えないブラウザでは、入校証のみにはできない
+    } else if (kiosk) {
+        // カメラの画面：自動では「入校証のみ」にしない（入校証だけだと、ほかの人の入校証でも記録できてしまうため）
+        // 先生がパスワードを入れて「入校証のみ」に切り替えたら、入校証だけで受け付ける
+        faceOnlyBtn.hidden = true;
+        cardOnlyBtn.disabled = false;
     } else {
         // カメラが使えないので、入校証のみで受け付ける（ほかの方法には切り替えられないので、ボタンは隠す）
         setMode('card');
         faceOnlyBtn.hidden = true;
         cardOnlyBtn.hidden = true;
     }
+    if (kiosk) {
+        updateButtons();
+        await refreshLessons(); // いまの授業を聞いてから受付を始める（このあとは自動で聞き直す）
+    }
     loop();
 }
 
-toggleBtn.addEventListener('click', toggle);
-faceOnlyBtn.addEventListener('click', () => setMode(mode === 'face' ? 'card_face' : 'face'));
-cardOnlyBtn.addEventListener('click', () => setMode(mode === 'card' ? 'card_face' : 'card'));
+// ボタンを押したとき：カメラの画面は、パスワードを聞いてから（サーバーで切り替える）。先生の画面は、すぐに切り替える
+function press(action, change) {
+    if (kiosk) {
+        askPassword(action);
+    } else {
+        change();
+    }
+}
+
+toggleBtn.addEventListener('click', () => press(running ? 'pause' : 'resume', toggle));
+faceOnlyBtn.addEventListener('click', () => {
+    const next = mode === 'face' ? 'card_face' : 'face';
+    press(next, () => setMode(next));
+});
+cardOnlyBtn.addEventListener('click', () => {
+    const next = mode === 'card' ? 'card_face' : 'card';
+    press(next, () => setMode(next));
+});
+if (kiosk) {
+    // ログアウトは、受付の準備ができる前でも押せるようにする
+    document.getElementById('logoutBtn').addEventListener('click', () => askPassword('logout'));
+    document.getElementById('unlockCancel').addEventListener('click', () => unlockDialog.close());
+    unlockForm.addEventListener('submit', unlock);
+    unlockDialog.addEventListener('close', () => unlockForm.reset()); // 入れたパスワードを画面に残さない
+}
 main();

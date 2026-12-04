@@ -18,6 +18,8 @@ return new class extends Migration
             $table->boolean('accepted');
             $table->string('model_version', 50);
             $table->foreignId('teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
+            // 教室のカメラの受付なら、そのカメラ（先生の受付・管理者の照合テストなら null）
+            $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
             $table->timestamp('created_at')->useCurrent();
         });
     }
