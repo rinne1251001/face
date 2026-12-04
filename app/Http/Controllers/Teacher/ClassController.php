@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers\Teacher;
 
+use App\Actions\Attendance\ApplyManualChanges;
+use App\Actions\Attendance\ManualChange;
+use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
@@ -16,7 +19,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -89,7 +91,7 @@ class ClassController extends Controller
             'date' => $date,
             'lockReason' => $lockReason, // null なら変更できる
             // 表の選択肢（値 => 表示）。未記録（none）の表示は、コマごとに画面で決める
-            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => Attendance::STATUSES[$key], self::STATUS_ORDER)),
+            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => AttendanceStatus::from($key)->label(), self::STATUS_ORDER)),
             'dayLabel' => Subject::DAYS[$dayOfWeek],
             'dayNote' => $calendar->dayNote($date),
             'students' => $students,
@@ -104,7 +106,7 @@ class ClassController extends Controller
 
     // 担任が表から出欠を変更する（変更したセルだけが送られてくる）
     //   statuses[生徒ID][授業ID][時限] = present / absent / excused / late、または none（記録を消して未記録に戻す）
-    public function update(Request $request, SchoolClass $schoolClass): RedirectResponse
+    public function update(Request $request, SchoolClass $schoolClass, ApplyManualChanges $applyChanges): RedirectResponse
     {
         $teacher = $request->user('teacher');
         abort_unless($teacher->hasSchoolClass($schoolClass), 403, 'このクラスの受け持ちではありません。');
@@ -114,7 +116,7 @@ class ClassController extends Controller
             'statuses' => ['nullable', 'array'],
             'statuses.*' => ['array'],
             'statuses.*.*' => ['array'],
-            'statuses.*.*.*' => ['required', Rule::in([...array_keys(Attendance::STATUSES), 'none'])],
+            'statuses.*.*.*' => ['required', Rule::in([...array_keys(AttendanceStatus::labels()), 'none'])],
         ], [
             'date.before_or_equal' => '未来の日付の出欠は、まだ変更できません。',
             'statuses.*.*.*.in' => '出欠の選び方が正しくありません。',
@@ -147,32 +149,18 @@ class ClassController extends Controller
                             'statuses' => 'この日の表にない授業・時限が含まれていたため、反映しませんでした。表が変わっています。確認してから、もう一度反映してください。',
                         ]);
                     }
-                    $changes[] = [(int) $studentId, (int) $subjectId, (int) $period, (string) $status];
+                    $changes[] = new ManualChange(
+                        studentId: (int) $studentId,
+                        subjectId: (int) $subjectId,
+                        period: (int) $period,
+                        status: $status === 'none' ? null : AttendanceStatus::from((string) $status),
+                    );
                 }
             }
         }
 
-        // 今の記録と違うものだけを書き換える（同じなら何もしない。顔認証の記録もそのまま残る）
-        $count = DB::transaction(function () use ($changes, $date, $teacher) {
-            $count = 0;
-            foreach ($changes as [$studentId, $subjectId, $period, $status]) {
-                $keys = ['student_id' => $studentId, 'subject_id' => $subjectId, 'date' => $date->toDateString(), 'period' => $period];
-                $current = Attendance::where($keys)->first();
-
-                if ($status === 'none') {
-                    if ($current !== null) {
-                        $current->delete();
-                        $count++;
-                    }
-                } elseif ($current?->status !== $status) {
-                    // 担当教師の手動登録と同じく「手動」・変更した教師を記録する（照合の記録 match_log_id は残る）
-                    Attendance::updateOrCreate($keys, ['status' => $status, 'method' => 'manual', 'teacher_id' => $teacher->id]);
-                    $count++;
-                }
-            }
-
-            return $count;
-        });
+        // 今の記録と違うものだけを書き換える（担当教師の画面と同じ ApplyManualChanges。ロック・再試行・変更の記録もそこでする）
+        $count = $applyChanges->handle($changes, $teacher, $date->toImmutable());
 
         return redirect()
             ->route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->toDateString()])

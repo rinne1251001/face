@@ -183,10 +183,11 @@
                                             @php($attendance = $attendances->get("{$student->id}-{$period}"))
                                             {{-- 最初は記録のとおり（記録がなければ「未記録」。受付が終わったコマは「欠席（記録なし）」）
                                                  反映できなかったときは、変更した値に戻す（data-original は記録のままなので、色も付く） --}}
-                                            @php($current = $attendance?->status ?? 'none')
+                                            {{-- status は AttendanceStatus（enum）なので、選択肢と比べるときは ->value（文字列）にする --}}
+                                            @php($current = $attendance?->status?->value ?? 'none')
                                             @php($selected = old("statuses.{$student->id}.{$period}", $current))
                                             {{-- title … マウスを乗せると、記録方法（顔認証・手動とその先生）と時刻が出る --}}
-                                            @php($recorded = $attendance ? $attendance->methodLabel().($attendance->method === 'manual' && $attendance->teacher ? "（{$attendance->teacher->name}）" : '').' '.$attendance->updated_at->format('n/j H:i') : null)
+                                            @php($recorded = $attendance ? $attendance->methodLabel().($attendance->method === \App\Enums\AttendanceMethod::Manual && $attendance->teacher ? "（{$attendance->teacher->name}）" : '').' '.$attendance->updated_at->format('n/j H:i') : null)
                                             <select name="statuses[{{ $student->id }}][{{ $period }}]"
                                                     data-original="{{ $current }}"
                                                     data-period="{{ $period }}"

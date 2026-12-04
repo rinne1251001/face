@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +13,7 @@ class MatchLog extends Model
 {
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'accepted', 'model_version', 'teacher_id', 'camera_id'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
 
     protected function casts(): array
     {

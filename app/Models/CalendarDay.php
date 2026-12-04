@@ -1,13 +1,18 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
+use App\Observers\TimetableObserver;
 use App\Services\SchoolCalendar;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 
 // 日付ごとの例外（休校・振替）
 //   timetable_date が null なら授業なし、日付ならその日付の時間割で授業（例：11/7 に 11/3（火）の授業）
+#[ObservedBy([TimetableObserver::class])]
 class CalendarDay extends Model
 {
     protected $fillable = ['date', 'timetable_date', 'note'];

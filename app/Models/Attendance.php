@@ -1,65 +1,44 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-// 出席記録（1人の生徒 × 1つの授業 × 1日 × 1時限 で1件）
-class Attendance extends Model
+// 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）。ApplyManualChanges が作る（書き換え・削除はしない）
+//   before_status / after_status … 出席の状態の値（present など）。null は「記録なし」
+//   student_id / subject_id には外部キーを張っていない（生徒・授業を消しても記録を残すため）
+class AttendanceChange extends Model
 {
-    // 出席の状態（DBに入る値 => 画面に出す名前）
-    public const STATUSES = [
-        'present' => '出席',
-        'late' => '遅刻',
-        'excused' => '公欠',
-        'absent' => '欠席',
+    // この表には created_at だけがある（updated_at を書き込もうとしないようにする）
+    public const UPDATED_AT = null;
+
+    protected $fillable = [
+        'student_id',
+        'subject_id',
+        'date',
+        'period',
+        'before_status',
+        'after_status',
+        'before_method',
+        'teacher_id',
     ];
 
-    // 記録の方法
-    public const METHODS = [
-        'face' => '顔認証',
-        'card_face' => '入校証＋顔認証',
-        'card' => '入校証のみ', // 顔認証をしていない（他人の入校証でも記録できてしまうので、ほかと区別しておく）
-        'manual' => '手動',
-    ];
-
-    // date は 'Y-m-d' の文字列のまま扱う（DB の date 型と比べやすくするため、日付型への変換はしない）
-    protected $fillable = ['student_id', 'subject_id', 'date', 'period', 'status', 'method', 'match_log_id', 'teacher_id'];
-
-    /** @return BelongsTo<Student, $this> */
-    public function student(): BelongsTo
+    /** @return array<string, string> */
+    protected function casts(): array
     {
-        return $this->belongsTo(Student::class);
+        return [
+            'period' => 'integer',
+            'created_at' => 'immutable_datetime',
+        ];
     }
 
-    /** @return BelongsTo<Subject, $this> */
-    public function subject(): BelongsTo
-    {
-        return $this->belongsTo(Subject::class);
-    }
-
-    // 手動で登録した教師（顔認証・入校証のときは null）
+    // 変更した教師（教師を削除したときは null）
     /** @return BelongsTo<Teacher, $this> */
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
-    }
-
-    // 顔認証で記録したときの照合ログ（手動・入校証のみで登録したときは null）
-    /** @return BelongsTo<MatchLog, $this> */
-    public function matchLog(): BelongsTo
-    {
-        return $this->belongsTo(MatchLog::class);
-    }
-
-    public function statusLabel(): string
-    {
-        return self::STATUSES[$this->status] ?? $this->status;
-    }
-
-    public function methodLabel(): string
-    {
-        return self::METHODS[$this->method] ?? $this->method;
     }
 }

@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -51,10 +54,19 @@ return new class extends Migration
             $table->index(['date', 'school_class_id']);
             $table->index('group_id');
         });
+
+        // 時間割の版（1行だけ）。授業・休校や振替・変則授業・授業変更を保存するたびに +1 する（App\Services\TimetableVersion）
+        // 教室ごとの「その日の授業」のキャッシュのキーに入れて、時間割が変わったら作り直させる
+        Schema::create('timetable_state', function (Blueprint $table): void {
+            $table->unsignedTinyInteger('id')->primary();
+            $table->unsignedBigInteger('version');
+        });
+        DB::table('timetable_state')->insert(['id' => 1, 'version' => 1]);
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('timetable_state');
         Schema::dropIfExists('class_lesson_changes');
         Schema::dropIfExists('special_classes');
         Schema::dropIfExists('calendar_days');

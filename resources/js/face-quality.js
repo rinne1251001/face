@@ -12,10 +12,10 @@ export const QUALITY = {
     maxYaw: 20,             // ④ 左右の向きの上限（度）
     maxPitch: 20,           // ④ 上下の向きの上限（度）
     maxRoll: 30,            // ④ 首のかしげの上限（度。これより小さい傾きは detector.rotation で直る）
-    maxSkinDiff: 15,        // ⑤ 頬・あごの色と、眉間の肌の色の差の上限（色味 Cb・Cr の距離）
-    minLipRedness: 4,       // ⑤ 唇の赤み（唇の Cr − 頬の Cr）の下限
-    minEyeContrast: 18,     // ⑤ 目の周りの明暗のばらつき（明るさの標準偏差）の下限
-    minEyeBrightness: 0.45, // ⑤ 目の周りの明るさ ÷ 眉間の明るさ の下限
+    maxSkinDiff: 15,        // ⑤ 頬・あごの色と、眉間の肌の色の差の上限（色味 Cb・Cr の距離）※判定：小さい→厳しい、大きい→緩い
+    minLipRedness: 4,       // ⑤ 唇の赤み（唇の Cr − 頬の Cr）の下限 ※判定：小さい→緩い、大きい→厳しい
+    minEyeContrast: 18,     // ⑤ 目の周りの明暗のばらつき（明るさの標準偏差）の下限 ※判定：小さい→緩い、大きい→厳しい
+    minEyeBrightness: 0.45, // ⑤ 目の周りの明るさ ÷ 眉間の明るさ の下限 ※判定：小さい→緩い、大きい→厳しい
     stableFrames: 3,        // カメラ映像で、続けて合格しないといけないフレーム数
 };
 

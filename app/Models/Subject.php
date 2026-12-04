@@ -1,9 +1,13 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
-use App\Services\SchoolCalendar; 
+use App\Observers\TimetableObserver;
+use App\Services\SchoolCalendar;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
 
 // 授業。曜日と時限は subject_schedules に分けてあるので、週に何回あっても1つの授業として扱える
+#[ObservedBy([TimetableObserver::class])]
 class Subject extends Model
 {
     // 曜日の番号（Carbon の dayOfWeekIso と同じ：1=月 … 7=日）
@@ -94,7 +99,7 @@ class Subject extends Model
         $query->whereHas('schedules', fn ($q) => $q->where('day_of_week', $dayOfWeek));
     }
 
-        // 変則授業（日付を指定して行う授業）
+    // 変則授業（日付を指定して行う授業）
     /** @return HasMany<SpecialClass, $this> */
     public function specialClasses(): HasMany
     {

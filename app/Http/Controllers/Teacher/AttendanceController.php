@@ -1,7 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
+use App\Actions\Attendance\ApplyManualChanges;
+use App\Actions\Attendance\ManualChange;
+use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Models\Attendance;
@@ -9,11 +14,11 @@ use App\Models\Student;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -75,7 +80,7 @@ class AttendanceController extends Controller
             // 人数は、この時限を受ける生徒で数える（記録がない生徒は、欠席か未記録）
             $taking = $students->filter(fn (Student $student) => $takes[$student->id][$period]);
             $missing = $taking->reject(fn (Student $student) => $attendances->has("{$student->id}-{$period}"))->count();
-            $counts = collect(Attendance::STATUSES)->map(fn ($label, $status) => $records->where('status', $status)->count())->all();
+            $counts = collect(AttendanceStatus::labels())->map(fn ($label, $status) => $records->where('status', $status)->count())->all();
             $counts['absent'] += $absentIfMissing ? $missing : 0;
             $counts['none'] = $absentIfMissing ? 0 : $missing;
 
@@ -102,7 +107,7 @@ class AttendanceController extends Controller
                 default => null,
             },
             // 表の選択肢（値 => 表示）。未記録（none）の表示は、時限ごとに画面で決める
-            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => Attendance::STATUSES[$key], self::STATUS_ORDER)),
+            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => AttendanceStatus::from($key)->label(), self::STATUS_ORDER)),
             // 今日なら「出席を取る」の時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
             'checkinPeriod' => collect($periods)->first(fn (int $period) => ! $summaries[$period]['window']->hasClosed(now())) ?? collect($periods)->last(),
         ]);
@@ -110,7 +115,7 @@ class AttendanceController extends Controller
 
     // 表から出欠をまとめて変更する（変更したセルだけが送られてくる）
     //   statuses[生徒ID][時限] = present / absent / excused / late、または none（記録を消して未記録に戻す）
-    public function update(Request $request, Subject $subject): RedirectResponse
+    public function update(Request $request, Subject $subject, ApplyManualChanges $applyChanges): RedirectResponse
     {
         $teacher = $request->user('teacher');
         abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
@@ -120,48 +125,39 @@ class AttendanceController extends Controller
             'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'statuses' => ['nullable', 'array'],
             'statuses.*' => ['array'],
-            'statuses.*.*' => ['required', Rule::in([...array_keys(Attendance::STATUSES), 'none'])],
+            'statuses.*.*' => ['required', Rule::in([...array_keys(AttendanceStatus::labels()), 'none'])],
         ], [
             'date.before_or_equal' => '未来の日付の出席は、まだ登録できません。',
             'statuses.*.*.in' => '出欠の選び方が正しくありません。',
         ]);
-        $date = Carbon::parse($data['date']);
 
-        // 変更してよいセル：この日の表に出ているもの（受講生 × その日の時限。授業変更でその時限を受けないクラスの生徒は除く）
-        ['students' => $students, 'periods' => $periods, 'takes' => $takes] = $this->rosterFor($subject, $date);
+        $date = CarbonImmutable::parse($data['date']);
+
+        // 変更してよいセル（$takes で許可されている生徒×時限）だけを ManualChange に変換する
+        ['takes' => $takes] = $this->rosterFor($subject, Carbon::instance($date));
         $changes = [];
         foreach ($data['statuses'] ?? [] as $studentId => $byPeriod) {
             foreach ($byPeriod as $period => $status) {
-                if (! ($takes[$studentId][$period] ?? false)) {
+                $sid = (int) $studentId;
+                $per = (int) $period;
+
+                if (! ($takes[$sid][$per] ?? false)) {
                     throw ValidationException::withMessages([
                         'statuses' => 'この日の表にない生徒・時限が含まれていたため、反映しませんでした。表が変わっています。確認してから、もう一度反映してください。',
                     ]);
                 }
-                $changes[] = [(int) $studentId, (int) $period, (string) $status];
+
+                $changes[] = new ManualChange(
+                    studentId: $sid,
+                    subjectId: $subject->id,
+                    period: $per,
+                    status: $status === 'none' ? null : AttendanceStatus::from((string) $status),
+                );
             }
         }
 
-        // 今の記録と違うものだけを書き換える（同じなら何もしない。顔認証の記録もそのまま残る）
-        $count = DB::transaction(function () use ($changes, $subject, $date, $teacher) {
-            $count = 0;
-            foreach ($changes as [$studentId, $period, $status]) {
-                $keys = ['student_id' => $studentId, 'subject_id' => $subject->id, 'date' => $date->toDateString(), 'period' => $period];
-                $current = Attendance::where($keys)->first();
-
-                if ($status === 'none') {
-                    if ($current !== null) {
-                        $current->delete();
-                        $count++;
-                    }
-                } elseif ($current?->status !== $status) {
-                    // あれば更新、なければ作成。顔認証の記録を変更した場合も「手動」になる（照合の記録 match_log_id は残る）
-                    Attendance::updateOrCreate($keys, ['status' => $status, 'method' => 'manual', 'teacher_id' => $teacher->id]);
-                    $count++;
-                }
-            }
-
-            return $count;
-        });
+        // 実際のロック・更新・監査ログ記録はアクションに委譲する
+        $count = $applyChanges->handle($changes, $teacher, $date);
 
         return redirect()
             ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()])

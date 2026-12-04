@@ -38,6 +38,8 @@ const SAME_PERSON = 10000;   // 同じ人の「記録済み」を記録欄に何
 const FACE_WAIT = 15000;     // 入校証をかざしてから、顔認証が終わるのを待つ時間（ミリ秒）
 const FACE_TRIES = 3;        // 顔が一致しなかったときに、やり直せる回数
 const LOG_KEEP = 180000;     // カメラの画面で、受付の結果を表に出しておく時間（ミリ秒。3分）
+const REQUEST_TIMEOUT = 8000; // サーバーの返事を待つ時間（ミリ秒）。これを過ぎたら打ち切る
+const RETRY_WAIT = 1000;      // 返事がなかったときに、送り直すまで待つ時間（ミリ秒）
 
 // 顔認証だけのとき：サーバーの結果ごとの、顔の枠に出す文字と色（r はサーバーの返事。status_label は「出席」か「遅刻」）
 const RESULT_VIEW = {
@@ -88,12 +90,18 @@ const readerUnsupported = CardWatcher.unsupportedReason();
 // カメラの画面では、受付の状態をサーバーのセッションに入れておくので、はじめの状態は data-mode・data-paused から読む
 let running = root.dataset.paused !== '1'; // 受付中か（一時停止中は照合しない）
 let mode = root.dataset.mode ?? 'card_face'; // 受付の方法（card_face／face／card。いちばん上の説明を参照）
+let serverOffsetMs = 0;                      // サーバーの時計 − 端末の時計（ミリ秒）。lessons を聞くたびに更新する
 let lessonsOpen = root.dataset.open !== '0'; // いま受付時間の授業があるか（先生の画面はいつも true。受付時間はサーバーが確かめる）
 let idleNotice = null;                // 受付時間の外に、カメラの上に出す案内（カメラの画面だけ）
 let cameraError = null;               // カメラや顔認証の準備に失敗したときの理由（そのときは入校証のみで受け付ける）
 let touchedIdm = null;                // かざされた入校証の IDm（まだ処理していないもの）
+let touchedAt = null;                 // その入校証がかざされた時刻（サーバーの時計に合わせた ISO 8601）
 let currentIdm = null;                // いま処理している入校証の IDm
 let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
+
+// サーバーの時計に合わせた「今」（ISO 8601）。入校証をかざした瞬間・顔を写し終えた瞬間に呼ぶ
+// （送る直前に呼ぶと、顔認証の待ち時間や通信の遅れの分だけ遅い時刻になり、遅刻と判定されることがある）
+const serverNowIso = () => new Date(Date.now() + serverOffsetMs).toISOString();
 
 // =====================================================================
 // 入校証リーダー
@@ -101,7 +109,10 @@ let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
 const watcher = new CardWatcher({
     // 入校証がかざされた（置きっぱなしの間は1回だけ呼ばれる）。ここでは覚えるだけで、処理は loop() がする
     onTouch: (idm) => {
-        if (running && mode !== 'face' && idm !== currentIdm) touchedIdm = idm;
+        if (running && mode !== 'face' && idm !== currentIdm) {
+            touchedIdm = idm;
+            touchedAt = serverNowIso(); // かざした瞬間の時刻（出席・遅刻の判定に使う）
+        }
     },
     onState: (state, message) => {
         const label = { idle: '未接続', connecting: '接続中', ready: '接続済み' }[state];
@@ -154,16 +165,27 @@ async function collectFrames() {
 // =====================================================================
 
 // サーバーに送る（ログイン切れを見分けられるように、HTTPステータスもエラーに付ける）
+//   REQUEST_TIMEOUT を過ぎても返事がなければ打ち切る
+//   返事がなかった（通信が切れた・時間切れ）ときのエラーには status を付けない（postWithRetry が送り直すかを、これで見分ける）
 async function post(url, body) {
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
-        },
-        body: JSON.stringify(body),
-    });
+    let res;
+    try {
+        res = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+        });
+    } catch (e) {
+        throw new Error(
+            e.name === 'TimeoutError' ? 'サーバーの返事がありませんでした（時間切れ）。' : 'サーバーにつながりませんでした。',
+            { cause: e },
+        );
+    }
     // ログインの画面に移された（「ログインできない」設定になった など）→ ログイン切れと同じに扱う
     if (res.redirected) {
         const error = new Error('ログインが切れました。');
@@ -179,13 +201,37 @@ async function post(url, body) {
     return data;
 }
 
+// 出席の受付を送る（返事がなかったときだけ、1回だけ送り直す）
+//   request_id … この受付1回分のキー。送り直しでも同じ値（と同じ captured_at）を送るので、
+//                最初の送信がサーバーに届いていても二重に記録されず、返事も「記録しました」になる
+//   HTTP の返事があった失敗（入力の誤り・ログイン切れなど）は、送り直しても同じなので送り直さない
+async function postWithRetry(url, body) {
+    const once = { ...body, request_id: crypto.randomUUID() };
+    try {
+        return await post(url, once);
+    } catch (e) {
+        if (e.status) throw e;
+        setStatus('通信が不安定です。もう一度送っています…');
+        await sleep(RETRY_WAIT);
+        return post(url, once);
+    }
+}
+
 // 入校証の持ち主を調べる（cardOnly が true なら、顔認証をしないで、サーバーがそのまま出席を記録する）
-const postCard = (idm, cardOnly = false) => post(root.dataset.cardUrl, { idm, card_only: cardOnly });
+//   capturedAt … 入校証をかざした時刻（入校証のみのときは、この時刻で出席・遅刻が決まる）
+const postCard = (idm, cardOnly = false, capturedAt = serverNowIso()) => postWithRetry(root.dataset.cardUrl, {
+    idm,
+    card_only: cardOnly,
+    captured_at: capturedAt,
+});
 
 // 顔の特徴量を送って、出席を記録する（入校証をかざしたあとなら、その IDm も一緒に送る）
-const postCheckin = (embedding, idm = null) => post(root.dataset.checkinUrl, {
+//   capturedAt … 入校証をかざした時刻（入校証＋顔認証）、または顔を写し終えた時刻（顔認証のみ）
+//   顔が一致せずにやり直すときは、呼ぶたびに新しい request_id になる（やり直しは別の受付として扱う）
+const postCheckin = (embedding, idm = null, capturedAt = serverNowIso()) => postWithRetry(root.dataset.checkinUrl, {
     model_version: MODEL_VERSION,
     embedding,
+    captured_at: capturedAt,
     ...(idm ? { idm } : {}),
 });
 
@@ -237,13 +283,15 @@ function report(r) {
 
 // 入校証がかざされるのを待つ（一時停止・受付の方法の切り替え・リーダーの切断・受付時間の終わりで待つのをやめたときは null）
 //   待っている間に方法が変わったら、一度抜ける（新しい方法の案内を出し直すため）
+//   返すもの：{ idm, capturedAt }（capturedAt はかざした瞬間の時刻）
 async function waitTouch() {
     const startMode = mode;
     while (running && lessonsOpen && mode === startMode && watcher.connected) {
         if (touchedIdm) {
-            const idm = touchedIdm;
+            const touch = { idm: touchedIdm, capturedAt: touchedAt ?? serverNowIso() };
             touchedIdm = null;
-            return idm;
+            touchedAt = null;
+            return touch;
         }
         await sleep(100);
     }
@@ -258,7 +306,8 @@ async function hold(ms) {
 
 // 入校証の持ち主（student）の顔かを確かめて、出席を記録する
 // 戻り値はサーバーの返事。時間内に顔が写らなかったときは null
-async function verifyFace(student, idm) {
+//   capturedAt … 入校証をかざした時刻。顔認証をやり直しても、この時刻のまま送る
+async function verifyFace(student, idm, capturedAt) {
     const name = `${student.name} さん`;
     const until = Date.now() + FACE_WAIT;
     let last = null;
@@ -271,7 +320,7 @@ async function verifyFace(student, idm) {
 
         tries++;
         setStatus('照合しています…');
-        last = await postCheckin(averageEmbedding(collected), idm);
+        last = await postCheckin(averageEmbedding(collected), idm, capturedAt);
         if (last.result !== 'mismatch') return last;
 
         // 一致しなかったら、少し待ってからやり直す
@@ -312,20 +361,21 @@ async function cardRound() {
     }
     showNotice({ title: '入校証をかざしてください', sub: cardOnly ? '入校証のみで受付中です（顔認証はしません）' : null });
     setStatus(modeStatus());
-    const idm = await waitTouch();
-    if (!idm) return;
+    const touch = await waitTouch();
+    if (!touch) return;
+    const { idm, capturedAt } = touch; // capturedAt … かざした瞬間の時刻（このあと送るどの通信にも、この時刻を使う）
 
     currentIdm = idm;
     try {
         // 2. 入校証の持ち主を調べる（入校証のみのときは、サーバーがそのまま出席を記録して、結果を返す）
         setStatus(cardOnly ? '出席を記録しています…' : '入校証を確認しています…');
-        let r = await postCard(idm, cardOnly);
+        let r = await postCard(idm, cardOnly, capturedAt);
 
         // 3. 持ち主が分かったら、名前を出して顔認証をする（入校証のみのときは ready は返ってこない）
         if (r.result === 'ready') {
             const student = r.student;
             setStatus(r.message);
-            r = await verifyFace(student, idm);
+            r = await verifyFace(student, idm, capturedAt);
             if (r === null) {
                 showNotice({ title: `${student.name} さん`, sub: '顔を確認できませんでした。もう一度かざしてください', tone: 'ng' });
                 setStatus(`${student.name} さんの顔を確認できませんでした。もう一度、入校証をかざしてください。`);
@@ -351,9 +401,10 @@ async function faceRound() {
     showNotice(null); // 案内は出さない（顔の枠だけ）
     const collected = await collectFrames();
     if (collected.length < FRAMES_PER_MATCH) return;
+    const capturedAt = serverNowIso(); // 顔を写し終えた瞬間の時刻
 
     setStatus('照合しています…');
-    const r = await postCheckin(averageEmbedding(collected));
+    const r = await postCheckin(averageEmbedding(collected), null, capturedAt);
     const view = RESULT_VIEW[r.result] ?? RESULT_VIEW.unknown;
     // 照合した顔の枠に結果を表示する（fillText は HTML ではないのでエスケープ不要）
     showLabel(view.label(r.student ?? {}, r), view.ok, RESULT_HOLD);
@@ -524,7 +575,11 @@ async function refreshLessons() {
     clearTimeout(refreshTimer);
     let wait = 10000; // うまくいかなかったら10秒後にもう一度
     try {
-        const res = await fetch(root.dataset.lessonsUrl, { headers: { Accept: 'application/json' } });
+        const sentAt = Date.now();
+        const res = await fetch(root.dataset.lessonsUrl, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT), // 返事がないまま止まって、次の読み込みが予約されなくなるのを防ぐ
+        });
         // ログインが切れた（ログインの画面に移された）→ 読み込み直して、ログインの画面を出す
         if (res.status === 401 || res.redirected) {
             location.reload();
@@ -532,6 +587,9 @@ async function refreshLessons() {
         }
         if (!res.ok) throw new Error(`通信エラー（${res.status}）`);
         const data = await res.json();
+        if (typeof data.server_time_ms === 'number') {
+            serverOffsetMs = data.server_time_ms - Math.round((sentAt + Date.now()) / 2);
+        }
         renderLessons(data.lessons);
         lessonsOpen = data.open;
         idleNotice = data.open ? null : { title: '受付時間外です', sub: data.lessons[0]?.sub };

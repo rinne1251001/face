@@ -22,5 +22,12 @@ return [
     //   それより前・後は受け付けない。顔認証をしなかった生徒は、受付が終わった時点で欠席になる
     'checkin' => [
         'opens_before' => 30,
+
+        // 端末から届いた「かざした・写した時刻（captured_at）」を、判定に使ってよい範囲（App\Services\Checkin\CheckinTime）
+        //   max_client_lag_seconds  … 端末の時刻が、サーバーに届いた時刻より何秒前までなら信じるか（通信の遅れ・送り直しの分）
+        //   max_client_lead_seconds … 端末の時刻が、サーバーに届いた時刻より何秒先までなら信じるか（端末の時計が少し進んでいる分）
+        //   この範囲の外なら、端末の時計が狂っているとみなして、サーバーに届いた時刻で判定する
+        'max_client_lag_seconds' => 120,
+        'max_client_lead_seconds' => 5,
     ],
 ];

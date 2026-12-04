@@ -9,6 +9,7 @@ use App\Models\Enrollment;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Models\Teacher;
+use App\Services\Face\FaceIndexVersion;
 use App\Services\FaceMatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
@@ -74,13 +75,13 @@ class AcademicYearController extends Controller
     }
 
     // 年度更新の登録（途中で1つでも失敗したら、何も登録しない）
-    public function store(Request $request, FaceMatcher $matcher): RedirectResponse
+    public function store(Request $request, FaceMatcher $matcher, FaceIndexVersion $faceVersion): RedirectResponse
     {
         $from = AcademicYear::newest();
         $targets = $this->promotionTargets($from);
         $data = $this->validated($request, $from, $targets);
 
-        [$year, $disabled] = DB::transaction(function () use ($data, $targets) {
+        [$year, $disabled] = DB::transaction(function () use ($data, $targets, $faceVersion) {
             // 1. 年度を作る
             $year = AcademicYear::create(Arr::only($data, ['year', 'start_date', 'end_date']));
 
@@ -130,6 +131,9 @@ class AcademicYearController extends Controller
             foreach (array_chunk($leaving, 500) as $chunk) {
                 Student::query()->whereKey($chunk)->update(['is_active' => false]);
                 StudentCard::query()->whereIn('student_id', $chunk)->update(['is_active' => false]);
+            }
+            if ($leaving !== []) {
+                $faceVersion->bump(); // update() ではイベントが出ないので、版は手で上げる
             }
 
             // 3. 教師：「教師コピー」のチェックを外した教師を、ログインできない設定にする

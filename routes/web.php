@@ -1,37 +1,19 @@
 <?php
 
+declare(strict_types=1);
+
 use App\Http\Controllers\Admin;
 use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
-use App\Http\Controllers\TestController;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use Illuminate\Support\Facades\Route;
 
 
-/*
-|--------------------------------------------------------------------------
-| 実験用
-|--------------------------------------------------------------------------
-*/
-// http://127.0.0.1:8000/tests
-Route::view('/test', 'tests/test');
-Route::view('/toduka', 'tests/toduka');
-Route::view('/design1', 'tests/design1');
-Route::view('/design2', 'tests/design2');
-Route::view('/design3', 'tests/design3');
-Route::view('/design4', 'tests/design4');
-Route::view('/design5', 'tests/design5');
-Route::view('/design6', 'tests/design6');
-Route::view('/aaabbbccc', 'tests/aaa');
-
-// TestController
-Route::get('tests', [TestController::class, 'index'])->name('tests.index');
-
-// ドボンゲームのページ
-Route::get('/dobon', function () {
-    return view('tests.dobon');
-});
+// 実験用ページは開発環境だけ（H1）
+if (app()->environment('local')) {
+    require __DIR__.'/dev.php';
+}
 
 // トップページは教師のホームへ（ログインしていなければ教師のログイン画面へ）
 Route::redirect('/', '/teacher');
@@ -135,14 +117,18 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
         Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
 
-        // 出席受付（入校証をかざす → 顔認証）
-        Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])->name('checkin.show');
+        // 出席受付（入校証をかざす → 顔認証）既定ガードが teacher なので、can は教師で判定される
+        Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])
+            ->name('checkin.show')
+            ->can('takeAttendance', 'subject');
         Route::post('subjects/{subject}/checkin/card', [Teacher\CheckinController::class, 'card'])
             ->name('checkin.card')
-            ->middleware('throttle:checkin');
+            ->middleware('throttle:checkin')
+            ->can('takeAttendance', 'subject');
         Route::post('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'store'])
             ->name('checkin.store')
-            ->middleware('throttle:checkin');
+            ->middleware('throttle:checkin')
+            ->can('takeAttendance', 'subject');
 
         // 受け持ちクラスの出席状況
         Route::get('classes', [Teacher\ClassController::class, 'index'])->name('classes.index');

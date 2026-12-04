@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -8,15 +10,20 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('attendances', function (Blueprint $table) {
+        Schema::create('attendances', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('student_id')->constrained()->cascadeOnDelete();
             $table->foreignId('subject_id')->constrained()->restrictOnDelete();
             $table->date('date');
             $table->unsignedTinyInteger('period');
+            // 打刻が起きた時刻（出席・遅刻の判定に使った時刻）。created_at はサーバーに届いた時刻として残る
+            // 手動で登録した出欠は null
+            $table->timestamp('checked_at')->nullable();
             $table->string('status', 20)->default('present');
             $table->string('method', 20);
             $table->foreignId('match_log_id')->nullable()->constrained()->nullOnDelete();
+            // 端末が送る冪等キー（同じ受付の再送を見分ける）。1回の受付で複数の授業を記録することがあるので一意にはしない
+            $table->uuid('request_id')->nullable();
             $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
             $table->timestamps();
 
@@ -25,10 +32,30 @@ return new class extends Migration
             // 出席受付・出席一覧・人数の集計は「授業・日付・時限」で探すので、その順の索引を付ける
             $table->index(['subject_id', 'date', 'period']);
         });
+
+        // 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）
+        // 生徒・授業を削除しても記録を残すため、student_id と subject_id には外部キーを張らない
+        Schema::create('attendance_changes', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('student_id');
+            $table->unsignedBigInteger('subject_id');
+            $table->date('date');
+            $table->unsignedTinyInteger('period');
+            $table->string('before_status', 20)->nullable(); // null = 変更前は記録がなかった
+            $table->string('after_status', 20)->nullable();  // null = 未記録に戻した（記録を消した）
+            $table->string('before_method', 20)->nullable(); // 変更前の記録の方法（顔認証だったものを手動で変えた、などがわかる）
+            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
+            $table->timestamp('created_at')->useCurrent();
+
+            // 「この授業・この日・この時限」の変更履歴と、「この生徒」の変更履歴を探す
+            $table->index(['subject_id', 'date', 'period']);
+            $table->index(['student_id', 'created_at']);
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('attendance_changes');
         Schema::dropIfExists('attendances');
     }
 };

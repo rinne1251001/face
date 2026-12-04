@@ -1,12 +1,17 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
+use App\Observers\TimetableObserver;
 use App\Services\SchoolCalendar;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // 変則授業（決まった曜日ではなく、日付を指定して行う授業）
+#[ObservedBy([TimetableObserver::class])]
 class SpecialClass extends Model
 {
     protected $fillable = ['subject_id', 'date', 'period_start', 'period_end', 'note'];

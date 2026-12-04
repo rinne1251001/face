@@ -1,10 +1,17 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Providers;
 
+use App\Services\Checkin\CheckinTime;
+use App\Services\Face\FaceIndex;
+use App\Services\Face\FaceIndexVersion;
 use App\Services\SchoolCalendar;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -17,6 +24,22 @@ class AppServiceProvider extends ServiceProvider
     {
         // 1回のリクエストの中では同じ SchoolCalendar を使う（同じ日付を何度も調べないように）
         $this->app->scoped(SchoolCalendar::class);
+
+        // 端末の captured_at を信じる範囲（config/school.php の checkin）
+        $this->app->singleton(CheckinTime::class, fn (): CheckinTime => new CheckinTime(
+            config()->integer('school.checkin.max_client_lag_seconds', 120),
+            config()->integer('school.checkin.max_client_lead_seconds', 5),
+        ));
+
+        // 照合の索引（文書 4-6）。App\Services\Face\ の FaceIndex・FaceIndexVersion・MatchResult を作ってから使う
+        //   キャッシュは既定のストア（.env の CACHE_STORE）。サーバーを複数台にするときは、全台で共有できるストア（redis・database）にする
+        $this->app->singleton(FaceIndex::class, fn (Application $app): FaceIndex => new FaceIndex(
+            Cache::store(),
+            $app->make(FaceIndexVersion::class),
+            config()->string('face.model_version'),
+            config()->float('face.threshold'),
+            config()->float('face.margin'),
+        ));
     }
 
     /**

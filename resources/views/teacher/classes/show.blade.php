@@ -106,7 +106,8 @@
                                                 @endif
                                                 {{-- 最初は記録のとおり（記録がなければ「未記録」。受付が終わったコマは「欠席（記録なし）」）
                                                      反映できなかったときは、変更した値に戻す（data-original は記録のままなので、色も付く） --}}
-                                                @php($current = $attendances->get("{$student->id}-{$subject->id}-{$period}")?->status ?? 'none')
+                                                {{-- status は AttendanceStatus（enum）なので、選択肢と比べるときは ->value（文字列）にする --}}
+                                                @php($current = $attendances->get("{$student->id}-{$subject->id}-{$period}")?->status?->value ?? 'none')
                                                 @php($selected = old("statuses.{$student->id}.{$subject->id}.{$period}", $current))
                                                 <select name="statuses[{{ $student->id }}][{{ $subject->id }}][{{ $period }}]"
                                                         data-original="{{ $current }}"

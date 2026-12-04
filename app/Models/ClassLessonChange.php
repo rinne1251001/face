@@ -1,8 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
+use App\Observers\TimetableObserver;
 use App\Services\SchoolCalendar;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Collection;
@@ -11,6 +15,7 @@ use Illuminate\Support\Collection;
 //   from_subject_id … この枠でやめる授業（null なら、空いている枠への追加）
 //   to_subject_id   … この枠で代わりにする授業（null なら休講）
 // 移動・入れ替えは2行で1組（group_id が同じ）
+#[ObservedBy([TimetableObserver::class])]
 class ClassLessonChange extends Model
 {
     // 変更の種類
