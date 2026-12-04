@@ -17,7 +17,8 @@ const thumbs = document.getElementById('thumbs');
 const TARGET = 5;      // 撮影枚数
 const MIN_SAVE = 3;    // 登録に必要な最低枚数
 const INTERVAL = 1000; // 撮影間隔（ミリ秒）
-const ANALYZE_OPTIONS = { requireSingle: true }; // 登録時は1人だけ写っていることを条件にする
+// 登録時は1人だけ写っていることを条件にし、③④⑤ の基準も厳しくする（face-quality.js の STRICT）
+const ANALYZE_OPTIONS = { requireSingle: true, strict: true };
 
 const setStatus = (text) => { statusEl.textContent = text; };
 let samples = [];

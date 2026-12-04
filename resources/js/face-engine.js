@@ -1,8 +1,12 @@
 // 顔認識エンジン（Human）の共通処理
 import { Human } from '@vladmandic/human';
+import { checkQuality, qualityRules, describeQuality } from './face-quality.js';
 
 // config/face.php の model_version と一致させる
 export const MODEL_VERSION = 'human-3.3.6-faceres';
+
+// URL の最後に ?face-debug を付けて開くと、③④⑤ の数値と調べた場所を画面に出す（しきい値の調整用）
+const DEBUG = new URLSearchParams(location.search).has('face-debug');
 
 const MIN_FACE_PX = 120; // 顔の幅の最小ピクセル数
 const MIN_SCORE = 0.6;   // 検出の信頼度の下限
@@ -29,12 +33,13 @@ const human = new Human({
     hand: { enabled: false },
     object: { enabled: false },
     segmentation: { enabled: false },
-    gesture: { enabled: true },
+    gesture: { enabled: false }, // 顔の向きは face-quality.js の④（face.rotation の角度）で調べるので使わない
 });
 
 let detectQueue = Promise.resolve(); // 検出を1つずつ順番に実行するための待ち行列
 let overlay = null;                  // { video, canvas }
 let pinned = null;                   // 照合結果の表示 { text, color, until }
+let passStreak = 0;                  // カメラ映像で、続けて合格したフレーム数
 
 const backendName = () => {
     try { return human.tf.getBackend() ?? ''; } catch { return ''; }
@@ -50,10 +55,28 @@ function withTimeout(promise, ms, label) {
 }
 
 // human.detect を同時に走らせず、順番に実行する
+// 検出の直前に映像の1コマを canvas に写し、それを検出する。
+// 戻り値の frame は検出したのと同じ1コマなので、⑤ で色を調べるときに顔の点とずれない
 function detect(input) {
-    const run = detectQueue.then(() => human.detect(input));
+    const run = detectQueue.then(async () => {
+        const frame = snapshot(input);
+        const result = await human.detect(frame);
+        return { result, frame };
+    });
     detectQueue = run.catch(() => { });
     return run;
+}
+
+// 映像や画像の今の1コマを、元の大きさのまま canvas に写す
+function snapshot(input) {
+    const width = input.videoWidth || input.naturalWidth || input.width;
+    const height = input.videoHeight || input.naturalHeight || input.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    // 画素を何度も読むので willReadFrequently を付ける（読み出しが速くなる）
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(input, 0, 0, width, height);
+    return canvas;
 }
 
 // 初期化：進み具合を onStatus で画面に知らせる
@@ -164,8 +187,10 @@ export function startPreview(video, options = {}) {
 }
 
 // 顔を検出し、一番大きい顔の品質をチェックする。カメラ映像なら枠線も描く
-export async function analyze(input, { requireSingle = false } = {}) {
-    const result = await detect(input);
+//   requireSingle … 1人だけ写っていることを条件にする（登録のとき）
+//   strict        … ③④⑤ の基準を厳しくする（登録のとき。face-quality.js の STRICT）
+export async function analyze(input, { requireSingle = false, strict = false } = {}) {
+    const { result, frame } = await detect(input);
     const faces = result.face ?? [];
     const area = (f) => f.box[2] * f.box[3];
     let target = -1;
@@ -173,25 +198,55 @@ export async function analyze(input, { requireSingle = false } = {}) {
         if (target < 0 || area(f) > area(faces[target])) target = i;
     });
 
-    const check = checkFace(result, target, requireSingle);
+    const rules = qualityRules(strict);
+    let check = checkFace(result, target, requireSingle, frame, rules);
+    // カメラ映像は、続けて合格したときだけ ok にする（1コマだけの偶然の合格を防ぐ）
+    if (input instanceof HTMLVideoElement) check = holdUntilStable(check, rules.stableFrames);
+    if (DEBUG && !(overlay && input === overlay.video)) console.log('face-debug', check.reason || '合格', describeQuality(check.quality));
     if (overlay && input === overlay.video) drawOverlay(faces, target, check);
     return check;
 }
 
-function checkFace(result, t, requireSingle) {
+function checkFace(result, t, requireSingle, frame, rules) {
     const face = result.face?.[t] ?? null;
-    const fail = (reason, short) => ({ ok: false, reason, short, face });
+    const fail = (reason, short, quality = null) => ({ ok: false, reason, short, face, quality });
 
     if (result.error) return fail('検出エラー：' + result.error, 'エラー');
     if (!face) return fail('顔が見つかりません。', '');
     if (requireSingle && result.face.length > 1) return fail('カメラに写るのは1人だけにしてください。', '1人だけ写してください');
     if (face.score < MIN_SCORE) return fail('顔がはっきり写っていません。明るい場所で試してください。', '不鮮明');
     if (face.box[2] < MIN_FACE_PX) return fail('もう少しカメラに近づいてください。', '近づいてください');
-    const sideways = result.gesture.some((g) => g.face === t && (g.gesture === 'facing left' || g.gesture === 'facing right'));
-    if (sideways) return fail('カメラの正面を向いてください。', '正面を向いてください');
-    if (!face.embedding?.length) return fail('特徴量を取得できませんでした。', '読み取り失敗');
 
-    return { ok: true, reason: '', short: '認識中', face, embedding: Array.from(face.embedding) };
+    // ③ 顔全体が映っているか ④ 正面を向いているか ⑤ 目・鼻・口が隠れていないか（face-quality.js）
+    const ctx = frame.getContext('2d');
+    const q = checkQuality(face, {
+        width: frame.width,
+        height: frame.height,
+        readPixels: (x, y, w, h) => ctx.getImageData(x, y, w, h).data,
+    }, rules);
+    if (!q.ok) return fail(q.reason, q.short, q.quality);
+
+    if (!face.embedding?.length) return fail('特徴量を取得できませんでした。', '読み取り失敗', q.quality);
+
+    return { ok: true, reason: '', short: '認識中', face, embedding: Array.from(face.embedding), quality: q.quality };
+}
+
+// 続けて need 回合格するまでは「確認中」にしておく
+// （登録の画面では、枠線の更新と撮影の2か所から呼ばれるが、どちらも同じ映像の別々のコマなので、続けて数えてよい）
+function holdUntilStable(check, need) {
+    if (!check.ok) {
+        passStreak = 0;
+        return check;
+    }
+    passStreak++;
+    if (passStreak >= need) return check;
+    return {
+        ok: false,
+        reason: '確認しています。そのまま動かないでください。',
+        short: '確認中',
+        face: check.face,
+        quality: check.quality,
+    };
 }
 
 function drawOverlay(faces, target, check) {
@@ -239,6 +294,30 @@ function drawOverlay(faces, target, check) {
         ctx.fillStyle = '#fff';
         ctx.fillText(label, x - lw / 2 + pad, ly + pad);
     });
+
+    if (DEBUG) drawDebug(ctx, W, H, check);
+}
+
+// ?face-debug のとき：⑤ で色を調べた場所を水色の四角で描き、数値を画面の下に出す
+function drawDebug(ctx, W, H, check) {
+    const q = check.quality;
+    if (!q) return;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#22d3ee';
+    for (const s of Object.values(q.spots ?? {})) {
+        ctx.strokeRect((s.x - s.hx) * W, (s.y - s.hy) * H, s.hx * 2 * W, s.hy * 2 * H);
+    }
+
+    const fs = Math.max(12, Math.round(W / 60));
+    const lines = [check.ok ? '合格' : `不合格：${check.short || check.reason}`, describeQuality(q)];
+    ctx.font = `${fs}px sans-serif`;
+    ctx.textBaseline = 'top';
+    const lh = Math.round(fs * 1.4);
+    const top = H - lh * lines.length - 4;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillRect(0, top - 4, W, lh * lines.length + 8);
+    ctx.fillStyle = '#fff';
+    lines.forEach((line, i) => ctx.fillText(line, 6, top + i * lh));
 }
 
 // 顔の周辺を正方形に切り出して JPEG の data URL にする
