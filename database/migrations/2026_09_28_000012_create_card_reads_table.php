@@ -8,7 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // 入校証をタッチした記録（タッチするたびに1行増える。消さずに残す）
+        // 入校証をタッチした記録（タッチするたびに1行増える。保持期間（config/school.php の retention.card_reads_days）を過ぎたら消す）
         Schema::create('card_reads', function (Blueprint $table) {
             $table->id();
             // どのカードか（カードを削除したら記録も消える。ふつうは削除せず is_active を false にする）
@@ -17,6 +17,7 @@ return new class extends Migration
             $table->foreignId('student_id')->nullable()->constrained()->nullOnDelete();
             $table->timestamp('created_at')->useCurrent(); // タッチした時刻
             $table->index(['student_id', 'created_at']);  // 「この生徒がいつタッチしたか」を探しやすくする
+            $table->index('created_at'); // 保持期間を過ぎた行を消すときに使う
         });
     }
 

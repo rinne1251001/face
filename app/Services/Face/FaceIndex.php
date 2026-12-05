@@ -12,8 +12,11 @@ use Illuminate\Database\Eloquent\Builder;
 
 final class FaceIndex
 {
+    private const BUILD_LOCK_SECONDS = 60; // 作り直しにかかる時間の上限（これを過ぎるとロックが外れる）
+    private const BUILD_WAIT_SECONDS = 15; // 最初の1回だけ、でき上がりを待つ時間
+
     public function __construct(
-        private readonly CacheRepository $cache, // 全サーバー共有のストア
+        private readonly CacheRepository $cache, // 索引の置き場所（キーに版番号が入るので、サーバーごとでもよい）
         private readonly FaceIndexVersion $version,
         private readonly string $modelVersion,
         private readonly float $threshold,
@@ -91,18 +94,24 @@ final class FaceIndex
             ->whereHas('student', static fn (Builder $q) => $q->where('is_active', true))
             ->lazyById(200)
             ->each(function (FaceSample $sample) use (&$scores, $unitQuery): void {
-                $score = self::dot($unitQuery, $sample->embedding);
+                $score = self::dot($unitQuery, $sample->embedding ?? []);
                 $scores[$sample->student_id] = max($scores[$sample->student_id] ?? -1.0, $score);
             });
 
         return $scores;
     }
 
-    /** @return array<int, string> 生徒ID => 平均ベクトル（float32 を連結し base64 にした文字列） */
+    /**
+     * 生徒ID => 平均ベクトル（float32 を連結し base64 にした文字列）
+     * 版が上がった直後は、作り直すのを1つのリクエストに任せ、ほかのリクエストは直前の版を使う。
+     * 直前の版に停止した生徒が残っていても、最終判定の bestScores() が DB で is_active を見直すので通らない。
+     *
+     * @return array<int, string>
+     */
     private function centroids(): array
     {
-        // 版は DB にあるので、どのサーバーでも同じキーになる
         $key = "face_centroids:{$this->modelVersion}:v{$this->version->current()}";
+        $latestKey = "face_centroids:{$this->modelVersion}:latest";
 
         $cached = $this->cache->get($key);
         if (is_array($cached)) {
@@ -111,20 +120,40 @@ final class FaceIndex
 
         $store = $this->cache->getStore();
         if (! $store instanceof LockProvider) {
-            return $this->buildCentroids();
+            return $this->rebuild($key, $latestKey);
         }
 
-        // 版が上がった直後に全リクエストが一斉に作り直さないよう、作るのは1つだけ
-        return $store->lock("{$key}:build", 30)->block(10, function () use ($key): array {
-            $cached = $this->cache->get($key);
-            if (is_array($cached)) {
-                return $cached;
+        $lock = $store->lock("{$key}:build", self::BUILD_LOCK_SECONDS);
+        if ($lock->get()) {
+            try {
+                return $this->rebuild($key, $latestKey);
+            } finally {
+                $lock->release();
             }
-            $built = $this->buildCentroids();
-            $this->cache->put($key, $built, now()->addDay());
+        }
 
-            return $built;
+        // ほかのリクエストが作り直している：直前の版があれば、待たずにそれを使う
+        $stale = $this->cache->get($latestKey);
+        if (is_array($stale)) {
+            return $stale;
+        }
+
+        // 直前の版もない（最初の1回）ときだけ、でき上がるのを待つ
+        return $lock->block(self::BUILD_WAIT_SECONDS, function () use ($key, $latestKey): array {
+            $built = $this->cache->get($key);
+
+            return is_array($built) ? $built : $this->rebuild($key, $latestKey);
         });
+    }
+
+    /** @return array<int, string> */
+    private function rebuild(string $key, string $latestKey): array
+    {
+        $built = $this->buildCentroids();
+        $this->cache->put($key, $built, now()->addDay());
+        $this->cache->put($latestKey, $built, now()->addWeek()); // 次に版が上がったときの「直前の版」
+
+        return $built;
     }
 
     /** @return array<int, string> */
@@ -137,18 +166,19 @@ final class FaceIndex
             ->whereHas('student', static fn (Builder $q) => $q->where('is_active', true))
             ->lazyById(500)
             ->each(function (FaceSample $sample) use (&$sums): void {
-                $sum = $sums[$sample->student_id] ?? array_fill(0, count($sample->embedding), 0.0);
-                foreach ($sample->embedding as $i => $x) {
+                $embedding = $sample->embedding ?? []; // 読むたびに復号するので、1回だけ取り出す
+                $sum = $sums[$sample->student_id] ?? array_fill(0, count($embedding), 0.0);
+                foreach ($embedding as $i => $x) {
                     $sum[$i] += $x;
                 }
                 $sums[$sample->student_id] = $sum;
             });
 
-            return array_map(static function (array $sum): string {
-                $norm = sqrt(array_sum(array_map(static fn (float $x): float => $x * $x, $sum)));
+        return array_map(static function (array $sum): string {
+            $norm = sqrt(array_sum(array_map(static fn (float $x): float => $x * $x, $sum)));
 
-                return base64_encode(pack('g*', ...array_map(static fn (float $x): float => $norm > 0.0 ? $x / $norm : 0.0, $sum)));
-            }, $sums);
+            return base64_encode(pack('g*', ...array_map(static fn (float $x): float => $norm > 0.0 ? $x / $norm : 0.0, $sum)));
+        }, $sums);
     }
 
     /**

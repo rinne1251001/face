@@ -30,4 +30,12 @@ return [
         'max_client_lag_seconds' => 120,
         'max_client_lead_seconds' => 5,
     ],
+
+    // 記録を残す日数（これより古い記録は、毎日 3:10 に消す。routes/console.php の model:prune）
+    //   match_logs … 顔認証の照合ログ（出席記録からのつながりは消えるが、出席記録そのものは残る）
+    //   card_reads … 入校証をタッチした記録（だれが・いつ。居場所の記録になるので短めにする）
+    'retention' => [
+        'match_logs_days' => 365,
+        'card_reads_days' => 90,
+    ],
 ];

@@ -47,10 +47,11 @@ class MatchController extends Controller
     // 受付の方法（face-checkin.js と同じ）
     private const MODES = ['card_face', 'face', 'card'];
 
-    // IDm のバリデーションで出すメッセージ
-    private const IDM_MESSAGES = [
+    // バリデーションで出すメッセージ
+    private const MESSAGES = [
         'idm.required' => '入校証を読み取れませんでした。もう一度かざしてください。',
         'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
+        'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
     ];
 
     public function __construct(
@@ -108,9 +109,9 @@ class MatchController extends Controller
         $camera = $this->camera($request);
         $validated = $request->validate([
             'idm' => ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN],
-            'captured_at' => ['nullable', 'date'],  // 入校証をかざした時刻（端末の時計をサーバーに合わせたもの）
+            'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT], // 入校証をかざした時刻（端末の時計をサーバーに合わせたもの）
             'request_id' => ['nullable', 'uuid'],   // 再送を見分けるキー（送られてこなければサーバーで作る）
-        ], self::IDM_MESSAGES);
+        ], self::MESSAGES);
 
         // 出席・遅刻の判定に使う時刻（この受付の中では、ずっとこの時刻を使う）
         $occurred = $this->checkinTime->resolve(
@@ -149,18 +150,14 @@ class MatchController extends Controller
         }
 
         // 2. この教室の、いまの授業の受講者か
-        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at);
+        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at, showRoom: false);
         if ($notEnrolled !== null) {
-            return response()->json(['result' => 'not_enrolled', 'student' => FaceMatcher::summary($student)] + $notEnrolled);
+            return response()->json(['result' => 'not_enrolled', 'student' => CheckinResponse::student($student)] + $notEnrolled);
         }
 
-        // 3. どの授業も記録済みなら、顔認証はしない
-        $recorded = $this->recordedFor($student, $slots, $occurred->at);
-        if (count($recorded) === count($slots)) {
-            return response()->json(CheckinResponse::from(new CheckinOutcome($student, [], $recorded)));
-        }
-
-        // 4. 入校証のみの受付なら、顔認証をしないで、ここで記録する（記録の方法は card）
+        // 3. 入校証のみの受付なら、ここで記録する（記録の方法は card）
+        //    「記録済みか」の確認より先に置く。同じ request_id の再送は RecordAttendance が
+        //    「今回の記録」として返すので、送り直しても返事は「記録しました」のまま
         if ($mode === 'card') {
             $requestId = $request->filled('request_id') ? $request->string('request_id')->toString() : (string) Str::uuid();
             $outcome = $record->handle($student, $slots, AttendanceMethod::Card, $occurred, $requestId);
@@ -168,10 +165,16 @@ class MatchController extends Controller
             return response()->json(CheckinResponse::from($outcome));
         }
 
+        // 4. どの授業も記録済みなら、顔認証はしない
+        $recorded = $this->recordedFor($student, $slots, $occurred->at);
+        if (count($recorded) === count($slots)) {
+            return response()->json(CheckinResponse::from(new CheckinOutcome($student, [], $recorded)));
+        }
+
         // 5. 顔認証へ進む
         return response()->json([
             'result' => 'ready',
-            'student' => FaceMatcher::summary($student),
+            'student' => CheckinResponse::student($student),
             'message' => "{$student->name} さんの入校証です。カメラの正面に立ってください。",
         ]);
     }
@@ -241,7 +244,7 @@ class MatchController extends Controller
         if ($cardStudent !== null && $student?->id !== $cardStudent->id) {
             return response()->json([
                 'result' => 'mismatch',
-                'student' => FaceMatcher::summary($cardStudent),
+                'student' => CheckinResponse::student($cardStudent),
                 'message' => "入校証の持ち主（{$cardStudent->name} さん）の顔と一致しませんでした。",
             ]);
         }
@@ -255,9 +258,9 @@ class MatchController extends Controller
         }
 
         // 2. 生徒は特定できたが、この教室の、いまの授業の受講者ではない
-        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at);
+        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at, showRoom: true);
         if ($notEnrolled !== null) {
-            return response()->json(['result' => 'not_enrolled', 'student' => FaceMatcher::summary($student)] + $notEnrolled);
+            return response()->json(['result' => 'not_enrolled', 'student' => CheckinResponse::student($student)] + $notEnrolled);
         }
 
         // 3. 出席か遅刻を記録する（入校証をかざしてから顔認証をしたら card_face、顔認証だけなら face）
@@ -290,13 +293,12 @@ class MatchController extends Controller
             return [];
         }
 
-        return Student::query()
+        return array_values(Student::query()
             ->whereHas('subjects', fn ($subjects) => $subjects->whereKey(array_values(array_unique($subjectIds))))
             ->whereKeyNot($owner->id)
             ->pluck('id')
             ->map(static fn ($id): int => (int) $id)
-            ->values()
-            ->all();
+            ->all());
     }
 
     // ログイン中のカメラ（教室も読み込む）
@@ -403,8 +405,10 @@ class MatchController extends Controller
     // 1つもなければ、2つ目にその理由を返す
     //   message … 状態の行に出す文
     //   hint    … カメラの上の案内と、受付結果の表に出す文（名前は別に出るので、名前を入れない）
+    //   $showRoom … ほかの教室の名前を教えてよいか。顔で本人と確かめたあと（store）だけ true にする
+    //               入校証だけ（card）で教えると、拾った入校証をかざすだけで、本人がいまどの教室にいるかがわかってしまう
     /** @return array{0: list<LessonSlot>, 1: array{message: string, hint: string}|null} */
-    private function lessonsOf(Student $student, Camera $camera, CarbonImmutable $at): array
+    private function lessonsOf(Student $student, Camera $camera, CarbonImmutable $at, bool $showRoom): array
     {
         $open = array_values(array_filter(
             $this->lessons->forStudent($student, $at->startOfDay()),
@@ -419,8 +423,8 @@ class MatchController extends Controller
             ), null];
         }
 
-        // ほかの教室で授業があるなら、その教室を教える
-        $elsewhere = collect($open)->first(fn (array $lesson) => $lesson['room_ids'] !== []);
+        // ほかの教室で授業があるなら、その教室を教える（顔で本人と確かめたときだけ）
+        $elsewhere = $showRoom ? collect($open)->first(fn (array $lesson) => $lesson['room_ids'] !== []) : null;
         if ($elsewhere !== null) {
             $rooms = Classroom::whereKey($elsewhere['room_ids'])->orderBy('name')->pluck('name')->implode('・');
             $hint = "今の授業（{$elsewhere['period']}限 {$elsewhere['subject']->name}）は、{$rooms}です";

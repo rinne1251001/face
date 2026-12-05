@@ -4,41 +4,87 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\AttendanceMethod;
+use App\Enums\AttendanceStatus;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-// 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）。ApplyManualChanges が作る（書き換え・削除はしない）
-//   before_status / after_status … 出席の状態の値（present など）。null は「記録なし」
-//   student_id / subject_id には外部キーを張っていない（生徒・授業を消しても記録を残すため）
-class AttendanceChange extends Model
+/**
+ * 出席記録（1人の生徒 × 1つの授業 × 1日 × 1時限 で1件。DB の一意制約で二重登録を防ぐ）
+ *
+ * @property int $id
+ * @property int $student_id
+ * @property int $subject_id
+ * @property string $date 'Y-m-d' の文字列のまま扱う（DB の date 型と比べやすいため）
+ * @property int $period
+ * @property AttendanceStatus $status
+ * @property AttendanceMethod $method
+ * @property int|null $match_log_id
+ * @property int|null $teacher_id
+ * @property CarbonImmutable|null $checked_at 打刻が起きた時刻（手動の記録は null）
+ * @property string|null $request_id 端末が送る冪等キー（同じ受付の再送を見分ける）
+ */
+class Attendance extends Model
 {
-    // この表には created_at だけがある（updated_at を書き込もうとしないようにする）
-    public const UPDATED_AT = null;
-
+    /** @var list<string> */
     protected $fillable = [
         'student_id',
         'subject_id',
         'date',
         'period',
-        'before_status',
-        'after_status',
-        'before_method',
+        'status',
+        'method',
+        'match_log_id',
         'teacher_id',
+        'checked_at',
+        'request_id',
     ];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
         return [
+            'status' => AttendanceStatus::class,
+            'method' => AttendanceMethod::class,
             'period' => 'integer',
-            'created_at' => 'immutable_datetime',
+            'checked_at' => 'immutable_datetime',
         ];
     }
 
-    // 変更した教師（教師を削除したときは null）
+    /** @return BelongsTo<Student, $this> */
+    public function student(): BelongsTo
+    {
+        return $this->belongsTo(Student::class);
+    }
+
+    /** @return BelongsTo<Subject, $this> */
+    public function subject(): BelongsTo
+    {
+        return $this->belongsTo(Subject::class);
+    }
+
+    // 手動で登録・変更した教師（顔認証・入校証の記録は null）
     /** @return BelongsTo<Teacher, $this> */
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
+    }
+
+    // 顔認証の照合ログ（手動・入校証のみの記録は null）
+    /** @return BelongsTo<MatchLog, $this> */
+    public function matchLog(): BelongsTo
+    {
+        return $this->belongsTo(MatchLog::class);
+    }
+
+    public function statusLabel(): string
+    {
+        return $this->status->label();
+    }
+
+    public function methodLabel(): string
+    {
+        return $this->method->label();
     }
 }

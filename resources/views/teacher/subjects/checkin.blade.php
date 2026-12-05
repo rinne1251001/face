@@ -107,9 +107,10 @@
         {{-- data-card-url … 入校証をかざしたときの送り先 ／ data-checkin-url … 顔認証の送り先 --}}
         <div id="face-checkin"
              data-card-url="{{ route('teacher.checkin.card', [$subject, 'period' => $period]) }}"
-             data-checkin-url="{{ route('teacher.checkin.store', [$subject, 'period' => $period]) }}">
+             data-checkin-url="{{ route('teacher.checkin.store', [$subject, 'period' => $period]) }}"
+             data-server-time-ms="{{ now()->getTimestampMs() }}">
             <div class="page-header">
-                <h1>{{ $subject->name }}（{{ \App\Models\Subject::DAYS[$today->dayOfWeekIso] }}）{{ $period }}限出席受付（8:30~9:00）</h1>
+                <h1>{{ $subject->name }}（{{ \App\Models\Subject::DAYS[$today->dayOfWeekIso] }}）{{ $period }}限出席受付（{{ $window->opensAt->format('G:i') }}~{{ $window->startsAt->format('G:i') }}）</h1>
                 <div>
                     <a class="btn" href="{{ route('teacher.subjects.attendance', $subject) }}">出席一覧</a>
                 </div>

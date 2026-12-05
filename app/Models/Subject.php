@@ -108,12 +108,14 @@ class Subject extends Model
 
     // 授業の期間（開始日〜終了日）の中の日か
     // 開始日・終了日がまだ登録されていないあいだは、年度の期間を使う（ほかの年度の日に授業が出ないように）
+    // 日付だけで比べる（時刻付きの「今」を渡されても、終了日の当日を期間内にする）
     public function isInTerm(CarbonInterface $date): bool
     {
-        $start = $this->start_date ?? $this->academicYear->start_date;
-        $end = $this->end_date ?? $this->academicYear->end_date;
+        $day = $date->toDateString();
+        $start = ($this->start_date ?? $this->academicYear->start_date)->toDateString();
+        $end = ($this->end_date ?? $this->academicYear->end_date)->toDateString();
 
-        return $date->gte($start) && $date->lte($end);
+        return $start <= $day && $day <= $end;
     }
 
     // ある日の、毎週の時間割（授業がない日は null）

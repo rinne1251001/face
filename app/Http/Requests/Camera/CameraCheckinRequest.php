@@ -6,6 +6,7 @@ namespace App\Http\Requests\Camera;
 
 use App\Models\Camera;
 use App\Models\StudentCard;
+use App\Services\Checkin\CheckinTime;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Str;
@@ -38,7 +39,7 @@ class CameraCheckinRequest extends FormRequest
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
             'embedding' => ['required', 'array'],           // 中身（次元数・数値か）は FaceMatcher::toUnitVector() で確かめる
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
-            'captured_at' => ['nullable', 'date'],          // かざした・写した時刻（ISO 8601。端末の時計をサーバーに合わせたもの）
+            'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT], // かざした・写した時刻（端末の時計をサーバーに合わせたもの）
             'request_id' => ['nullable', 'uuid'],           // 再送を見分けるキー（送られてこなければ requestId() で作る）
         ];
     }
@@ -49,6 +50,7 @@ class CameraCheckinRequest extends FormRequest
         return [
             'model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。',
             'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
+            'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
         ];
     }
 

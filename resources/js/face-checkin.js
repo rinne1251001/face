@@ -90,7 +90,7 @@ const readerUnsupported = CardWatcher.unsupportedReason();
 // カメラの画面では、受付の状態をサーバーのセッションに入れておくので、はじめの状態は data-mode・data-paused から読む
 let running = root.dataset.paused !== '1'; // 受付中か（一時停止中は照合しない）
 let mode = root.dataset.mode ?? 'card_face'; // 受付の方法（card_face／face／card。いちばん上の説明を参照）
-let serverOffsetMs = 0;                      // サーバーの時計 − 端末の時計（ミリ秒）。lessons を聞くたびに更新する
+let serverOffsetMs = initialServerOffsetMs(); // サーバーの時計 − 端末の時計（ミリ秒）。カメラの画面は lessons を聞くたびに更新する
 let lessonsOpen = root.dataset.open !== '0'; // いま受付時間の授業があるか（先生の画面はいつも true。受付時間はサーバーが確かめる）
 let idleNotice = null;                // 受付時間の外に、カメラの上に出す案内（カメラの画面だけ）
 let cameraError = null;               // カメラや顔認証の準備に失敗したときの理由（そのときは入校証のみで受け付ける）
@@ -102,6 +102,19 @@ let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
 // サーバーの時計に合わせた「今」（ISO 8601）。入校証をかざした瞬間・顔を写し終えた瞬間に呼ぶ
 // （送る直前に呼ぶと、顔認証の待ち時間や通信の遅れの分だけ遅い時刻になり、遅刻と判定されることがある）
 const serverNowIso = () => new Date(Date.now() + serverOffsetMs).toISOString();
+
+// 先生の画面：ページを作ったときのサーバー時刻（#face-checkin の data-server-time-ms）から、端末の時計とのずれを決める
+//   サーバーがページを作ったのは「要求を送った時刻」と「返事の最初が届いた時刻」の間なので、その中間と比べる
+//   （lessons の時計合わせと同じ考え方）
+//   使わないとき（0 を返す）：時刻が書かれていない画面（カメラの画面）、測れないブラウザ、
+//   ブラウザのキャッシュから出したページ（書かれているサーバー時刻が古い）
+function initialServerOffsetMs() {
+    const serverMs = Number(root.dataset.serverTimeMs);
+    const [nav] = performance.getEntriesByType?.('navigation') ?? [];
+    if (!(serverMs > 0) || !nav || nav.transferSize === 0 || !(nav.responseStart > 0)) return 0;
+
+    return Math.round(serverMs - (performance.timeOrigin + (nav.requestStart + nav.responseStart) / 2));
+}
 
 // =====================================================================
 // 入校証リーダー

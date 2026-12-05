@@ -1,13 +1,19 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // 入校証をタッチした記録
 class CardRead extends Model
 {
+    use MassPrunable;
+
     public const UPDATED_AT = null; // タッチした時刻（created_at）だけ使う
 
     protected $fillable = ['student_card_id', 'student_id'];
@@ -33,5 +39,12 @@ class CardRead extends Model
         $card = StudentCard::firstOrCreate(['idm' => StudentCard::normalizeIdm($idm)]);
 
         return $card->reads()->create(['student_id' => $card->student_id]);
+    }
+
+    // 消してよいタッチの記録：retention.card_reads_days より古いもの
+    /** @return Builder<static> */
+    public function prunable(): Builder
+    {
+        return static::query()->where('created_at', '<', now()->subDays(config()->integer('school.retention.card_reads_days', 90)));
     }
 }

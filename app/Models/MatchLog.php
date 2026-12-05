@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -11,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 // 顔の照合ログ（照合するたびに1行。created_at だけ使う）
 class MatchLog extends Model
 {
+    use MassPrunable;
+
     public const UPDATED_AT = null;
 
     protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
@@ -63,5 +67,13 @@ class MatchLog extends Model
     public function attendance(): HasOne
     {
         return $this->hasOne(Attendance::class);
+    }
+
+    // 消してよい照合ログ：config/school.php の retention.match_logs_days より古いもの
+    //   出席記録の match_log_id は、外部キーの nullOnDelete で空になる（出席記録そのものは残る）
+    /** @return Builder<static> */
+    public function prunable(): Builder
+    {
+        return static::query()->where('created_at', '<', now()->subDays(config()->integer('school.retention.match_logs_days', 365)));
     }
 }

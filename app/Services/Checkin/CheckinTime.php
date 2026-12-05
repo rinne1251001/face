@@ -12,6 +12,7 @@ use Carbon\CarbonImmutable;
 //   許容範囲は config/school.php の checkin.max_client_lag_seconds / max_client_lead_seconds
 final readonly class CheckinTime
 {
+    public const CLIENT_FORMAT = 'Y-m-d\TH:i:s.v\Z';    // 端末が送る captured_at の形（JS の Date#toISOString()。例：2026-12-07T00:00:00.123Z）
     private int $maxLagSeconds;  // 端末で起きてから届くまでの許容遅延（再送を含む）
     private int $maxLeadSeconds; // 端末の時計が進んでいる許容幅
 

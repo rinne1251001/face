@@ -15,7 +15,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('student_id')->constrained('students')->cascadeOnDelete();
             $table->string('image_path')->nullable();   // storage/app/private からの相対パス
-            $table->json('embedding');                  // 正規化済みの特徴量
+            $table->text('embedding');                  // 正規化済みの特徴量（float32 を暗号化した文字列。App\Casts\EncryptedVector）
             $table->unsignedSmallInteger('dimension');
             $table->string('model_version', 50);
             $table->timestamps();
