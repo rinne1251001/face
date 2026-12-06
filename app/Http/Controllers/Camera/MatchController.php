@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Camera;
 
+use App\Actions\Checkin\FaceMatchStatus;
+use App\Actions\Checkin\MatchFace;
 use App\Actions\Checkin\RecordAttendance;
 use App\Enums\AttendanceMethod;
 use App\Http\Controllers\Controller;
@@ -11,7 +13,6 @@ use App\Http\Requests\Camera\CameraCheckinRequest;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\Classroom;
-use App\Models\MatchLog;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Models\Subject;
@@ -23,13 +24,12 @@ use App\Services\Checkin\ClassroomLessonCache;
 use App\Services\Checkin\LessonSlot;
 use App\Services\CheckinWindow;
 use App\Services\ClassroomLessons;
-use App\Services\Face\FaceIndex;
-use App\Services\Face\LivenessCheck;
-use App\Services\FaceMatcher;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -44,6 +44,7 @@ use Illuminate\View\View;
 //       今の状態はセッションに入れておき、サーバーでも確かめる（画面を書き換えて送られても受け付けない）
 //   出席・遅刻の判定に使う時刻は、1回の受付で1つだけ（CheckinTime が決める $occurred->at）
 //     端末から captured_at（かざした・写した時刻）が届き、到着時刻との差が許容範囲なら、その時刻を使う
+//   なりすまし対策・照合・照合ログは、先生の受付と共通の MatchFace（App\Actions\Checkin）
 class MatchController extends Controller
 {
     // 受付の方法（face-checkin.js と同じ）
@@ -187,7 +188,8 @@ class MatchController extends Controller
     // カメラの画面から特徴量を受け取り、照合して出席を記録する
     // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
     // 入力のチェックは CameraCheckinRequest がする（IDm は大文字の16進数にそろえてある）
-    public function store(CameraCheckinRequest $request, FaceIndex $faceIndex, LivenessCheck $liveness, RecordAttendance $record): JsonResponse
+    // なりすまし対策・照合・照合ログは、先生の受付と同じ MatchFace がする。ここでは「どの授業を記録するか」だけを決める
+    public function store(CameraCheckinRequest $request, MatchFace $matchFace, RecordAttendance $record): JsonResponse
     {
         $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
         $occurred = $this->checkinTime->resolve($request->capturedAt(), $receivedAt);
@@ -216,67 +218,21 @@ class MatchController extends Controller
             }
         }
 
-        // なりすまし対策：写真・スマホの画面・録画ではないか（ブラウザの判定を、サーバーの基準でも確かめる）
-        //   照合はしないが、だれの入校証で試されたかを残すため、照合ログは書く
-        $modelVersion = $request->string('model_version')->toString();
-        $scores = ['real_score' => $request->float('real'), 'live_score' => $request->float('live')];
-        if (! $liveness->passes($scores['real_score'], $scores['live_score'])) {
-            MatchLog::query()->createOrFirst(
-                ['request_id' => $request->requestId()],
-                ['student_id' => $cardStudent?->id, 'accepted' => false, 'spoof' => true,  'model_version' => $modelVersion, 'camera_id' => $camera->id] + $scores,
-            );
-
-            return response()->json([
-                'result' => 'spoof',
-                'student' => $cardStudent !== null ? CheckinResponse::student($cardStudent) : null,
-                'message' => '写真や画面ではなく、本人がカメラの前に立ってください。',
-            ]);
-        }
-
-        // 照合（FaceIndex）
-        //   入校証あり … 持ち主の写真と、この教室で受付中の授業の受講者の写真とだけ比べる（verify）
-        //   入校証なし … 生徒ごとの平均ベクトルで上位5人に絞ってから、その人たちの写真と比べる（identify）
-        //   特徴量の形のチェック（次元数・数値か）は、これまでどおり FaceMatcher::toUnitVector() でする
-        $query = FaceMatcher::toUnitVector($request->input('embedding'));
-        $result = $cardStudent !== null
-            ? $faceIndex->verify($cardStudent, $query, $this->rivalIds($camera, $cardStudent, $occurred->at))
-            : $faceIndex->identify($query);
-
-        // 照合ログ（同じ request_id の再送なら、新しいログは作らずに前のログを使う）
-        //   入校証ありのときは、student_id が入校証の持ち主、second_student_id がいちばん近かった受講者になる
-        $log = MatchLog::query()->createOrFirst(
-            ['request_id' => $request->requestId()],
-            $result->toLogAttributes() + $scores + [
-                'model_version' => $modelVersion,
-                'camera_id' => $camera->id, // カメラの受付（先生の受付なら teacher_id が入る）
-            ],
+        // 1. なりすまし対策 → 照合 → 照合ログ（MatchFace）
+        //    入校証あり … 持ち主の写真と、この教室で受付中の授業の受講者の写真とだけ比べる（verify）
+        //    入校証なし … 生徒ごとの平均ベクトルで上位5人に絞ってから、その人たちの写真と比べる（identify）
+        //    なりすましで断ったときも、だれの入校証で試されたかを残すため、照合ログは書く
+        $match = $matchFace->handle(
+            $request->faceSubmission(),
+            $cardStudent,
+            $cardStudent !== null ? $this->rivalIds($camera, $cardStudent, $occurred->at) : [],
+            ['camera_id' => $camera->id], // カメラの受付（先生の受付なら teacher_id が入る）
         );
-
-        // 一致した生徒（一致しなければ null）
-        //   入校証あり … 持ち主本人（verify は持ち主かどうかだけを判定する）
-        //   入校証なし … いちばん近かった生徒（クラス名を返すので、在籍とクラスも読み込む）
-        $student = match (true) {
-            ! $result->accepted => null,
-            $cardStudent !== null => $cardStudent,
-            default => Student::with('currentEnrollment.schoolClass')->find($result->bestStudentId),
-        };
-
-        // 1. 入校証をかざしたとき：顔が、入校証の持ち主と同じ生徒か（別の生徒の名前は出さない）
-        if ($cardStudent !== null && $student?->id !== $cardStudent->id) {
-            return response()->json([
-                'result' => 'mismatch',
-                'student' => CheckinResponse::student($cardStudent),
-                'message' => "入校証の持ち主（{$cardStudent->name} さん）の顔と一致しませんでした。",
-            ]);
+        // なりすまし・入校証の持ち主と不一致（別の生徒の名前は出さない）・登録済みの生徒と不一致
+        if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
+            return response()->json(CheckinResponse::rejected($match->status, $cardStudent));
         }
-
-        // 1-2. 入校証なしのとき：登録済みの生徒と一致しなかった
-        if ($student === null) {
-            return response()->json([
-                'result' => 'unknown',
-                'message' => '登録されている生徒と一致しませんでした。',
-            ]);
-        }
+        $student = $match->student;
 
         // 2. 生徒は特定できたが、この教室の、いまの授業の受講者ではない
         [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at, showRoom: true);
@@ -291,7 +247,7 @@ class MatchController extends Controller
             $cardStudent !== null ? AttendanceMethod::CardFace : AttendanceMethod::Face,
             $occurred,
             $request->requestId(),
-            $log->id,
+            $match->log->id,
         );
 
         return response()->json(CheckinResponse::from($outcome));
@@ -424,6 +380,9 @@ class MatchController extends Controller
 
     // この教室の、$at の時点で受付時間の授業のうち、この生徒が受けるもの
     // 1つもなければ、2つ目にその理由を返す
+    //   まず、この教室の今日の授業（ClassroomLessonCache）と、SQL 1回で確かめる（lessonsHere()）
+    //   そこで見つからないとき（この教室の受講者ではない・クラス未定の生徒など）だけ、生徒の今日の授業を全部調べる
+    //   （ClassroomLessons::forStudent() は、生徒の授業すべての受講生と在籍を読むので重い。受付のたびには呼ばない）
     //   message … 状態の行に出す文
     //   hint    … カメラの上の案内と、受付結果の表に出す文（名前は別に出るので、名前を入れない）
     //   $showRoom … ほかの教室の名前を教えてよいか。顔で本人と確かめたあと（store）だけ true にする
@@ -431,24 +390,30 @@ class MatchController extends Controller
     /** @return array{0: list<LessonSlot>, 1: array{message: string, hint: string}|null} */
     private function lessonsOf(Student $student, Camera $camera, CarbonImmutable $at, bool $showRoom): array
     {
+        $here = $this->lessonsHere($student, $camera, $at);
+        if ($here !== []) {
+            return [$here, null];
+        }
+
+        // 生徒の今日の授業を全部調べる（ここに来るのは、この教室で記録できる授業が見つからなかったときだけ）
         $open = array_values(array_filter(
             $this->lessons->forStudent($student, $at->startOfDay()),
-            fn (array $lesson) => $lesson['window']->statusAt($at) !== null,
+            static fn (LessonSlot $slot): bool => $slot->window->statusAt($at) !== null,
         ));
-        $here = array_values(array_filter($open, fn (array $lesson) => in_array($camera->classroom_id, $lesson['room_ids'], true)));
+        // キャッシュでは決められなかったが、この教室の授業だった（クラス未定の生徒など）
+        $here = array_values(array_filter(
+            $open,
+            static fn (LessonSlot $slot): bool => in_array($camera->classroom_id, $slot->roomIds, true),
+        ));
         if ($here !== []) {
-            // ClassroomLessons はまだ配列を返すので、ここで LessonSlot に詰め替える
-            return [array_map(
-                fn (array $lesson) => new LessonSlot($lesson['subject'], $lesson['period'], $lesson['window'], $lesson['room_ids']),
-                $here,
-            ), null];
+            return [$here, null];
         }
 
         // ほかの教室で授業があるなら、その教室を教える（顔で本人と確かめたときだけ）
-        $elsewhere = $showRoom ? collect($open)->first(fn (array $lesson) => $lesson['room_ids'] !== []) : null;
+        $elsewhere = $showRoom ? collect($open)->first(static fn (LessonSlot $slot): bool => $slot->roomIds !== []) : null;
         if ($elsewhere !== null) {
-            $rooms = Classroom::whereKey($elsewhere['room_ids'])->orderBy('name')->pluck('name')->implode('・');
-            $hint = "今の授業（{$elsewhere['period']}限 {$elsewhere['subject']->name}）は、{$rooms}です";
+            $rooms = Classroom::whereKey($elsewhere->roomIds)->orderBy('name')->pluck('name')->implode('・');
+            $hint = "今の授業（{$elsewhere->period}限 {$elsewhere->subject->name}）は、{$rooms}です";
 
             return [[], ['message' => "{$student->name} さんの{$hint}。", 'hint' => $hint]];
         }
@@ -456,6 +421,62 @@ class MatchController extends Controller
         $hint = 'この教室の今の授業の受講者ではありません';
 
         return [[], ['message' => "{$student->name} さんは、{$hint}。", 'hint' => $hint]];
+    }
+
+    // この教室で $at に受付時間の授業（ClassroomLessonCache）のうち、この生徒が受けるもの
+    //   この生徒が受講しているか・その授業の年度のクラスを、SQL 1回で調べる
+    //   そのクラスが、この教室でその時限を受けるクラス（room_class_ids）なら、この生徒の授業
+    //   クラス未定の生徒が、クラスのある授業を受けるときなどは、ここでは決めずに空を返す（lessonsOf() が調べ直す）
+    /** @return list<LessonSlot> */
+    private function lessonsHere(Student $student, Camera $camera, CarbonImmutable $at): array
+    {
+        $today = $at->startOfDay();
+        $open = array_values(array_filter(
+            $this->roomLessons->forClassroom($camera->classroom_id, $today),
+            static fn (array $lesson): bool => CheckinWindow::for($today, $lesson['period'])->statusAt($at) !== null,
+        ));
+        if ($open === []) {
+            return [];
+        }
+
+        // この生徒が受講している授業 => その授業の年度のクラス（クラス未定なら null）
+        $classBySubject = DB::table('student_subject')
+            ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
+            ->leftJoin('enrollments', static fn (JoinClause $join): JoinClause => $join
+                ->on('enrollments.student_id', '=', 'student_subject.student_id')
+                ->on('enrollments.academic_year_id', '=', 'subjects.academic_year_id'))
+            ->where('student_subject.student_id', $student->id)
+            ->whereIn('student_subject.subject_id', array_values(array_unique(array_column($open, 'subject_id'))))
+            ->pluck('enrollments.school_class_id', 'student_subject.subject_id');
+
+        $mine = array_values(array_filter($open, static function (array $lesson) use ($classBySubject): bool {
+            if (! $classBySubject->has($lesson['subject_id'])) {
+                return false; // この授業を受講していない
+            }
+            $classId = $classBySubject->get($lesson['subject_id']);
+
+            return in_array($classId === null ? null : (int) $classId, $lesson['room_class_ids'], true);
+        }));
+        if ($mine === []) {
+            return [];
+        }
+
+        $subjects = Subject::query()->whereKey(array_column($mine, 'subject_id'))->get()->keyBy('id');
+        $slots = [];
+        foreach ($mine as $lesson) {
+            $subject = $subjects->get($lesson['subject_id']);
+            if ($subject !== null) { // キャッシュを作ったあとに削除された授業は飛ばす
+                $slots[] = new LessonSlot(
+                    $subject,
+                    $lesson['period'],
+                    CheckinWindow::for($today, $lesson['period']),
+                    [$camera->classroom_id],
+                    $lesson['room_class_ids'],
+                );
+            }
+        }
+
+        return $slots;
     }
 
     // 記録済みの出席（授業と、その出席記録の組）

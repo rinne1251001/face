@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
@@ -10,7 +12,6 @@ use App\Models\Student;
 use App\Models\StudentCard;
 use App\Models\Teacher;
 use App\Services\Face\FaceIndexVersion;
-use App\Services\FaceMatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -75,7 +76,7 @@ class AcademicYearController extends Controller
     }
 
     // 年度更新の登録（途中で1つでも失敗したら、何も登録しない）
-    public function store(Request $request, FaceMatcher $matcher, FaceIndexVersion $faceVersion): RedirectResponse
+    public function store(Request $request, FaceIndexVersion $faceVersion): RedirectResponse
     {
         $from = AcademicYear::newest();
         $targets = $this->promotionTargets($from);
@@ -126,10 +127,13 @@ class AcademicYearController extends Controller
             foreach (array_chunk($next, 500) as $chunk) { // 人数が多くても1回のSQLが長くなりすぎないように分ける
                 Enrollment::query()->insert($chunk);
             }
-            // 卒業・退学した生徒は、顔照合の対象から外す（記録は残す。生徒の画面でいつでも戻せる）
+            // 卒業・退学した生徒は、顔照合の対象から外す（記録は残す。生徒の画面で戻せる）
+            //   外した日時（deactivated_at）も入れる。顔写真と特徴量は、config/school.php の
+            //   retention.face_samples_days_after_leave 日たつと消える（FaceSample::prunable()）
+            //   update() では Student::booted() を通らないので、ここで入れる。もともと外れている生徒の日時は変えない
             // その生徒の入校証も、使用停止にする（入校証そのものや、タッチの記録は消さない）
             foreach (array_chunk($leaving, 500) as $chunk) {
-                Student::query()->whereKey($chunk)->update(['is_active' => false]);
+                Student::query()->whereKey($chunk)->where('is_active', true)->update(['is_active' => false, 'deactivated_at' => $now]);
                 StudentCard::query()->whereIn('student_id', $chunk)->update(['is_active' => false]);
             }
             if ($leaving !== []) {
@@ -150,8 +154,6 @@ class AcademicYearController extends Controller
 
             return [$year, $disabled];
         });
-
-        $matcher->flush(); // 照合の対象が変わったので、照合用のキャッシュを作り直す
 
         return redirect()
             ->route('admin.years.index', ['year' => $year->year])

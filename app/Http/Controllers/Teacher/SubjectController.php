@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Teacher;
 use App\Http\Controllers\Controller;
 use App\Models\Student;
 use App\Models\Subject;
+use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
@@ -62,7 +63,7 @@ class SubjectController extends Controller
             'end' => $end,
             'lessonsTotal' => $lessonsTotal,
             'lessonsSoFar' => $lessonsSoFar,
-            'lessonsHeld' => $records->map(fn (array $record) => "{$record['date']}-{$record['period']}")->unique()->count(), // 出欠を取ったコマ
+            'lessonsHeld' => $records->map(fn (AttendanceRecord $record) => "{$record->date}-{$record->period}")->unique()->count(), // 出欠を取ったコマ
             'summary' => $summary, // present・late・excused・absent（のべ人数）と rate（%。数えるコマがなければ null）
             'checkinPeriod' => $checkinPeriod, // 今日この授業がなければ null
         ]);

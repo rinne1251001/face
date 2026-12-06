@@ -8,7 +8,8 @@ use App\Http\Controllers\Controller;
 use App\Models\FaceSample;
 use App\Models\MatchLog;
 use App\Models\Student;
-use App\Services\FaceMatcher;
+use App\Services\Face\FaceQuality;
+use App\Services\Face\FaceVector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,7 +24,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 // 顔写真（サンプルデータ）の登録・画像の表示・削除（管理者のみ）
 class FaceSampleController extends Controller
 {
-    public function __construct(private FaceMatcher $matcher) {}
+    public function __construct(private FaceQuality $quality) {}
 
     // 顔写真の一覧（生徒ごとに、顔写真・登録品質・特徴量・照合の成功率）。20人ずつ
     //   照合の対象（停止中でない）生徒を先に、学籍番号の順
@@ -49,8 +50,8 @@ class FaceSampleController extends Controller
 
         return view('admin.faces.index', [
             'students' => $students,
-            // 生徒ID => 登録品質（FaceMatcher の quality() を参照）
-            'qualities' => $students->mapWithKeys(fn (Student $student) => [$student->id => $this->matcher->quality($student->faceSamples)])->all(),
+            // 生徒ID => 登録品質（FaceQuality::of() を参照）
+            'qualities' => $students->mapWithKeys(fn (Student $student) => [$student->id => $this->quality->of($student->faceSamples)])->all(),
             // 生徒ID => ['total' => 照合の回数, 'accepted' => 本人と認められた回数]
             'matchCounts' => $logs->map(fn ($row) => ['total' => (int) $row->total, 'accepted' => (int) $row->accepted])->all(),
             'modelVersion' => config('face.model_version'),
@@ -151,7 +152,7 @@ class FaceSampleController extends Controller
         $prepared = [];
         foreach ($data['samples'] as $i => $sample) {
             $prepared[] = [
-                'vector' => FaceMatcher::toUnitVector($sample['embedding'], "samples.$i.embedding"),
+                'vector' => FaceVector::normalize($sample['embedding'], "samples.$i.embedding"),
                 'jpeg' => $this->decodeJpeg($sample['image'], "samples.$i.image"),
             ];
         }
@@ -176,8 +177,7 @@ class FaceSampleController extends Controller
             Storage::disk('local')->delete($paths); // DB保存に失敗したら画像も消す
             throw $e;
         }
-
-        $this->matcher->flush();
+        // 照合の索引（FaceIndex）は、FaceSample の observer が版を上げるので、ここで消すものはない
 
         return response()->json([
             'saved' => count($prepared),
@@ -201,8 +201,7 @@ class FaceSampleController extends Controller
         if ($faceSample->image_path) {
             Storage::disk('local')->delete($faceSample->image_path);
         }
-        $faceSample->delete();
-        $this->matcher->flush();
+        $faceSample->delete(); // 照合の索引（FaceIndex）は、observer が版を上げる
 
         return back()->with('status', '顔写真を1枚削除しました。');
     }

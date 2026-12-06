@@ -34,8 +34,21 @@ return [
     // 記録を残す日数（これより古い記録は、毎日 3:10 に消す。routes/console.php の model:prune）
     //   match_logs … 顔認証の照合ログ（出席記録からのつながりは消えるが、出席記録そのものは残る）
     //   card_reads … 入校証をタッチした記録（だれが・いつ。居場所の記録になるので短めにする）
+    //   face_samples_days_after_leave … 照合の対象から外した（卒業・退学・停止）生徒の顔写真と特徴量を、外してから何日残すか
+    //                                    （students.deactivated_at から数える。停止のあと戻すなら、この日数のうちに戻す。過ぎたら登録し直し）
     'retention' => [
         'match_logs_days' => 365,
         'card_reads_days' => 90,
+        'face_samples_days_after_leave' => 90,
+    ],
+
+    // 回数制限：1分あたりの回数（App\Providers\AppServiceProvider の RateLimiter::for() で使う）
+    'rate_limits' => [
+        'login' => 5,            // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師で共通）
+        'password' => 5,         // パスワード変更：教師ごと
+        'checkin' => 120,        // 先生の受付：教師ごと
+        'camera_checkin' => 120, // 教室のカメラの受付：カメラごと
+        'face_match' => 60,      // 照合テスト：管理者ごと
+        'card_match' => 120,     // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
     ],
 ];

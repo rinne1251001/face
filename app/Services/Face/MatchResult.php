@@ -6,12 +6,16 @@ namespace App\Services\Face;
 
 final readonly class MatchResult
 {
+    /**
+     * @param  list<array{student_id: int, similarity: float}>  $candidates  近かった順の候補（identify() のときだけ。照合テストの画面に出す）
+     */
     public function __construct(
         public bool $accepted,
         public ?int $bestStudentId,
         public ?int $secondStudentId,
         public ?float $similarity,
         public ?float $margin,
+        public array $candidates = [],
     ) {}
 
     /** @return array{student_id: int|null, second_student_id: int|null, similarity: float|null, margin: float|null, accepted: bool} */

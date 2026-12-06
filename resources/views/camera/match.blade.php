@@ -258,7 +258,7 @@
             </div>
             <p class="input-error" id="unlockError"></p>
             <div class="button-group">
-                <button type="button" class="btn-action" id="unlockCancel">キャンセル</button>
+                <button type="button" class="btn-white" id="unlockCancel">キャンセル</button>
                 <button class="btn" id="unlockSubmit">OK</button>
             </div>
         </form>

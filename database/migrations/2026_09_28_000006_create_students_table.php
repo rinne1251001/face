@@ -15,7 +15,13 @@ return new class extends Migration
             $table->string('furigana', 300);
             $table->string('student_number', 20)->unique();     //学籍番号
             $table->boolean('is_active')->default(true); // false なら照合対象外
+            // 照合の対象から外した日時（卒業・退学・停止。対象のあいだは null）
+            // 顔写真と特徴量の保持期間を数える起点にする（FaceSample::prunable()。Student::booted() が自動で入れる）
+            $table->timestamp('deactivated_at')->nullable();
             $table->timestamps();
+
+            // 保持期限を過ぎた顔写真を探すときに使う（FaceSample::prunable()）
+            $table->index(['is_active', 'deactivated_at']);
         });
 
         // 在籍（1人の生徒 × 1つの年度 で1件。その年度の学科・学年・クラス・出席番号）

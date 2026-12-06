@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AttendanceStatus;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\SchoolClass;
@@ -22,8 +23,8 @@ use Illuminate\Support\Collection;
 //     受けるはずの生徒 ＝ 授業の受講生（クラスの授業変更で、そのコマを受けないクラスの生徒は除く。クラス未定の生徒は含める）
 //   ・出席率 ＝（出席 ＋ 遅刻）÷（コマ数 − 公欠）。公欠は、出席にも欠席にも数えない
 //
-// 1件の「出欠」は、1人 × 1授業 × 1日 × 1時限。配列で持つ：
-//   ['student_id' => 1, 'subject_id' => 2, 'date' => '2026-10-05', 'month' => '2026-10', 'weekday' => 1, 'period' => 1, 'status' => 'present']
+// 1件の「出欠」は、1人 × 1授業 × 1日 × 1時限。AttendanceRecord で持つ：
+//   new AttendanceRecord(student_id: 1, subject_id: 2, date: '2026-10-05', month: '2026-10', weekday: 1, period: 1, status: AttendanceStatus::Present)
 class AttendanceStats
 {
     // 目立たせる基準：出席率がこれより低い（%）
@@ -32,7 +33,7 @@ class AttendanceStats
     // 目立たせる基準：前の月よりこれ以上下がった（ポイント）
     public const DROP = 10;
 
-    /** @var array<int, Collection<int, array<string, mixed>>> 授業ID => その授業の出欠（同じ画面の中で何度も計算しないように覚えておく） */
+    /** @var array<int, Collection<int, AttendanceRecord>> 授業ID => その授業の出欠（同じ画面の中で何度も計算しないように覚えておく） */
     private array $cache = [];
 
     public function __construct(private SchoolCalendar $calendar) {}
@@ -40,14 +41,14 @@ class AttendanceStats
     // ---------- 出欠を集める ----------
 
     // ある授業の出欠（その授業の年度の初めから、今日まで）
-    /** @return Collection<int, array<string, mixed>> */
+    /** @return Collection<int, AttendanceRecord> */
     public function forSubject(Subject $subject): Collection
     {
         return $this->cache[$subject->id] ??= $this->build($subject);
     }
 
     // あるクラスの生徒の出欠（そのクラスの年度の、すべての授業）
-    /** @return Collection<int, array<string, mixed>> */
+    /** @return Collection<int, AttendanceRecord> */
     public function forClass(SchoolClass $class): Collection
     {
         $studentIds = $class->enrollments()->pluck('student_id')->all();
@@ -62,7 +63,7 @@ class AttendanceStats
     }
 
     // ある生徒の出欠（その年度の、受けているすべての授業）
-    /** @return Collection<int, array<string, mixed>> */
+    /** @return Collection<int, AttendanceRecord> */
     public function forStudent(Student $student, AcademicYear $year): Collection
     {
         $subjects = $student->subjects()->where('subjects.academic_year_id', $year->id)->get();
@@ -73,7 +74,7 @@ class AttendanceStats
     // いくつかの授業の出欠をまとめたもの
     /**
      * @param  iterable<Subject>  $subjects
-     * @return Collection<int, array<string, mixed>>
+     * @return Collection<int, AttendanceRecord>
      */
     public function forSubjects(iterable $subjects): Collection
     {
@@ -86,7 +87,7 @@ class AttendanceStats
     }
 
     // 1つの授業の出欠を組み立てる
-    /** @return Collection<int, array<string, mixed>> */
+    /** @return Collection<int, AttendanceRecord> */
     private function build(Subject $subject): Collection
     {
         $year = $subject->academicYear;
@@ -107,13 +108,13 @@ class AttendanceStats
             ->get(['student_id', 'date', 'period', 'status'])
             ->groupBy(fn (Attendance $attendance) => $attendance->date.'|'.$attendance->period);
 
-        /** @var list<array<string, mixed>> $records 出欠の一覧（1件の形は、このファイルの上の説明のとおり） */
+        /** @var list<AttendanceRecord> $records 出欠の一覧 */
         $records = [];
         foreach ($lessons as $key => $rows) {
             [$day, $period] = explode('|', (string) $key);
             $date = Carbon::parse($day);
             $period = (int) $period;
-            $statuses = $rows->pluck('status', 'student_id'); // 生徒ID => 記録された状態
+            $statuses = $rows->pluck('status', 'student_id'); // 生徒ID => 記録された状態（AttendanceStatus）
 
             // 受けるはずの生徒 ＋ 記録がある生徒（受けるはずでなくても、記録があれば数える）
             // 受付がまだ終わっていないコマは、記録がある生徒だけ（まだ顔認証をしていない生徒を欠席にしない）
@@ -126,15 +127,16 @@ class AttendanceStats
                 ->unique();
 
             foreach ($studentIds as $studentId) {
-                $records[] = [
-                    'student_id' => $studentId,
-                    'subject_id' => $subject->id,
-                    'date' => $date->toDateString(),
-                    'month' => $date->format('Y-m'),
-                    'weekday' => $date->dayOfWeekIso, // 1=月 … 7=日
-                    'period' => $period,
-                    'status' => $statuses->get($studentId, 'absent'), // 記録がなければ欠席
-                ];
+                $status = $statuses->get($studentId);
+                $records[] = new AttendanceRecord(
+                    student_id: $studentId,
+                    subject_id: $subject->id,
+                    date: $date->toDateString(),
+                    month: $date->format('Y-m'),
+                    weekday: $date->dayOfWeekIso, // 1=月 … 7=日
+                    period: $period,
+                    status: $status instanceof AttendanceStatus ? $status : AttendanceStatus::Absent, // 記録がなければ欠席
+                );
             }
         }
 
@@ -165,8 +167,9 @@ class AttendanceStats
     // ---------- 数える ----------
 
     // 出席・遅刻・公欠・欠席の数と、出席率（%。数えるコマがなければ null）
+    //   countBy('status') は enum を値（'present' など）にして数える
     /**
-     * @param  Collection<int, array<string, mixed>>  $records
+     * @param  Collection<int, AttendanceRecord>  $records
      * @return array{present: int, late: int, excused: int, absent: int, total: int, rate: int|null}
      */
     public static function summarize(Collection $records): array
@@ -189,7 +192,7 @@ class AttendanceStats
     }
 
     // 出席率だけ（%。数えるコマがなければ null）
-    /** @param  Collection<int, array<string, mixed>>  $records */
+    /** @param  Collection<int, AttendanceRecord>  $records */
     public static function rate(Collection $records): ?int
     {
         return self::summarize($records)['rate'];
@@ -197,7 +200,7 @@ class AttendanceStats
 
     // 項目ごとの出席率（例：'month' なら ['2026-09' => 57, '2026-10' => 33]）
     /**
-     * @param  Collection<int, array<string, mixed>>  $records
+     * @param  Collection<int, AttendanceRecord>  $records
      * @return array<int|string, int|null>
      */
     public static function ratesBy(Collection $records, string $field): array
@@ -218,7 +221,7 @@ class AttendanceStats
     // 表の1行分：全体と、指定した月ごとの出席率（目立たせるかどうかも付ける）
     // 戻り値：['overall' => ['rate' => 64, 'warning' => true], 'months' => ['2026-11' => ['rate' => 100, 'warning' => false], ...]]
     /**
-     * @param  Collection<int, array<string, mixed>>  $records
+     * @param  Collection<int, AttendanceRecord>  $records
      * @param  array<string, string>  $months  月 => 画面の表示（monthsSoFar() の戻り値）
      * @return array{overall: array{rate: int|null, warning: bool}, months: array<string, array{rate: int|null, warning: bool}>}
      */
@@ -275,7 +278,7 @@ class AttendanceStats
 
     // 折れ線グラフの点（月の順）。記録がない月は rate が null（点を打たない）
     /**
-     * @param  Collection<int, array<string, mixed>>  $records
+     * @param  Collection<int, AttendanceRecord>  $records
      * @param  array<string, string>  $months  yearMonths() の戻り値
      * @return list<array{label: string, rate: int|null}>
      */

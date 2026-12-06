@@ -6,6 +6,7 @@ use App\Models\AcademicYear;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
+use App\Services\Checkin\LessonSlot;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
@@ -18,11 +19,13 @@ use Illuminate\Support\Collection;
 //   3. 変則授業・授業変更で、その日の時間割にない時限なら、この授業のほかの曜日の行（1・2と同じ順）
 //   4. それもなければ、クラスのホームルームの教室
 //
-// 授業1つ分は配列で表す：['subject' => 授業, 'period' => 時限, 'window' => 受付時間]
+// 授業1コマ分は LessonSlot で表す（授業・時限・受付時間・教室）
 class ClassroomLessons
 {
     // ある日に、ある教室で行う授業（時限の順）
-    /** @return list<array{subject: Subject, period: int, window: CheckinWindow}> */
+    //   roomIds … その時限の教室（クラスごとに違う教室をすべて）
+    //   roomClassIds … そのうち、この教室で受けるクラス（クラスの受講生がいない授業は [null]）
+    /** @return list<LessonSlot> */
     public function in(int $classroomId, CarbonInterface $date): array
     {
         $year = AcademicYear::containing($date);
@@ -44,25 +47,36 @@ class ClassroomLessons
         foreach ($subjects as $subject) {
             foreach ($subject->periodsOn($date) as $period) {
                 // この時限に受けるクラスの教室を、ぜんぶ集める（クラスの受講生がいない授業は「クラスなし」で探す）
-                $classIds = $subject->classIdsOn($date, $period) ?: [null];
-                $roomIds = array_merge(...array_map(
-                    fn (?int $classId) => $this->roomIds($subject, $date, $period, $classId, $homerooms),
-                    $classIds,
-                ));
-                if (in_array($classroomId, $roomIds, true)) {
-                    $lessons[] = ['subject' => $subject, 'period' => $period, 'window' => CheckinWindow::for($date, $period)];
+                $roomIds = [];
+                $roomClassIds = []; // この教室で受けるクラス
+                foreach ($subject->classIdsOn($date, $period) ?: [null] as $classId) {
+                    $rooms = $this->roomIds($subject, $date, $period, $classId, $homerooms);
+                    $roomIds = array_merge($roomIds, $rooms);
+                    if (in_array($classroomId, $rooms, true)) {
+                        $roomClassIds[] = $classId;
+                    }
+                }
+                if ($roomClassIds !== []) {
+                    $lessons[] = new LessonSlot(
+                        $subject,
+                        $period,
+                        CheckinWindow::for($date, $period),
+                        array_values(array_unique($roomIds)),
+                        $roomClassIds,
+                    );
                 }
             }
         }
 
-        usort($lessons, fn (array $a, array $b) => $a['period'] <=> $b['period']);
+        usort($lessons, static fn (LessonSlot $a, LessonSlot $b): int => $a->period <=> $b->period);
 
         return $lessons;
     }
 
     // ある日の、ある生徒の授業と、その教室（時限の順）
     //   クラスの授業変更で、この時限にこの授業を受けないクラスの生徒なら、その時限は入れない
-    /** @return list<array{subject: Subject, period: int, window: CheckinWindow, room_ids: list<int>}> */
+    //   生徒の授業の受講生と在籍をすべて読み込むので重い。教室のカメラは、ClassroomLessonCache で決められないときだけ呼ぶ
+    /** @return list<LessonSlot> */
     public function forStudent(Student $student, CarbonInterface $date): array
     {
         $year = AcademicYear::containing($date);
@@ -92,16 +106,16 @@ class ClassroomLessons
                     continue;
                 }
 
-                $lessons[] = [
-                    'subject' => $subject,
-                    'period' => $period,
-                    'window' => CheckinWindow::for($date, $period),
-                    'room_ids' => $this->roomIds($subject, $date, $period, $classId, $homerooms),
-                ];
+                $lessons[] = new LessonSlot(
+                    $subject,
+                    $period,
+                    CheckinWindow::for($date, $period),
+                    $this->roomIds($subject, $date, $period, $classId, $homerooms),
+                );
             }
         }
 
-        usort($lessons, fn (array $a, array $b) => $a['period'] <=> $b['period']);
+        usort($lessons, static fn (LessonSlot $a, LessonSlot $b): int => $a->period <=> $b->period);
 
         return $lessons;
     }

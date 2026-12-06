@@ -9,8 +9,10 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\View\View;
 
 // 受け持ちクラス・担当授業の分析（出席率）
@@ -144,7 +146,7 @@ class AnalysisController extends Controller
 
     // 時限ごとの表：時限 => 表の1行分（記録がある時限だけ、時限の順）
     /**
-     * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $records
+     * @param  Collection<int, AttendanceRecord>  $records
      * @param  array<string, string>  $months
      * @return array<int, array{overall: array{rate: int|null, warning: bool}, months: array<string, array{rate: int|null, warning: bool}>}>
      */

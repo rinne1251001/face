@@ -34,7 +34,8 @@ const kiosk = 'kiosk' in root.dataset; // 教室に置いたカメラの画面�
 
 const FRAMES_PER_MATCH = 3;  // 平均に使うフレーム数
 const RESULT_HOLD = 2500;    // 結果を表示しておく時間（ミリ秒）。この間は次の照合をしない
-const SAME_PERSON = 10000;   // 同じ人の「記録済み」を記録欄に何度も出さないための時間（ミリ秒）
+const SAME_PERSON = 10000;   // 同じ人の「記録済み」を記録欄に何度も出さない時間（ミリ秒）。顔認証のみの受付では、この間は同じ顔を送り直さない
+const SAME_FACE = 0.9;       // 顔認証のみの受付で、直前に記録した顔と「同じ人」とみなす類似度（コサイン類似度。照合のしきい値より高くする）
 const FACE_WAIT = 15000;     // 入校証をかざしてから、顔認証が終わるのを待つ時間（ミリ秒）
 const FACE_TRIES = 3;        // 顔が一致しなかったときに、やり直せる回数
 const LOG_KEEP = 180000;     // カメラの画面で、受付の結果を表に出しておく時間（ミリ秒。3分）
@@ -100,6 +101,7 @@ let touchedIdm = null;                // かざされた入校証の IDm（ま�
 let touchedAt = null;                 // その入校証がかざされた時刻（サーバーの時計に合わせた ISO 8601）
 let currentIdm = null;                // いま処理している入校証の IDm
 let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
+let lastFace = null;                  // 顔認証のみの受付で、最後に記録した（記録済みだった）顔 { embedding, label, until }
 
 // サーバーの時計に合わせた「今」（ISO 8601）。入校証をかざした瞬間・顔を写し終えた瞬間に呼ぶ
 // （送る直前に呼ぶと、顔認証の待ち時間や通信の遅れの分だけ遅い時刻になり、遅刻と判定されることがある）
@@ -173,6 +175,19 @@ async function collectFrames() {
         }
     }
     return collected;
+}
+
+// 2つの特徴量のコサイン類似度（向きの近さ。1 に近いほど同じ顔）
+function cosine(a, b) {
+    let dot = 0;
+    let na = 0;
+    let nb = 0;
+    for (let i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        na += a[i] * a[i];
+        nb += b[i] * b[i];
+    }
+    return na > 0 && nb > 0 ? dot / Math.sqrt(na * nb) : 0;
 }
 
 // 集めたフレームを、サーバーに送る形にする
@@ -429,13 +444,30 @@ async function faceRound() {
     const collected = await collectFrames();
     if (collected.length < FRAMES_PER_MATCH) return;
     const capturedAt = serverNowIso(); // 顔を写し終えた瞬間の時刻
+    const sample = toSample(collected);
+
+    // 直前に記録した（記録済みだった）生徒がまだ写っているなら、SAME_PERSON の間は送らない
+    // （カメラの前に立ち続けても、照合と照合ログを数秒ごとに増やさない。枠の表示だけ続ける）
+    if (lastFace && Date.now() < lastFace.until && cosine(sample.embedding, lastFace.embedding) >= SAME_FACE) {
+        showLabel(lastFace.label, true, RESULT_HOLD);
+        await watch(RESULT_HOLD);
+        return;
+    }
 
     setStatus('照合しています…');
-    const r = await postCheckin(toSample(collected), null, capturedAt);
+    const r = await postCheckin(sample, null, capturedAt);
     const view = RESULT_VIEW[r.result] ?? RESULT_VIEW.unknown;
     // 照合した顔の枠に結果を表示する（fillText は HTML ではないのでエスケープ不要）
     showLabel(view.label(r.student ?? {}, r), view.ok, RESULT_HOLD);
     report(r);
+    // 記録した・記録済みなら、この顔を SAME_PERSON の間だけ覚えておく
+    if (['recorded', 'already'].includes(r.result) && r.student) {
+        lastFace = {
+            embedding: sample.embedding,
+            label: RESULT_VIEW.already.label(r.student),
+            until: Date.now() + SAME_PERSON,
+        };
+    }
     await watch(RESULT_HOLD);
 }
 

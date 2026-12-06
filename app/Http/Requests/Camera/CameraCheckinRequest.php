@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Camera;
 
+use App\Actions\Checkin\FaceSubmission;
 use App\Models\Camera;
 use App\Models\StudentCard;
 use App\Services\Checkin\CheckinTime;
@@ -37,7 +38,7 @@ class CameraCheckinRequest extends FormRequest
     {
         return [
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
-            'embedding' => ['required', 'array'],           // 中身（次元数・数値か）は FaceMatcher::toUnitVector() で確かめる
+            'embedding' => ['required', 'array'],           // 中身（次元数・数値か）は FaceVector::normalize() で確かめる
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT], // かざした・写した時刻（端末の時計をサーバーに合わせたもの）
             'request_id' => ['nullable', 'uuid'],           // 再送を見分けるキー（送られてこなければ requestId() で作る）
@@ -80,5 +81,17 @@ class CameraCheckinRequest extends FormRequest
         }
 
         return $camera;
+    }
+
+    // 顔認証の値をまとめて渡す（MatchFace が使う）
+    public function faceSubmission(): FaceSubmission
+    {
+        return new FaceSubmission(
+            embedding: $this->input('embedding'),
+            real: $this->float('real'),
+            live: $this->float('live'),
+            modelVersion: $this->string('model_version')->toString(),
+            requestId: $this->requestId(),
+        );
     }
 }

@@ -26,7 +26,7 @@
             --color-main: #FDBA2E;
             --color-accent: #F77251;
         }
-[data-theme="in"] {
+        [data-theme="in"] {
             --color-bg: #92c5ef;
             --color-font: #c257dc;
             --color-main: #c8ef52;
@@ -175,7 +175,7 @@
                 $embedding = [3, 4, ...array_fill(0, 62, 0.1)];
                 $hasError = false;
                 try {
-                    $unitVector = \App\Services\FaceMatcher::toUnitVector($embedding);
+                    $unitVector = \App\Services\Face\FaceVector::normalize($embedding);
                     $sos = 0.0;
                     foreach ($unitVector as $val) {
                         $sos += $val * $val;

@@ -14,11 +14,25 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[ObservedBy([FaceIndexObserver::class])]
 class Student extends Model
 {
+    // deactivated_at は入れない（is_active を変えたときに booted() が自動で入れる。画面からは受け取らない）
     protected $fillable = ['name', 'furigana', 'student_number', 'is_active'];
 
+    /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['is_active' => 'boolean'];
+        return ['is_active' => 'boolean', 'deactivated_at' => 'immutable_datetime'];
+    }
+
+    // 照合の対象から外した日時（deactivated_at）を記録する。対象に戻したら空にする
+    //   顔写真と特徴量は、この日時から config/school.php の retention.face_samples_days_after_leave 日たつと消える（FaceSample::prunable()）
+    //   query()->update() で is_active を変えるときは、ここを通らないので deactivated_at も一緒に入れる（AcademicYearController）
+    protected static function booted(): void
+    {
+        static::saving(static function (Student $student): void {
+            if ($student->isDirty('is_active')) {
+                $student->deactivated_at = $student->is_active ? null : now()->toImmutable();
+            }
+        });
     }
 
     // 受講する授業（1つ以上）

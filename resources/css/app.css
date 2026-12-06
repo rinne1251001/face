@@ -34,12 +34,6 @@ body.menu-open {
     overflow: hidden;
 }
 
-button:focus-visible,
-a:focus-visible,
-input:focus-visible {
-    outline: 3px solid var(--color-accent);
-}
-
 a {
     color: var(--color-main);
 }
@@ -361,9 +355,8 @@ button {
     margin: 0;
 }
 
-.btn {
-    background: var(--color-main);
-    color: var(--color-bg);
+.btn,
+.btn-white {
     padding: 8px 16px;
     border-radius: 6px;
     text-decoration: none;
@@ -371,9 +364,20 @@ button {
     font-weight: bold;
     cursor: pointer;
 }
-
+.btn {
+    background: var(--color-main);
+    color: var(--color-bg);
+}
 .btn:hover {
     background: var(--color-accent);
+}
+.btn-white {
+    background: var(--color-bg);
+    color: var(--color-main);
+    border: 1px solid currentColor;
+}
+.btn-white:hover {
+    color: var(--color-accent);
 }
 
 .btn-action {

@@ -11,7 +11,7 @@ use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
-use App\Services\FaceMatcher;
+use App\Services\Face\FaceQuality;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,7 +32,7 @@ class StudentController extends Controller
     use SortsList, UsesAcademicYear;
 
     // 顔写真での絞り込み（URL の ?faces= の値 => 選択肢の名前）
-    //   good・fair・poor は登録品質（顔写真の一覧と同じ判定。FaceMatcher の quality()）
+    //   good・fair・poor は登録品質（顔写真の一覧と同じ判定。FaceQuality::of()）
     private const FACE_FILTERS = [
         'registered' => '登録済',
         'unregistered' => '未登録',
@@ -41,7 +41,7 @@ class StudentController extends Controller
         'poor' => '要再登録',
     ];
 
-    public function __construct(private FaceMatcher $matcher) {}
+    public function __construct(private FaceQuality $faceQuality) {}
 
     // 一覧：選んだ年度に在籍している生徒だけを出す（卒業生は、過去の年度を選ぶと見える）
     // 検索・学科・学年・クラス・顔写真での絞り込み・並び替え
@@ -133,14 +133,14 @@ class StudentController extends Controller
 
     // 顔写真の登録品質（good・fair・poor）で絞り込む
     //   登録品質は、写真どうしの似ている度合いを PHP で計算して決める（顔写真の一覧と同じ判定）ので、SQL だけでは絞り込めない
-    //   そこで、ほかの条件で絞り込んだ生徒の登録品質を FaceMatcher に聞いて（結果は写真が変わるまでキャッシュされる）、
+    //   そこで、ほかの条件で絞り込んだ生徒の登録品質を FaceQuality に聞いて（結果は写真が変わるまでキャッシュされる）、
     //   当てはまった生徒の ID で絞り込む（並び替え・ページ送りは、そのあとにふつうにできる）
     /** @param  Builder<Student>  $query */
     private function whereFaceQuality(Builder $query, string $level): void
     {
         // 生徒ID => good／fair／poor（今のモデルの写真が2枚以上ある生徒だけ）
         // select で生徒の ID だけにする（withCount の写真の枚数の列などは付けない）
-        $levels = $this->matcher->qualityLevels((clone $query)->select('students.id'));
+        $levels = $this->faceQuality->levels((clone $query)->select('students.id'));
 
         $query->whereIn('students.id', array_keys($levels, $level, true)); // 1人もいなければ、0件になる
     }
@@ -383,7 +383,7 @@ class StudentController extends Controller
             $enrollment->update($enrollmentData);
             $this->syncSubjects($student, $year, $subjectIds);
         });
-        $this->matcher->flush(); // 照合の対象（有効/停止）が変わることがあるため
+        // 照合の対象（有効/停止）が変わったときは、Student の observer が照合の索引（FaceIndex）の版を上げる
 
         return redirect()->route('admin.students.edit', [$student, 'year' => $year->year])->with('status', '保存しました。');
     }
@@ -402,9 +402,13 @@ class StudentController extends Controller
                 .'の記録があるため、削除できません。照合から外すだけなら「照合の対象にする」のチェックを外してください。');
         }
 
-        Storage::disk('local')->deleteDirectory("faces/{$student->id}");
-        $student->delete(); // 顔データ・在籍・受講授業・出席記録は外部キー制約で一緒に削除される
-        $this->matcher->flush();
+        // 生徒を消してから（顔データ・在籍・受講授業・出席記録は外部キー制約で一緒に削除される）、
+        // 確定したあとで顔写真のフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
+        // （照合の索引（FaceIndex）は、Student の observer が版を上げる）
+        DB::transaction(function () use ($student): void {
+            $student->delete();
+            DB::afterCommit(static fn () => Storage::disk('local')->deleteDirectory("faces/{$student->id}"));
+        });
 
         return redirect()->route('admin.students.index', ['year' => $year->year])->with('status', '削除しました。');
     }
