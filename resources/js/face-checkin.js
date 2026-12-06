@@ -48,6 +48,7 @@ const RESULT_VIEW = {
     not_enrolled: { ok: false, label: (s) => `${s.name} さん 受講者外` },
     closed: { ok: false, label: () => '受付時間外' },
     unknown: { ok: false, label: () => '該当者なし' },
+    spoof: { ok: false, label: () => '本人を確認できません' },
 };
 
 // 入校証を使うとき：サーバーの結果ごとの、カメラの上（すりガラスの案内）に出す文字
@@ -61,6 +62,7 @@ const RESULT_NOTICE = {
     unknown_card: () => ({ title: '登録されていない入校証です', sub: '管理者に登録を依頼してください', tone: 'ng' }),
     card_inactive: () => ({ title: 'この入校証は使えません', sub: '先生に確認してください', tone: 'ng' }),
     closed: () => ({ title: '受付時間外です' }),
+    spoof: () => ({ title: '本人を確認できません', sub: '写真や画面ではなく、本人がカメラの前に立ってください', tone: 'ng' }),
 };
 
 const setStatus = (text) => { statusEl.textContent = text; };
@@ -158,13 +160,13 @@ async function watch(ms) {
     }
 }
 
-// 条件の良いフレームを集める
+// 条件の良いフレームを集める（戻り値は analyze() の結果の配列。送るときは toSample() でまとめる）
 async function collectFrames() {
     const collected = [];
     for (let i = 0; i < 10 && running && collected.length < FRAMES_PER_MATCH; i++) {
         const r = await safeAnalyze();
         if (r.ok) {
-            collected.push(r.embedding);
+            collected.push(r);
         } else {
             setStatus(r.reason || 'カメラの正面に立ってください。');
             await sleep(150);
@@ -172,6 +174,14 @@ async function collectFrames() {
     }
     return collected;
 }
+
+// 集めたフレームを、サーバーに送る形にする
+//   embedding … 特徴量の平均 ／ real・live … なりすまし対策の値の、いちばん低いもの（1コマでも怪しければ低くなる）
+const toSample = (frames) => ({
+    embedding: averageEmbedding(frames.map((f) => f.embedding)),
+    real: Math.min(...frames.map((f) => f.spoof.real)),
+    live: Math.min(...frames.map((f) => f.spoof.live)),
+});
 
 // =====================================================================
 // サーバーとのやり取り
@@ -239,11 +249,14 @@ const postCard = (idm, cardOnly = false, capturedAt = serverNowIso()) => postWit
 });
 
 // 顔の特徴量を送って、出席を記録する（入校証をかざしたあとなら、その IDm も一緒に送る）
+//   sample     … toSample() で作ったもの（特徴量と、なりすまし対策の値）
 //   capturedAt … 入校証をかざした時刻（入校証＋顔認証）、または顔を写し終えた時刻（顔認証のみ）
 //   顔が一致せずにやり直すときは、呼ぶたびに新しい request_id になる（やり直しは別の受付として扱う）
-const postCheckin = (embedding, idm = null, capturedAt = serverNowIso()) => postWithRetry(root.dataset.checkinUrl, {
+const postCheckin = (sample, idm = null, capturedAt = serverNowIso()) => postWithRetry(root.dataset.checkinUrl, {
     model_version: MODEL_VERSION,
-    embedding,
+    embedding: sample.embedding,
+    real: sample.real,
+    live: sample.live,
     captured_at: capturedAt,
     ...(idm ? { idm } : {}),
 });
@@ -333,12 +346,13 @@ async function verifyFace(student, idm, capturedAt) {
 
         tries++;
         setStatus('照合しています…');
-        last = await postCheckin(averageEmbedding(collected), idm, capturedAt);
-        if (last.result !== 'mismatch') return last;
+        last = await postCheckin(toSample(collected), idm, capturedAt);
+        if (!['mismatch', 'spoof'].includes(last.result)) return last; // 一致しない・本人を確認できないときは、やり直す
 
         // 一致しなかったら、少し待ってからやり直す
         setStatus(last.message);
-        showNotice({ title: name, sub: '顔が一致しません。正面を向いてください', tone: 'ng', place: 'top' });
+        const sub = last.result === 'spoof' ? '本人を確認できません。カメラの正面に立ってください' : '顔が一致しません。正面を向いてください';
+        showNotice({ title: name, sub, tone: 'ng', place: 'top' });
         await watch(1500);
     }
     return last;
@@ -417,7 +431,7 @@ async function faceRound() {
     const capturedAt = serverNowIso(); // 顔を写し終えた瞬間の時刻
 
     setStatus('照合しています…');
-    const r = await postCheckin(averageEmbedding(collected), null, capturedAt);
+    const r = await postCheckin(toSample(collected), null, capturedAt);
     const view = RESULT_VIEW[r.result] ?? RESULT_VIEW.unknown;
     // 照合した顔の枠に結果を表示する（fillText は HTML ではないのでエスケープ不要）
     showLabel(view.label(r.student ?? {}, r), view.ok, RESULT_HOLD);
@@ -600,6 +614,12 @@ async function refreshLessons() {
         }
         if (!res.ok) throw new Error(`通信エラー（${res.status}）`);
         const data = await res.json();
+        // 画面のファイル（JS・CSS）が新しくなっていたら（デプロイしたあと）、読み込み直して新しい画面にする
+        //   入校証を処理している途中は待つ（次の読み込みのときにもう一度調べる）
+        if (data.asset_version && root.dataset.assetVersion && data.asset_version !== root.dataset.assetVersion && currentIdm === null && !unlockDialog.open) {
+            location.reload();
+            return;
+        }
         if (typeof data.server_time_ms === 'number') {
             serverOffsetMs = data.server_time_ms - Math.round((sentAt + Date.now()) / 2);
         }

@@ -19,6 +19,7 @@ use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\LessonSlot;
 use App\Services\CheckinWindow;
 use App\Services\Face\FaceIndex;
+use App\Services\Face\LivenessCheck;
 use App\Services\FaceMatcher;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
@@ -42,6 +43,9 @@ class CheckinController extends Controller
         // 今日この時限にこの授業がない（祝日・休校・日曜・授業の期間の外・過去の年度の授業・全クラスが授業変更でやめた時限）
         'period.in' => '今日のこの時限に、この授業はありません。出席は記録できません。',
         'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
+        // なりすまし対策の値がない（なりすまし対策を入れる前の古い画面から送られた）
+        'real.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
+        'live.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
     ];
 
     public function __construct(private readonly CheckinTime $checkinTime) {}
@@ -168,7 +172,7 @@ class CheckinController extends Controller
 
     // 顔の特徴量を受け取り、照合して出席を記録する（カメラの受付と同じ部品を使う）
     // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
-    public function store(Request $request, Subject $subject, FaceIndex $faceIndex, RecordAttendance $record): JsonResponse
+    public function store(Request $request, Subject $subject, FaceIndex $faceIndex, LivenessCheck $liveness, RecordAttendance $record): JsonResponse
     {
         $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
 
@@ -178,6 +182,8 @@ class CheckinController extends Controller
         $request->validate([
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
             'embedding' => ['required', 'array'],
+            'real' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：本物の顔らしさ（Human の antispoof）
+            'live' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：生きた顔らしさ（Human の liveness）
             'period' => ['required', 'integer', Rule::in($subject->periodsOn($receivedAt->startOfDay()))],
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT],
@@ -208,6 +214,23 @@ class CheckinController extends Controller
             }
         }
 
+        // 1-2. なりすまし対策：写真・スマホの画面・録画ではないか（ブラウザの判定を、サーバーの基準でも確かめる）
+        //      照合はしないが、だれの入校証で試されたかを残すため、照合ログは書く
+        $modelVersion = $request->string('model_version')->toString();
+        $scores = ['real_score' => $request->float('real'), 'live_score' => $request->float('live')];
+        if (! $liveness->passes($scores['real_score'], $scores['live_score'])) {
+            MatchLog::query()->createOrFirst(
+                ['request_id' => $requestId],
+                ['student_id' => $cardStudent?->id, 'accepted' => false, 'spoof' => true, 'model_version' => $modelVersion, 'teacher_id' => $teacher->id] + $scores,
+            );
+
+            return response()->json([
+                'result' => 'spoof',
+                'student' => $cardStudent !== null ? CheckinResponse::student($cardStudent) : null,
+                'message' => '写真や画面ではなく、本人がカメラの前に立ってください。',
+            ]);
+        }
+
         // 2. 照合：入校証あり → 持ち主と「この授業の受講者」だけ ／ 入校証なし → 上位5人に絞ってから
         $query = FaceMatcher::toUnitVector($request->input('embedding'));
         $result = $cardStudent !== null
@@ -217,8 +240,8 @@ class CheckinController extends Controller
         // 同じ request_id の再送なら、照合ログは増やさない
         $log = MatchLog::query()->createOrFirst(
             ['request_id' => $requestId],
-            $result->toLogAttributes() + [
-                'model_version' => $request->string('model_version')->toString(),
+            $result->toLogAttributes() + $scores + [
+                'model_version' => $modelVersion,
                 'teacher_id' => $teacher->id,
             ],
         );

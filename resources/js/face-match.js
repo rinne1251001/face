@@ -31,7 +31,7 @@ async function loadLogs() {
         if (!res.ok) throw new Error();
         logsBody.innerHTML = await res.text();
     } catch {
-        logsBody.innerHTML = '<tr><td colspan="5">ログを読み込めませんでした。ページを再読み込みしてください。</td></tr>';
+        logsBody.innerHTML = '<tr><td colspan="7">ログを読み込めませんでした。ページを再読み込みしてください。</td></tr>';
     }
 }
 
@@ -51,9 +51,10 @@ function renderResult(r) {
         </table>`;
 }
 
-async function sendEmbedding(embedding, { fromCamera = false } = {}) {
+// real・live … なりすまし対策の値（カメラで照合したときだけ。画像ファイルのときは null）
+async function sendEmbedding(embedding, { fromCamera = false, real = null, live = null } = {}) {
     setStatus('サーバーで照合しています…');
-    const r = await postJson(root.dataset.matchUrl, { model_version: MODEL_VERSION, embedding });
+    const r = await postJson(root.dataset.matchUrl, { model_version: MODEL_VERSION, embedding, real, live });
     renderResult(r);
     loadLogs(); // 照合したのでログの表を新しくする
     if (fromCamera) {
@@ -62,13 +63,13 @@ async function sendEmbedding(embedding, { fromCamera = false } = {}) {
     }
 }
 
-// 条件の良いフレームを集める（途中経過を画面に出す）
+// 条件の良いフレームを集める（途中経過を画面に出す。戻り値は analyze() の結果の配列）
 async function collectFrames(maxAttempts) {
     const collected = [];
     for (let i = 1; i <= maxAttempts && collected.length < FRAMES_PER_MATCH; i++) {
         const r = await analyze(video);
         if (r.ok) {
-            collected.push(r.embedding);
+            collected.push(r);
             setStatus(`顔を読み取っています…（${collected.length} / ${FRAMES_PER_MATCH}）`);
         } else {
             setStatus(r.reason);
@@ -89,7 +90,12 @@ async function matchOnce() {
         if (collected.length === 0) {
             throw new Error('条件の良い顔画像が得られませんでした。明るさや距離を調整してください。');
         }
-        await sendEmbedding(averageEmbedding(collected), { fromCamera: true });
+        await sendEmbedding(averageEmbedding(collected.map((f) => f.embedding)), {
+            fromCamera: true,
+            // なりすまし対策の値は、いちばん低いもの（受付の画面の toSample() と同じ）
+            real: Math.min(...collected.map((f) => f.spoof.real)),
+            live: Math.min(...collected.map((f) => f.spoof.live)),
+        });
         setStatus('照合が完了しました。');
     } catch (e) {
         setStatus('エラー：' + e.message);

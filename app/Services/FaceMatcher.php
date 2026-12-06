@@ -190,7 +190,7 @@ class FaceMatcher
                 : ['level' => 'few', 'label' => '1枚だけ（2枚以上で判定）']);
         }
 
-        // 写真ID => 特徴量（$sample->embedding は読むたびに JSON から作り直されて遅いので、先に1回だけ取り出す）
+        // 写真ID => 特徴量（$sample->embedding は読むたびに暗号を解いて作り直されて遅いので、先に1回だけ取り出す）
         $vectors = $usable->mapWithKeys(fn (FaceSample $sample) => [$sample->id => $sample->embedding])->all();
 
         foreach ($vectors as $id => $vector) {

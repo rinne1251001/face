@@ -24,11 +24,13 @@ use App\Services\Checkin\LessonSlot;
 use App\Services\CheckinWindow;
 use App\Services\ClassroomLessons;
 use App\Services\Face\FaceIndex;
+use App\Services\Face\LivenessCheck;
 use App\Services\FaceMatcher;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -81,7 +83,10 @@ class MatchController extends Controller
         return response()->json(
             $this->header($this->camera($request), $receivedAt)
             + $this->state($request)
-            + ['server_time_ms' => $receivedAt->getTimestampMs()],
+            + [
+                'server_time_ms' => $receivedAt->getTimestampMs(),
+                'asset_version' => Vite::manifestHash(), // 画面のファイル（JS・CSS）の版。デプロイで変わる
+            ],
         );
     }
 
@@ -182,7 +187,7 @@ class MatchController extends Controller
     // カメラの画面から特徴量を受け取り、照合して出席を記録する
     // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
     // 入力のチェックは CameraCheckinRequest がする（IDm は大文字の16進数にそろえてある）
-    public function store(CameraCheckinRequest $request, FaceIndex $faceIndex, RecordAttendance $record): JsonResponse
+    public function store(CameraCheckinRequest $request, FaceIndex $faceIndex, LivenessCheck $liveness, RecordAttendance $record): JsonResponse
     {
         $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
         $occurred = $this->checkinTime->resolve($request->capturedAt(), $receivedAt);
@@ -211,11 +216,27 @@ class MatchController extends Controller
             }
         }
 
+        // なりすまし対策：写真・スマホの画面・録画ではないか（ブラウザの判定を、サーバーの基準でも確かめる）
+        //   照合はしないが、だれの入校証で試されたかを残すため、照合ログは書く
+        $modelVersion = $request->string('model_version')->toString();
+        $scores = ['real_score' => $request->float('real'), 'live_score' => $request->float('live')];
+        if (! $liveness->passes($scores['real_score'], $scores['live_score'])) {
+            MatchLog::query()->createOrFirst(
+                ['request_id' => $request->requestId()],
+                ['student_id' => $cardStudent?->id, 'accepted' => false, 'spoof' => true,  'model_version' => $modelVersion, 'camera_id' => $camera->id] + $scores,
+            );
+
+            return response()->json([
+                'result' => 'spoof',
+                'student' => $cardStudent !== null ? CheckinResponse::student($cardStudent) : null,
+                'message' => '写真や画面ではなく、本人がカメラの前に立ってください。',
+            ]);
+        }
+
         // 照合（FaceIndex）
         //   入校証あり … 持ち主の写真と、この教室で受付中の授業の受講者の写真とだけ比べる（verify）
         //   入校証なし … 生徒ごとの平均ベクトルで上位5人に絞ってから、その人たちの写真と比べる（identify）
         //   特徴量の形のチェック（次元数・数値か）は、これまでどおり FaceMatcher::toUnitVector() でする
-        $modelVersion = $request->string('model_version')->toString();
         $query = FaceMatcher::toUnitVector($request->input('embedding'));
         $result = $cardStudent !== null
             ? $faceIndex->verify($cardStudent, $query, $this->rivalIds($camera, $cardStudent, $occurred->at))
@@ -225,7 +246,7 @@ class MatchController extends Controller
         //   入校証ありのときは、student_id が入校証の持ち主、second_student_id がいちばん近かった受講者になる
         $log = MatchLog::query()->createOrFirst(
             ['request_id' => $request->requestId()],
-            $result->toLogAttributes() + [
+            $result->toLogAttributes() + $scores + [
                 'model_version' => $modelVersion,
                 'camera_id' => $camera->id, // カメラの受付（先生の受付なら teacher_id が入る）
             ],

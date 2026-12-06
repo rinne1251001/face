@@ -41,6 +41,8 @@ class CameraCheckinRequest extends FormRequest
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT], // かざした・写した時刻（端末の時計をサーバーに合わせたもの）
             'request_id' => ['nullable', 'uuid'],           // 再送を見分けるキー（送られてこなければ requestId() で作る）
+            'real' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：本物の顔らしさ（Human の antispoof）
+            'live' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：生きた顔らしさ（Human の liveness）
         ];
     }
 
@@ -51,6 +53,8 @@ class CameraCheckinRequest extends FormRequest
             'model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。',
             'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
             'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
+            'real.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
+            'live.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
         ];
     }
 

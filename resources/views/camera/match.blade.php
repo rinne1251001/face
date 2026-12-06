@@ -185,7 +185,8 @@
                  data-logout-url="{{ route('camera.logout') }}"
                  data-mode="{{ $state['mode'] }}"
                  data-paused="{{ $state['paused'] ? '1' : '0' }}"
-                 data-open="{{ $header['open'] ? '1' : '0' }}">
+                 data-open="{{ $header['open'] ? '1' : '0' }}"
+                 data-asset-version="{{ Vite::manifestHash() }}">
                 <div class="camera-container">
                     <p id="status">画面を準備しています…</p>
 

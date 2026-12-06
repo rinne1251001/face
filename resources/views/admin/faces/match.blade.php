@@ -85,6 +85,8 @@
                             <th>判定</th>
                             <th>similarity</th>
                             <th>margin</th>
+                            <th>real_score</th>
+                            <th>live_score</th>
                             <th>created_at</th>
                         </tr>
                     </thead>

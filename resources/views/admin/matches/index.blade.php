@@ -38,11 +38,11 @@
                             @endif
                         </td>
 
-                        {{-- 結果（castsでboolean化されているためそのまま判定可能） --}}
-                        <td>{{ $log->accepted ? '成功' : '失敗' }}</td>
+                        {{-- 結果（なりすましで断った照合は、照合していない） --}}
+                        <td>{{ $log->spoof ? 'なりすまし疑い' : ($log->accepted ? '成功' : '失敗') }}</td>
 
-                        {{-- 類似度 --}}
-                        <td>{{ number_format($log->similarity * 100, 1) }}%</td>
+                        {{-- 類似度（照合しなかったときは空） --}}
+                        <td>{{ $log->similarity === null ? '-' : number_format($log->similarity * 100, 1).'%' }}</td>
 
                         {{-- この照合で記録した出席（attendanceリレーション） --}}
                         <td>{{ $log->attendance ? '記録あり' : '-' }}</td>

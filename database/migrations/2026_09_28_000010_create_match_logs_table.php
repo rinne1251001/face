@@ -19,6 +19,9 @@ return new class extends Migration
             $table->foreignId('second_student_id')->nullable()->constrained('students')->nullOnDelete();
             $table->float('similarity')->nullable();
             $table->float('margin')->nullable();
+            $table->decimal('real_score', 3, 2)->nullable(); // なりすまし対策：本物の顔らしさ（Human の antispoof。0〜1）
+            $table->decimal('live_score', 3, 2)->nullable(); // なりすまし対策：生きた顔らしさ（Human の liveness。0〜1）
+            $table->boolean('spoof')->default(false); // なりすまし対策で断った照合（照合はしていないので、similarity・margin は空）
             $table->boolean('accepted');
             $table->string('model_version', 50);
             $table->foreignId('teacher_id')->nullable()->constrained('teachers')->nullOnDelete();

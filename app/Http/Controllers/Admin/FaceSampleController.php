@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
@@ -33,10 +35,12 @@ class FaceSampleController extends Controller
             ->orderBy('student_number')
             ->paginate(20);
 
-        // 照合の成功率：照合で「いちばん近い」と判定されたのがこの生徒だった回数と、そのうち本人と認められた（accepted）回数
-        //   （先生の受付と、管理者の照合テスト（ログを取るとき）の記録。生徒IDごとに1回の SQL でまとめて数える）
+        // 照合の成功率：照合ログの生徒がこの生徒だった回数と、そのうち本人と認められた（accepted）回数
+        //   入校証ありの照合は入校証の持ち主、入校証なしの照合はいちばん近かった生徒の記録になる
+        //   （先生の受付・教室のカメラ・管理者の照合テスト（ログを取るとき）の記録。生徒IDごとに1回の SQL でまとめて数える）
         $logs = MatchLog::query()
             ->whereIn('student_id', $students->pluck('id'))
+            ->where('spoof', false) // なりすましで断った照合は数えない（写真の登録の良し悪しとは関係ない）
             ->selectRaw('student_id, count(*) as total, sum(case when accepted then 1 else 0 end) as accepted')
             ->groupBy('student_id')
             ->toBase() // 集計した行は MatchLog のモデルではないので、素の行として受け取る

@@ -13,4 +13,9 @@ return [
     'min_dimension' => 64,
     'max_dimension' => 2048,
     'max_samples_per_request' => 10,
+
+    // なりすまし対策（Human の antispoof・liveness。0〜1 で、1 に近いほど本物の顔）
+    //   ブラウザの face-quality.js の minReal・minLive と同じ値にする。初期値は仮なので、教室で実測して決める
+    'min_real' => (float) env('FACE_MIN_REAL', 0.6),
+    'min_live' => (float) env('FACE_MIN_LIVE', 0.6),
 ];

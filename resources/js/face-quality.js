@@ -17,6 +17,9 @@ export const QUALITY = {
     minEyeContrast: 18,     // ⑤ 目の周りの明暗のばらつき（明るさの標準偏差）の下限 ※判定：小さい→緩い、大きい→厳しい
     minEyeBrightness: 0.45, // ⑤ 目の周りの明るさ ÷ 眉間の明るさ の下限 ※判定：小さい→緩い、大きい→厳しい
     stableFrames: 3,        // カメラ映像で、続けて合格しないといけないフレーム数
+    // ⑥ なりすまし対策（face-engine.js の checkFace() が使う）。サーバーの config/face.php の min_real・min_live と同じ値にする
+    minReal: 0.6,           // ⑥ 本物の顔らしさ（Human の antispoof。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
+    minLive: 0.6,           // ⑥ 生きた顔らしさ（Human の liveness。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
 };
 
 // 顔写真を登録するときに上書きする値（登録は照合より厳しくする）
@@ -217,5 +220,6 @@ export function describeQuality(q) {
     const eye = (e) => (e ? `${f(e.contrast)}/${f(e.brightness, 2)}` : '-');
     return `向き 左右${f(q.yaw)}° 上下${f(q.pitch)}° 傾き${f(q.roll)}°`
         + ` | 肌の差${f(q.skinDiff, 1)} 唇${f(q.lipRedness, 1)}`
-        + ` | 目 右${eye(q.eyeR)} 左${eye(q.eyeL)}`;
+        + ` | 目 右${eye(q.eyeR)} 左${eye(q.eyeL)}`
+        + ` | 本物${f(q.real, 2)} 生体${f(q.live, 2)}`;
 }

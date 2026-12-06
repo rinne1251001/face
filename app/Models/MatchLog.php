@@ -17,11 +17,11 @@ class MatchLog extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
 
     protected function casts(): array
     {
-        return ['accepted' => 'boolean'];
+        return ['accepted' => 'boolean', 'real_score' => 'float', 'live_score' => 'float', 'spoof' => 'boolean'];
     }
 
     // 最も近かった生徒（該当者がいない・生徒が削除されたときは null）

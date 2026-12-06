@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
@@ -26,6 +28,9 @@ class FaceMatchController extends Controller
         $request->validate([
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
             'embedding' => ['required', 'array'],
+            // なりすまし対策の値（カメラで照合したときだけ送られてくる。画像ファイルのときは null）
+            'real' => ['nullable', 'numeric', 'between:0,1'],
+            'live' => ['nullable', 'numeric', 'between:0,1'],
         ], ['model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。']);
 
         $query = FaceMatcher::toUnitVector($request->input('embedding'));
@@ -39,6 +44,8 @@ class FaceMatchController extends Controller
                 'second_student_id' => $result['second_student_id'], // 2番目に近かった生徒
                 'similarity' => $result['similarity'],
                 'margin' => $result['margin'],
+                'real_score' => $request->filled('real') ? $request->float('real') : null,
+                'live_score' => $request->filled('live') ? $request->float('live') : null,
                 'accepted' => $result['accepted'],
                 'model_version' => $request->input('model_version'),
                 'teacher_id' => null,

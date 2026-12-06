@@ -11,7 +11,7 @@ const DEBUG = new URLSearchParams(location.search).has('face-debug');
 const MIN_FACE_PX = 120; // 顔の幅の最小ピクセル数
 const MIN_SCORE = 0.6;   // 検出の信頼度の下限
 const MAX_FACES = 3;     // 同時に検出する顔の数（一番大きい顔を照合対象にする）
-const REQUIRED_MODELS = ['blazeface', 'facemesh', 'faceres'];
+const REQUIRED_MODELS = ['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness'];
 const GPU_BACKENDS = ['webgl', 'humangl', 'webgpu'];
 const COLORS = { ok: '#16a34a', warn: '#f59e0b', ng: '#dc2626', other: '#9ca3af' };
 
@@ -26,8 +26,9 @@ const human = new Human({
         iris: { enabled: false },
         description: { enabled: true },
         emotion: { enabled: false },
-        antispoof: { enabled: false },
-        liveness: { enabled: false },
+        // ⑥ なりすまし対策（写真・スマホの画面・録画をカメラに向けたものを見分ける。face-quality.js の minReal・minLive）
+        antispoof: { enabled: true }, // face.real … 本物の顔らしさ（0〜1）
+        liveness: { enabled: true },  // face.live … 生きた顔らしさ（0〜1）
     },
     body: { enabled: false },
     hand: { enabled: false },
@@ -199,7 +200,8 @@ export async function analyze(input, { requireSingle = false, strict = false } =
     });
 
     const rules = qualityRules(strict);
-    let check = checkFace(result, target, requireSingle, frame, rules);
+    // ⑥ なりすまし対策は、カメラ映像のときだけ調べる（管理画面の照合テストで、画像ファイルを調べるときは調べない）
+    let check = checkFace(result, target, requireSingle, frame, rules, input instanceof HTMLVideoElement);
     // カメラ映像は、続けて合格したときだけ ok にする（1コマだけの偶然の合格を防ぐ）
     if (input instanceof HTMLVideoElement) check = holdUntilStable(check, rules.stableFrames);
     if (DEBUG && !(overlay && input === overlay.video)) console.log('face-debug', check.reason || '合格', describeQuality(check.quality));
@@ -207,7 +209,7 @@ export async function analyze(input, { requireSingle = false, strict = false } =
     return check;
 }
 
-function checkFace(result, t, requireSingle, frame, rules) {
+function checkFace(result, t, requireSingle, frame, rules, checkSpoof) {
     const face = result.face?.[t] ?? null;
     const fail = (reason, short, quality = null) => ({ ok: false, reason, short, face, quality });
 
@@ -226,9 +228,16 @@ function checkFace(result, t, requireSingle, frame, rules) {
     }, rules);
     if (!q.ok) return fail(q.reason, q.short, q.quality);
 
-    if (!face.embedding?.length) return fail('特徴量を取得できませんでした。', '読み取り失敗', q.quality);
+    // ⑥ 本物の顔か（写真・スマホの画面・録画ではないか）。Human は値が 0 のときは入れないので、ないときは 0 とみなす
+    const spoof = { real: face.real ?? 0, live: face.live ?? 0 };
+    const quality = { ...q.quality, ...spoof }; // ?face-debug の表示に出す
+    if (checkSpoof && (spoof.real < rules.minReal || spoof.live < rules.minLive)) {
+        return fail('写真や画面ではなく、本人がカメラの前に立ってください。', '本人を確認できません', quality);
+    }
 
-    return { ok: true, reason: '', short: '認識中', face, embedding: Array.from(face.embedding), quality: q.quality };
+    if (!face.embedding?.length) return fail('特徴量を取得できませんでした。', '読み取り失敗', quality);
+
+    return { ok: true, reason: '', short: '認識中', face, embedding: Array.from(face.embedding), spoof, quality };
 }
 
 // 続けて need 回合格するまでは「確認中」にしておく
