@@ -52,12 +52,12 @@ class MatchLog extends Model
         return $this->belongsTo(Camera::class);
     }
 
-    // 画面表示用：だれの照合か（「山田先生の受付」「301教室のカメラ」「照合テスト」）
+    // 画面表示用：だれの照合か（「山田先生」「301教室」「照合テスト」）
     public function sourceLabel(): string
     {
         return match (true) {
-            $this->teacher !== null => "{$this->teacher->name}先生の受付",
-            $this->camera !== null => ($this->camera->classroom->name ?? '教室').'のカメラ',
+            $this->teacher !== null => "{$this->teacher->name}先生",
+            $this->camera !== null => ($this->camera->classroom->name ?? '教室'),
             default => '照合テスト',
         };
     }

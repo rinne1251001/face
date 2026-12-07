@@ -34,7 +34,7 @@ class FaceSampleController extends Controller
             ->with(['faceSamples' => fn ($q) => $q->orderBy('id')])
             ->orderByDesc('is_active')
             ->orderBy('student_number')
-            ->paginate(20);
+            ->paginate(config('app.per_page'));
 
         // 照合の成功率：照合ログの生徒がこの生徒だった回数と、そのうち本人と認められた（accepted）回数
         //   入校証ありの照合は入校証の持ち主、入校証なしの照合はいちばん近かった生徒の記録になる
@@ -99,7 +99,7 @@ class FaceSampleController extends Controller
             ->with(['teacher', 'camera.classroom', 'student.faceSamples' => $faces, 'secondStudent.faceSamples' => $faces])
             ->orderByDesc('created_at') // 新しい順（同じ時刻なら、あとに記録したほうが先）
             ->orderByDesc('id')
-            ->paginate(30)
+            ->paginate(config('app.per_page'))
             ->withQueryString(); // ページ送りのリンクにも ?similarity= を付ける
 
         // 同じ2人の組み合わせが、この一覧に何回目に出たか（古い順に数える）と、全部で何回か

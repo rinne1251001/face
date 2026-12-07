@@ -34,6 +34,9 @@
                       </tbody>
                 </table>
             </div>
+
+            {{-- ページ送り --}}
+            @include('partials.pagination', ['paginator' => $cards])
         </div>
     </main>
 

@@ -47,6 +47,7 @@
         <ol>
             <li><a href="#git">git</a></li>
             <li><a href="#php">php8.5</a></li>
+            <li><a href="#mysql">mysql</a></li>
             <li><a href="#composer">composer</a></li>
             <li><a href="#Node">Node.js</a></li>
             <li><a href="#felica">Felica</a></li>
@@ -107,6 +108,16 @@ zend.exception_ignore_args = On ; 例外が発生してもトレース情報に�
 zend.exception_string_param_max_len = 0 ; 例外メッセージに含める文字列パラメータの最大長を0に
 mysqlnd.collect_memory_statistics = Off ; MySQLのネイティブドライバのメモリ使用統計の収集をオフ
 expose_php = Off    ; HTTPレスポンスヘッダーのPHPのバージョン情報を隠蔽</code></pre>
+            </section>
+        </div>
+
+        <div class="content-wrapper">
+            <h2 id="mysql">mysql</h2>
+            <section>
+                <p>C:\xampp\mysql\bin\my.iniに以下を追加して高速化</p>
+                <pre><code class="language-plaintext">innodb_use_native_aio = 0
+innodb_buffer_pool_size = 256M
+innodb_flush_log_at_trx_commit = 2</code></pre>
             </section>
         </div>
 

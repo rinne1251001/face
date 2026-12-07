@@ -136,14 +136,8 @@
             </table>
         </div>
 
-        {{-- ページ送り（30件ずつ） --}}
-        @if ($logs->lastPage() > 1)
-            <div class="pagination">
-                @if ($logs->previousPageUrl())<a href="{{ $logs->previousPageUrl() }}" class="page-link">&laquo; 前へ</a>@endif
-                <span class="page-link active">{{ $logs->currentPage() }} / {{ $logs->lastPage() }}</span>
-                @if ($logs->nextPageUrl())<a href="{{ $logs->nextPageUrl() }}" class="page-link">次へ &raquo;</a>@endif
-            </div>
-        @endif
+        {{-- ページ送り --}}
+        @include('partials.pagination', ['paginator' => $logs])
 
     </div>
 </main>

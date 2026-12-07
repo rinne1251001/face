@@ -112,12 +112,8 @@
             </table>
         </div>
 
-        {{-- ページ送り（20人ずつ） --}}
-        <div>
-            @if ($students->previousPageUrl())<a href="{{ $students->previousPageUrl() }}" class="page-link">前へ</a>@endif
-            <span>{{ $students->currentPage() }} / {{ $students->lastPage() }}</span>
-            @if ($students->nextPageUrl())<a href="{{ $students->nextPageUrl() }}" class="page-link">次へ</a>@endif
-        </div>
+        {{-- ページ送り --}}
+        @include('partials.pagination', ['paginator' => $students])
 
     </div>
 </main>

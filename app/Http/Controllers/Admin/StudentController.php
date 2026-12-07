@@ -108,7 +108,7 @@ class StudentController extends Controller
         $students = $query
             ->orderBy('student_number') // 同じ値どうしは学籍番号順（同じクラスの中など）
             ->orderBy('id')
-            ->paginate(20)
+            ->paginate(config('app.per_page'))
             ->withQueryString();       // ページ送りのリンクにも、年度・検索・並び替えの条件を付ける
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示に使う）

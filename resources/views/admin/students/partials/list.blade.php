@@ -54,8 +54,5 @@
     </table>
 </div>
 
-<div class="pagination">
-    @if ($students->previousPageUrl())<a href="{{ $students->previousPageUrl() }}" id="page-prev" class="page-link" data-ajax>&laquo; 前へ</a>@endif
-    <span class="page-link active">{{ $students->currentPage() }} / {{ $students->lastPage() }}</span>
-    @if ($students->nextPageUrl())<a href="{{ $students->nextPageUrl() }}" id="page-next" class="page-link" data-ajax>次へ &raquo;</a>@endif
-</div>
+{{-- ページ送り（1 2 [3] 4 5 … 9）。中身は partials/pagination.blade.php --}}
+@include('partials.pagination', ['paginator' => $students])

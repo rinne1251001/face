@@ -18,7 +18,8 @@ class StudentCardController extends Controller
     public function index(): View
     {
         // student_cardsテーブルのデータをコレクション形式で一括取得
-        $cards = StudentCard::all();
+        $cards = StudentCard::query()
+            ->paginate(config('app.per_page'));
 
         // resources/views/admin/cards/index.blade.phpのファイルを画面に表示
         return view('admin.cards.index', compact('cards'));

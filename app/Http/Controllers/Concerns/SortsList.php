@@ -14,16 +14,22 @@ trait SortsList
      *
      * @param  Builder<TModel>  $query  並び替えるクエリ（どのモデルのクエリでも使える）
      * @param  array<string, mixed>  $columns  並び替えできる列（キー => 列名 または サブクエリ）
-     * @return array{0: string, 1: string}  [実際に使った列のキー, 'asc' か 'desc']
+     * @param  string  $defaultDirection  URL に向きがないときの向き（照合ログのように「新しい順」から始めたいときは 'desc'）
+     * @return array{0: string, 1: 'asc'|'desc'}  [実際に使った列のキー, 'asc' か 'desc']
      */
-    protected function applySort(Builder $query, Request $request, array $columns, string $default): array
+    protected function applySort(Builder $query, Request $request, array $columns, string $default, string $defaultDirection = 'asc'): array
     {
         // $columns にあるキーしか使わない（URL に好きな列名を書かれても大丈夫なように）
         $sort = $request->query('sort');
         if (! is_string($sort) || ! array_key_exists($sort, $columns)) {
             $sort = $default;
         }
-        $direction = $request->query('direction') === 'desc' ? 'desc' : 'asc';
+        // 向き：URL の値が asc か desc ならそれ。なければ（または、ほかの値なら）$defaultDirection
+        $direction = match ($request->query('direction')) {
+            'asc' => 'asc',
+            'desc' => 'desc',
+            default => $defaultDirection === 'desc' ? 'desc' : 'asc',
+        };
 
         $query->orderBy($columns[$sort], $direction);
 

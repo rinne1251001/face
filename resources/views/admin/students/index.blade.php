@@ -20,11 +20,6 @@
 .badge-status.inactive { color: var(--color-accent); }
 .action-links { display: flex; gap: 8px; }
 .year-switch { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
-
-/* ページネーション */
-.pagination { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 20px; font-size: 14px; }
-.page-link { padding: 6px 12px; border: 1px solid var(--color-font-light); border-radius: 4px; text-decoration: none; color: var(--color-font); }
-.page-link.active { background: var(--color-main); color: var(--color-bg); border-color: var(--color-main); }
 </style>
 @endpush
 
@@ -85,7 +80,7 @@
                 </select>
                 {{-- 良い・ふつう・要再登録 は、顔写真の一覧の「登録品質」と同じ判定（今のモデルの写真が2枚以上ある生徒だけが当てはまる） --}}
                 <select name="faces" aria-label="顔写真で絞り込む" onchange="this.form.requestSubmit()">
-                    <option value="">すべての顔写真</option>
+                    <option value="">顔写真：すべて</option>
                     @foreach ($faceFilters as $value => $label)
                         <option value="{{ $value }}" @selected($faces === $value)>{{ $label }}</option>
                     @endforeach
