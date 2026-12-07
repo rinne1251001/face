@@ -182,6 +182,12 @@
 
     @yield('content')
 
+    <svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="display: none;">
+        <symbol id="check" viewBox="0 0 32 26">
+            <path d="m4.5 14.4 7 7 16-17" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-miterlimit="10" fill="none"/>
+        </symbol>
+    </svg>
+
     @if (session('status') || session('error'))
         <dialog id="flash-modal" @class(['flash-modal', 'is-error' => session('error')])>
             <div class="flash-modal-content" tabindex="-1" autofocus>

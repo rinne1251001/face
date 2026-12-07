@@ -97,12 +97,14 @@
             <div>
                 {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む --}}
                 <select name="students" aria-label="生徒数で絞り込む" onchange="this.form.requestSubmit()">
+                    <button data-placeholder="生徒数"><selectedcontent></selectedcontent></button>
                     <option value="">生徒数</option>
                     @foreach ($studentRanges as $key => $range)
                         <option value="{{ $key }}" @selected($students === (string) $key)>{{ $range['label'] }}</option>
                     @endforeach
                 </select>
                 <select name="teachers" aria-label="受け持ちの教師で絞り込む" onchange="this.form.requestSubmit()">
+                   <button data-placeholder="担任"><selectedcontent></selectedcontent></button>
                     <option value="">担任</option>
                     <option value="with" @selected($teachers === 'with')>担任あり</option>
                     <option value="without" @selected($teachers === 'without')>担任なし</option>

@@ -60,18 +60,21 @@
             <div>
                 {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、選んでいる年度の在籍で絞り込む） --}}
                 <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
+                    <button data-placeholder="学科"><selectedcontent></selectedcontent></button>
                     <option value="">すべての学科</option>
                     @foreach ($departments as $department)
                         <option value="{{ $department->id }}" @selected($departmentId === $department->id)>{{ $department->name }}</option>
                     @endforeach
                 </select>
                 <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                    <button data-placeholder="学年"><selectedcontent></selectedcontent></button>
                     <option value="">すべての学年</option>
                     @for ($g = 1; $g <= $maxGrade; $g++)
                         <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
                     @endfor
                 </select>
                 <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
+                    <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
                     <option value="">すべてのクラス</option>
                     <option value="none" @selected($classId === 'none')>クラス未定</option>
                     @foreach ($classes as $class)
@@ -80,7 +83,8 @@
                 </select>
                 {{-- 良い・ふつう・要再登録 は、顔写真の一覧の「登録品質」と同じ判定（今のモデルの写真が2枚以上ある生徒だけが当てはまる） --}}
                 <select name="faces" aria-label="顔写真で絞り込む" onchange="this.form.requestSubmit()">
-                    <option value="">顔写真：すべて</option>
+                    <button data-placeholder="顔写真で絞り込む"><selectedcontent></selectedcontent></button>
+                    <option value="">すべての顔写真</option>
                     @foreach ($faceFilters as $value => $label)
                         <option value="{{ $value }}" @selected($faces === $value)>{{ $label }}</option>
                     @endforeach
