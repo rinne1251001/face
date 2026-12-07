@@ -510,7 +510,7 @@ button {
     検索
 ========================= */
 .search-container {
-    display: flex;
+    display: grid;
     flex-wrap: wrap; /* スマホの幅では、絞り込みの欄を次の行に回す（横にはみ出さないように） */
     gap: 5px;
     color: var(--color-main);
@@ -530,12 +530,55 @@ button {
     padding: 10px 20px;
 }
 .search-container select {
-    outline: none;
-    border: var(--color-main) 1px solid;
-    padding: 10px 50px 10px 20px;
-    appearance: none;
-    /* 画像（data:）の中では var(--color-main) が使えないので、色を直接書く（# は %23 と書く） */
-    background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M0 0l5 6 5-6z' fill='%238090C1'/></svg>") no-repeat right 20px center / 10px;
+    appearance: base-select;
+    align-items: center;
+    width: min(100%, 15rem);
+    padding: 0.3rem .7rem 0.3rem 1rem;
+    border: none;
+    border-radius: 0;
+    background: var(--color-main);
+    color: var(--color-white);
+    cursor: pointer;
+
+    & selectedcontent {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* 開いている間は、選んだ名前の代わりに見出しを出す */
+    &:open selectedcontent { display: none; }
+    &:open > button::before { content: attr(data-placeholder); }
+
+    &::picker-icon { content: "\25BE"; transition: rotate .2s; }
+    &:open::picker-icon { rotate: -180deg; }
+
+    &::picker(select) {
+        appearance: base-select;
+        width: anchor-size(width);
+        max-height: min(15rem, 100%);
+        border: none;
+        scrollbar-width: none;
+        position-try-fallbacks: none;
+        clip-path: inset(0 0 100% 0);
+        transition: .2s allow-discrete;
+    }
+    &:open::picker(select) {
+        clip-path: inset(0);
+        @starting-style { clip-path: inset(0 0 100% 0); }
+    }
+
+    & option {
+        display: block;
+        padding: 1rem;
+        background: var(--color-sub);
+        color: var(--color-font);
+        text-align: center;
+
+        &:first-of-type:disabled { display: none; }
+        &:checked { font-weight: bold; }
+        &::checkmark { display: none; }
+    }
 }
 .search-container .clear-link {
     align-self: center;
@@ -584,57 +627,18 @@ button {
 /* =========================
     select
 ========================= */
- .selectbox {
-    appearance: base-select;
-    align-items: center;
-    width: min(100%, 15rem);
-    padding: 1rem .7rem 1rem 1rem;
-    border: none;
-    border-radius: 0;
-    background: var(--color-main);
-    color: var(--color-white);
-    cursor: pointer;
-
-    & selectedcontent {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    /* 開いている間は、選んだ名前の代わりに見出しを出す */
-    &:open selectedcontent { display: none; }
-    &:open > button::before { content: attr(data-placeholder); }
-
-    &::picker-icon { content: "\25BE"; transition: rotate .2s; }
-    &:open::picker-icon { rotate: -180deg; }
-
-    &::picker(select) {
-        appearance: base-select;
-        width: anchor-size(width);
-        max-height: min(15rem, 100%);
-        border: none;
-        scrollbar-width: none;
-        position-try-fallbacks: none;
-        clip-path: inset(0 0 100% 0);
-        transition: .2s allow-discrete;
-    }
-    &:open::picker(select) {
-        clip-path: inset(0);
-        @starting-style { clip-path: inset(0 0 100% 0); }
-    }
-
-    & option {
-        display: block;
-        padding: 1rem;
-        background: var(--color-sub);
-        color: var(--color-font);
-        text-align: center;
-
-        &:first-of-type:disabled { display: none; }
-        &:checked { font-weight: bold; }
-        &::checkmark { display: none; }
-    }
+.selectbox {
+    outline: none;
+    color: var(--color-main);
+    border: var(--color-main) 1px solid;
+    padding: 10px 50px 10px 20px;
+    appearance: none;
+    background:
+        linear-gradient(to bottom left,  var(--color-main) 50%, transparent 50%) right 25px center / 5px 6px no-repeat,
+        linear-gradient(to bottom right, var(--color-main) 50%, transparent 50%) right 20px center / 5px 6px no-repeat;
 }
+
+   
 
 /* =========================
     checkbox

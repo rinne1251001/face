@@ -17,8 +17,7 @@
 /* 顔写真の見出し（入力欄ではないので .input の外） */
 .form-label { display: block; font-size: 14px; font-weight: 600; color: var(--color-main); margin-bottom: 6px; }
 .required-badge { color: var(--color-danger); font-size: 12px; margin-left: 4px; }
-/* 選択欄（.input は select の見た目を決めていないので、.input の入力欄と同じ見た目にする） */
-.input > select { min-width: 0; background-color: color-mix(in srgb, var(--color-font-light), transparent 80%); border: none; outline: none; padding: 7px 10px; font-size: 1.05em; }
+
 /* チェックボックスには、.input の入力欄の見た目（背景・余白）を付けない */
 .input input[type="checkbox"] { padding: 0; background: none; }
 
@@ -107,8 +106,9 @@
                         <div>
                             <div class="input">
                                 <label for="department_id">学科 <span class="required-badge">*</span> <span class="optional-note">{{ $year->label }}の学科</span></label>
-                                <select id="department_id" name="department_id" required>
-                                    <option value="">選択してください</option>
+                                <select class="selectbox" id="department_id" name="department_id" required>
+                                    <button data-placeholder="学科"><selectedcontent></selectedcontent></button>    
+                                    <option value="" selected disabled>選択してください</option>
                                     @foreach ($departments as $department)
                                         <option value="{{ $department->id }}" @selected(old('department_id', $enrollment->department_id) == $department->id)>
                                             {{ $department->name }}（{{ $department->years }}年制）
@@ -123,7 +123,7 @@
                         <div>
                             <div class="input">
                                 <label for="grade">学年 <span class="required-badge">*</span></label>
-                                <select id="grade" name="grade" required>
+                                <select class="selectbox" id="grade" name="grade" required>
                                     @for ($g = 1; $g <= $maxGrade; $g++)
                                         <option value="{{ $g }}" @selected((int) old('grade', $enrollment->grade) === $g)>{{ $g }}年</option>
                                     @endfor
@@ -136,7 +136,7 @@
                         <div>
                             <div class="input">
                                 <label for="school_class_id">クラス <span class="optional-note">決まっていなければ「未定」</span></label>
-                                <select id="school_class_id" name="school_class_id">
+                                <select class="selectbox" id="school_class_id" name="school_class_id">
                                     <option value="">未定</option>
                                     @foreach ($classes as $schoolClass)
                                         <option value="{{ $schoolClass->id }}" @selected(old('school_class_id', $enrollment->school_class_id) == $schoolClass->id)>
