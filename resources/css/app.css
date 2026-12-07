@@ -550,21 +550,30 @@ button {
 /* =========================
     input
 ========================= */
-.input {
+ .input {
     display: grid;
     gap: 5px;
 }
 .input label {
-    font-size: 0.95em;
+    font-size: 0.8em;
     padding-left: 2px;
+    font-weight: bolder;
+    color: var(--color-main);
 }
 .input input {
     min-width: 0;
-    background-color: color-mix(in srgb, var(--color-font-light), transparent 80%);
-    border: none;
+    border: 1.5px solid var(--color-main);
+    border-radius: 10px;
     outline: none;
     padding: 7px 10px;
     font-size: 1.05em;
+}
+.input input::placeholder {
+    color: var(--color-main);
+    opacity: 0.5;
+}
+.input input:focus {
+    outline: 1px solid var(--color-main);
 }
 .input-error {
     color: var(--color-accent);
@@ -575,17 +584,123 @@ button {
 /* =========================
     select
 ========================= */
+ .selectbox {
+    appearance: base-select;
+    align-items: center;
+    width: min(100%, 15rem);
+    padding: 1rem .7rem 1rem 1rem;
+    border: none;
+    border-radius: 0;
+    background: var(--color-main);
+    color: var(--color-white);
+    cursor: pointer;
 
+    & selectedcontent {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* 開いている間は、選んだ名前の代わりに見出しを出す */
+    &:open selectedcontent { display: none; }
+    &:open > button::before { content: attr(data-placeholder); }
+
+    &::picker-icon { content: "\25BE"; transition: rotate .2s; }
+    &:open::picker-icon { rotate: -180deg; }
+
+    &::picker(select) {
+        appearance: base-select;
+        width: anchor-size(width);
+        max-height: min(15rem, 100%);
+        border: none;
+        scrollbar-width: none;
+        position-try-fallbacks: none;
+        clip-path: inset(0 0 100% 0);
+        transition: .2s allow-discrete;
+    }
+    &:open::picker(select) {
+        clip-path: inset(0);
+        @starting-style { clip-path: inset(0 0 100% 0); }
+    }
+
+    & option {
+        display: block;
+        padding: 1rem;
+        background: var(--color-sub);
+        color: var(--color-font);
+        text-align: center;
+
+        &:first-of-type:disabled { display: none; }
+        &:checked { font-weight: bold; }
+        &::checkmark { display: none; }
+    }
+}
 
 /* =========================
     checkbox
 ========================= */
+.checkbox {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    stroke: var(--color-font-light);
+    cursor: pointer;
+    transition: .2s;
 
+    & input { position: absolute; opacity: 0; }
+    & svg {
+        box-sizing: border-box;
+        width: 1.4em;
+        height: 1.4em;
+        padding: 4px;
+        border: 1.5px solid var(--color-font-light);
+        border-radius: 50%;
+        margin-top: 1px;
+    }
+    &:has(:checked) {
+        color: var(--color-main);
+        stroke: var(--color-bg);
+        font-weight: bolder;
+        & svg {
+            background: var(--color-main);
+            border-color: var(--color-main);
+        }
+    }
+    @media (hover: hover) {
+        &:hover {
+            opacity: .8;
+        }
+    }
+}
 
 /* =========================
     ページネーション
 ========================= */
-
+.pagination,
+.pagination a,
+.pagination .cur {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    transition: .2s;
+}
+.pagination { gap: 10px; }
+.pagination a,
+.pagination .cur {
+    width: 2.5em;
+    height: 2.5em;
+    border: var(--color-main) 1px solid;
+    border-radius: 50%;
+}
+.pagination span {
+    color: var(--color-main);
+}
+.pagination .cur,
+.pagination a:hover {
+    color: var(--color-white);
+    background-color: var(--color-main);
+}
 
 
 

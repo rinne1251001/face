@@ -63,7 +63,7 @@
                 <button>保存</button>
             @endif
         </form>
-        <p><a href="{{ route('admin.classes.index', ['year' => $year->year]) }}">クラス一覧へ戻る</a></p>
+        <p><a href="{{ route('admin.classes.index', ['year' => $year->year]) }}">へ戻る</a></p>
     </div>
 </main>
 @endsection
