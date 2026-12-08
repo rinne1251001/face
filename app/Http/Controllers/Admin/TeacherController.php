@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
+use App\Models\Department;
 use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectScheduleRoom;
@@ -12,6 +14,7 @@ use App\Models\Teacher;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -22,9 +25,12 @@ use Illuminate\View\View;
 // 受け持ちクラス・担当授業は年度ごとに違うので、?year=2026 の年度（なければ今年度）の分だけを表示・保存する
 class TeacherController extends Controller
 {
+    use SortsList; // applySort()
     use UsesAcademicYear; // findYear()（年度がまだ1つもなくても、教師は登録できるようにする）
 
-    public function index(Request $request): View|RedirectResponse
+    // 一覧（検索・担当学年・受け持ちクラス・担当授業での絞り込み・並び替え）
+    //   受け持ちクラス・担当授業は、選んでいる年度の分だけで表示・絞り込み・並び替えをする
+    public function index(Request $request): Response|RedirectResponse
     {
         if (! AcademicYear::query()->exists()) {
             return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
@@ -39,13 +45,34 @@ class TeacherController extends Controller
 
         // 空白（全角の空白も）で区切って、キーワードごとに分ける
         // 例：「山田 数学」→ ['山田', '数学']（両方に当てはまる教師だけを出す）
-        $keywords = preg_split('/[\s ]+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $keywords = preg_split('/[\s　]+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        // 担当学年：範囲の外や数字以外は 0（すべて）
+        $maxGrade = Department::maxYears();
+        $grade = $request->integer('grade');
+        if ($grade < 1 || $grade > $maxGrade) {
+            $grade = 0;
+        }
+        // 受け持ちクラス・担当授業：'none' なら「1つもない教師」。数字ならそのクラス・授業。どちらでもなければ 0（すべて）
+        $classId = $request->query('class_id') === 'none' ? 'none' : $request->integer('class_id');
+        $subjectId = $request->query('subject_id') === 'none' ? 'none' : $request->integer('subject_id');
+
+        // その年度のクラス・授業だけにする条件（受け持ち・担当の表示・絞り込み・数えるときに使う）
+        $inYearClasses = fn ($c) => $c->where('school_classes.academic_year_id', $yearId);
+        $inYearSubjects = fn ($s) => $s->where('subjects.academic_year_id', $yearId);
 
         // リレーションごとに with() を分ける（1つの配列にまとめると、引数がどちらのリレーションか PHPStan が区別できない）
         // 受け持ちクラス・担当授業は、その年度の分だけ
         $query = Teacher::query()
-            ->with('schoolClasses', fn ($c) => $c->where('school_classes.academic_year_id', $yearId)->orderBy('name'))
-            ->with('subjects', fn ($s) => $s->where('subjects.academic_year_id', $yearId)->with('schedules')->orderBySchedule());
+            ->with('schoolClasses', fn ($c) => $inYearClasses($c)->orderBy('name'))
+            ->with('subjects', fn ($s) => $inYearSubjects($s)->with('schedules')->orderBySchedule())
+            ->withCount(['subjects' => $inYearSubjects]) // その年度の担当授業の数（$teacher->subjects_count。並び替えに使う）
+            // 担当学年：その学年のクラスを受け持っている教師（担当授業の学年は見ない）
+            ->when($grade > 0, fn ($w) => $w->whereHas('schoolClasses', fn ($c) => $inYearClasses($c)->where('grade', $grade)))
+            ->when($classId === 'none', fn ($w) => $w->whereDoesntHave('schoolClasses', $inYearClasses))
+            ->when(is_int($classId) && $classId > 0, fn ($w) => $w->whereHas('schoolClasses', fn ($c) => $c->whereKey($classId)))
+            ->when($subjectId === 'none', fn ($w) => $w->whereDoesntHave('subjects', $inYearSubjects))
+            ->when(is_int($subjectId) && $subjectId > 0, fn ($w) => $w->whereHas('subjects', fn ($s) => $s->whereKey($subjectId)));
 
         // キーワードが、名前・ログインID・受け持ちクラス名・担当授業名のどれかに含まれる教師
         foreach ($keywords as $keyword) {
@@ -53,16 +80,54 @@ class TeacherController extends Controller
             $query->where(fn ($w) => $w
                 ->where('name', 'like', $like)
                 ->orWhere('login_id', 'like', $like)
-                ->orWhereHas('schoolClasses', fn ($c) => $c->where('school_classes.academic_year_id', $yearId)->where('name', 'like', $like))
-                ->orWhereHas('subjects', fn ($s) => $s->where('subjects.academic_year_id', $yearId)->where('name', 'like', $like)));
+                ->orWhereHas('schoolClasses', fn ($c) => $inYearClasses($c)->where('name', 'like', $like))
+                ->orWhereHas('subjects', fn ($s) => $inYearSubjects($s)->where('name', 'like', $like)));
         }
 
-        return view('admin.teachers.index', [
-            'year' => $year,
-            'teachers' => $query->orderBy('name')->get(),
-            'q' => $q,
-            'total' => Teacher::count(), // 検索に関係なく、登録されている教師の人数
-        ]);
+        // 並び替え（何も指定がなければ名前順）
+        [$sort, $direction] = $this->applySort($query, $request, $this->sortColumns($yearId), 'name');
+        $teachers = $query
+            ->orderBy('name')   // 同じ値どうしは名前順
+            ->orderBy('id')
+            ->paginate(config('app.per_page'))
+            ->withQueryString(); // ページ送りのリンクにも、年度・検索・絞り込み・並び順の条件を付ける
+
+        // 何か1つでも絞り込んでいるか（「クリア」の表示と、0件のときの文に使う）
+        $filtering = $q !== '' || $grade > 0 || $classId !== 0 || $subjectId !== 0;
+
+        // Ajax（見出しを押した並び替え）のときは、一覧の表の部分だけを返す
+        $view = $request->ajax() ? 'admin.teachers.partials.list' : 'admin.teachers.index';
+
+        return response()
+            ->view($view, [
+                'year' => $year,
+                'teachers' => $teachers,
+                'total' => Teacher::count(), // 検索に関係なく、登録されている教師の人数
+                // 絞り込みの選択肢（その年度のクラス・授業だけ）
+                'maxGrade' => $maxGrade,
+                'classes' => $year->schoolClasses()->orderBy('grade')->orderBy('name')->get(),
+                'subjects' => Subject::with('schedules')->where('subjects.academic_year_id', $yearId)->orderBySchedule()->get(),
+                ...compact('q', 'grade', 'classId', 'subjectId', 'filtering', 'sort', 'direction'),
+            ])
+            // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
+            ->header('Vary', 'X-Requested-With');
+    }
+
+    // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）
+    /** @return array<string, mixed> */
+    private function sortColumns(int $yearId): array
+    {
+        return [
+            'name' => 'name',
+            'login_id' => 'login_id',
+            // 受け持ちクラス：その年度の受け持ちクラスのうち、名前がいちばん前のもの（受け持ちがなければ、昇順で先頭）
+            'class' => SchoolClass::selectRaw('min(school_classes.name)')
+                ->join('school_class_teacher', 'school_class_teacher.school_class_id', '=', 'school_classes.id')
+                ->whereColumn('school_class_teacher.teacher_id', 'teachers.id')
+                ->where('school_classes.academic_year_id', $yearId),
+            // 担当授業：その年度の担当授業の数（withCount で作った列）
+            'subjects' => 'subjects_count',
+        ];
     }
 
     public function create(Request $request): View

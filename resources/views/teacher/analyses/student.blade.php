@@ -2,16 +2,7 @@
 @section('title', $student->name . 'の分析詳細')
 @push('styles')
     <style>
-        .profile-container {
-            overflow-x: auto;
-            max-width: 100%;
-        }
-        .profile-container th {
-            text-align: right;
-        }
-        .profile-container td {
-            padding: 2px 20px;
-        }
+
     </style>
 @endpush
 @section('content')
@@ -23,7 +14,7 @@
                 <h1>{{ $student->name }}の分析詳細</h1>
             </div>
 
-            <div class="profile-container">
+            <div class="table-container">
                 <table>
                     {{-- 出席番号・クラス・担任は、今年度の在籍の値 --}}
                     <tr><th>名前</th><td>{{ $student->name }}（{{ $student->furigana }}）</td></tr>

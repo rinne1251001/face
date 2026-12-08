@@ -402,6 +402,7 @@ button {
 .index-container {
     display: grid;
     gap: 20px;
+    grid-template-columns: minmax(0, 1fr);
 }
 
 /* =========================
@@ -598,7 +599,7 @@ button {
 /* =========================
     input
 ========================= */
- .input {
+.input {
     display: grid;
     gap: 5px;
 }
@@ -642,8 +643,6 @@ button {
         linear-gradient(to bottom left,  var(--color-main) 50%, transparent 50%) right 25px center / 5px 6px no-repeat,
         linear-gradient(to bottom right, var(--color-main) 50%, transparent 50%) right 20px center / 5px 6px no-repeat;
 }
-
-   
 
 /* =========================
     checkbox

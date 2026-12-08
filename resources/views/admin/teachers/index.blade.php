@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', '教師一覧')
 @push('styles')
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
 <style>
     :root {
         --text-sub: #4f4d60;
@@ -12,44 +13,15 @@
         --danger: #b86e62;
     }
 
-    .page-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 12px;
-    }
-
-    .summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; padding: 16px; border: 1px solid var(--color-font-light); border-radius: 8px; background: var(--color-bg); }
-    .count { display: block; margin-top: 3px; font-size: 26px; font-weight: 800; }
-    .count small,
-    .subtext { color: var(--color-font-light); font-size: 13px; }
-
-    .card { overflow: hidden; border: 1px solid var(--color-font-light); border-radius: 8px; background: var(--color-bg); }
-    .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px; border-bottom: 1px solid var(--color-font-light); }
-    .toolbar h2 { margin: 0; font-size: 16px; }
-    .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .search-input { min-width: 220px; padding: 8px 12px; border: 1px solid var(--color-font-light); border-radius: 6px; font-size: 14px; }
-    tbody tr:last-child td { border-bottom: 0; }
-
-    .person { display: flex; align-items: center; gap: 10px; min-width: 150px; }
-    .avatar { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 10px; background: var(--avatar-cool-bg); color: var(--color-main); font-weight: 800; }
     .avatar--warm { background: var(--avatar-warm-bg); color: var(--avatar-warm-color); }
-    .name,
-    .subject { display: block; color: var(--color-font); font-weight: 700; }
-    .name a { color: inherit; text-decoration: none; }
+    .name a { display: block; color: var(--color-font); font-weight: 700; color: inherit; text-decoration: none; }
     .name a:hover { text-decoration: underline; }
-    .subtext { display: block; margin-top: 3px; color: var(--color-font-light); font-size: 11px; }
+    td div + div { margin-top: 5px; }
+    .subtext { display: block; margin-top: 3px; color: var(--color-font-light); font-size: 11px; color: var(--color-font-light); font-size: 13px; }
     .tags,
     .actions { display: flex; flex-wrap: wrap; gap: 6px; white-space: nowrap; }
-    .tag { padding: 4px 7px; border-radius: 5px; background: var(--tag-bg); color: var(--tag-color); font-size: 11px; }
     .btn-action { display: inline-block; padding: 4px 8px; border: 1px solid var(--color-font-light); border-radius: 4px; background: var(--color-bg); color: var(--color-main); font-size: 13px; text-decoration: none; }
     .btn-action--delete { color: var(--danger); }
-
-    @media (max-width: 767px) {
-        .toolbar,
-        .summary { align-items: flex-start; flex-direction: column; }
-    }
 </style>
 @endpush
 @section('content')
@@ -66,82 +38,59 @@
             @include('admin.partials.year-switch', ['year' => $year])
         @endif
 
-        <section class="summary" aria-label="教師数">
-            <div>
-                <span class="subtext">登録されている教師</span>
-                <span class="count">{{ $total }}<small> 名</small></span>
-            </div>
-        </section>
+        <div class="index-container">
+            {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+            <form class="search-container" method="GET" action="{{ route('admin.teachers.index') }}" role="search">
+                <div style="display: flex;">
+                    <input type="search" name="q" value="{{ $q }}" placeholder="名前・ログインID・クラス・授業で検索..." aria-label="教師を検索">
+                    <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                </div>
+                <div>
+                    {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（受け持ちクラス・担当授業は、選んでいる年度の分で絞り込む） --}}
+                    {{-- 担当学年：その学年のクラスを受け持っているか、その学年の授業を担当している教師 --}}
+                    <select name="grade" aria-label="担当学年で絞り込む" onchange="this.form.requestSubmit()">
+                        <button data-placeholder="学年"><selectedcontent></selectedcontent></button>
+                        <option value="">すべての学年</option>
+                        @for ($g = 1; $g <= $maxGrade; $g++)
+                            <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
+                        @endfor
+                    </select>
+                    <select name="class_id" aria-label="受け持ちクラスで絞り込む" onchange="this.form.requestSubmit()">
+                        <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
+                        <option value="">すべてのクラス</option>
+                        <option value="none" @selected($classId === 'none')>受け持ちクラスなし</option>
+                        @foreach ($classes as $class)
+                            <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
+                        @endforeach
+                    </select>
+                    <select name="subject_id" aria-label="担当授業で絞り込む" onchange="this.form.requestSubmit()">
+                        <button data-placeholder="授業"><selectedcontent></selectedcontent></button>
+                        <option value="">すべての授業</option>
+                        <option value="none" @selected($subjectId === 'none')>担当授業なし</option>
+                        @foreach ($subjects as $subject)
+                            <option value="{{ $subject->id }}" @selected($subjectId === $subject->id)>{{ $subject->name }}（{{ $subject->schedule_label }}）</option>
+                        @endforeach
+                    </select>
+                </div>
+                {{-- 検索しても、いまの年度・並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
+                <input type="hidden" name="year" value="{{ $year->year }}">
+                <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
+                <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
+                {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
+                @if ($filtering)
+                    <a class="clear-link" href="{{ route('admin.teachers.index', ['year' => $year->year]) }}">クリア</a>
+                @endif
+            </form>
 
-        <section class="card" aria-labelledby="teacher-demo-title">
-            <div class="toolbar">
-                <h2 id="teacher-demo-title">教師アカウント</h2>
-                <form class="search" method="GET" action="{{ route('admin.teachers.index') }}" role="search">
-                    <input class="search-input" type="search" name="q" value="{{ $q }}"
-                           placeholder="⌕ 名前・ログインID・クラス・授業で検索..." aria-label="教師を検索">
-                    <button class="btn" type="submit">検索</button>
-                    @if ($q !== '')
-                        <a class="btn-action" href="{{ route('admin.teachers.index') }}">クリア</a>
-                    @endif
-                    @if ($year)
-                        <input type="hidden" name="year" value="{{ $year->year }}">
-                    @endif
-                </form>
+            {{-- data-ajax-list：この中の見出し（data-ajax が付いたリンク）を押すと、リロードせずにここだけ入れ替わる --}}
+            <div data-ajax-list>
+                @include('admin.teachers.partials.list')
             </div>
+        </div>
 
-            <div class="table-container">
-                <table>
-                    <thead>
-                        <tr><th>教師</th><th>ログインID</th><th>受け持ちクラス（{{ $year?->label }}）</th><th>担当授業（{{ $year?->label }}）</th><th>操作</th></tr>
-                    </thead>
-                    <tbody>
-                        @forelse ($teachers as $teacher)
-                            <tr>
-                                <td>
-                                    <div class="person">
-                                        <span class="avatar">{{ mb_substr($teacher->name, 0, 1) }}</span>
-                                        <span>
-                                            <span class="name"><a href="{{ route('admin.teachers.show', $teacher) }}">{{ $teacher->name }}</a></span>
-                                            <span class="subtext">{{ $teacher->can_login ? '教師アカウント' : 'ログイン不可' }}</span>
-                                        </span>
-                                    </div>
-                                </td>
-                                <td>{{ $teacher->login_id }}</td>
-                                <td>
-                                    <div class="tags">
-                                        @forelse ($teacher->schoolClasses as $schoolClass)
-                                            <span class="tag">{{ $schoolClass->name }}</span>
-                                        @empty
-                                            <span>なし</span>
-                                        @endforelse
-                                    </div>
-                                </td>
-                                <td>
-                                    @forelse ($teacher->subjects as $subject)
-                                        <div><span class="subject">{{ $subject->name }}</span><span class="subtext">{{ $subject->schedule_label }}</span></div>
-                                    @empty
-                                        未設定
-                                    @endforelse
-                                </td>
-                                <td>
-                                    <div class="actions">
-                                        <a class="btn-action" href="{{ route('admin.teachers.show', [$teacher, 'year' => $year?->year]) }}">詳細</a>
-                                        <a class="btn-action" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year?->year]) }}">編集</a>
-                                        <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" onsubmit="return confirm('この教師を削除しますか？')">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button class="btn-action btn-action--delete">削除</button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="5">{{ $q !== '' ? "「{$q}」に当てはまる教師はいません。" : '教師が登録されていません。' }}</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-        </section>
     </div>
 </main>
 @endsection
+@push('scripts')
+    @vite('resources/js/ajax-list.js')
+@endpush

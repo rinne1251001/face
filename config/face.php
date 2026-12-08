@@ -1,7 +1,7 @@
 <?php
 
 return [
-    // public/js/face-engine.js の MODEL_VERSION と必ず一致させる
+    // resources/js/face-engine.js の MODEL_VERSION と必ず一致させる
     'model_version' => env('FACE_MODEL_VERSION', 'human-3.3.6-faceres'),
 
     // 判定しきい値（コサイン類似度）。初期値は仮なので、照合テスト画面で実測して調整する

@@ -2,53 +2,34 @@
 @section('title', $subject->name.' の出席')
 @push('styles')
 <style>
-    .list-table {
-        overflow-x: auto;
-        max-width: 100%;
+    .list-table th a { color: var(--color-bg); }
+    /* 名前とフリガナ：ルビ（rt）を「名前の上の行」として並べる
+       ふつうのルビは行の上にはみ出して表示されるので、td の padding の中に入ってしまう
+       縦に並べると、ルビの高さもセルの中身に数えられるので、上下の空白（padding）がそろう */
+    .list-table td ruby {
+        display: inline-flex;
+        flex-direction: column-reverse; /* HTML では「名前 → rt」の順なので、逆にして rt を上にする */
+        align-items: center;            /* 名前とフリガナを中央でそろえる */
+        vertical-align: top;            /* 文字の下にできる余白（ベースライン分）を作らない */
+        line-height: 1.3;
     }
-    .list-table table {
-        border-collapse: separate;
-        border-spacing: 0;
-    }
-    .list-table th {
-        background-color: var(--color-main);
-        color: var(--color-bg);
-        border: 1px solid var(--color-bg);
-        padding: 7px 20px;
-    }
-    .list-table td {
-        color: var(--color-main);
-        border: 1px solid var(--color-main);
-        padding: 10px 20px;
-    }
-
-    .list-table th,
-    .list-table td {
-        white-space: nowrap;
-        border-width: 0 1px 1px 0;
-    }
-    /* 先頭の列（名前・時限・授業名）は左に固定して、横にスクロールして前の月を見ても見えるようにする
-        折り返してよいが、1〜2文字ずつにならないように、幅は 6em 以上 */
-    .list-table tr > :first-child {
-        position: sticky;
-        left: 0;
-        z-index: 1;
-        white-space: normal;
-        min-width: 6em;
-        border-left-width: 1px;
-    }
-    .list-table td:first-child {
-        background-color: var(--color-bg); /* 下を流れる列が透けないように */
-    }
-    .list-table thead th {
-        border-top-width: 1px;
+    .list-table td rt {
+        font-size: 0.6em;
+        line-height: 1.2;
     }
 
     .list-table select {
         border: none;
         appearance: none;
         -webkit-appearance: none;
-        -moz-appearance: none;
+        -moz-appearance: none; 
+    }
+
+    /* 選択授業の列：セルの上に、その生徒が受けている授業の名前を小さく出す */
+    .list-table .elective-name {
+        display: block;
+        font-size: 0.8em;
+        color: var(--color-font-light);
     }
 
     /* 変更したけれど、まだ反映していないセル */
@@ -174,7 +155,7 @@
                         </tr>
                         @forelse ($students as $student)
                             <tr data-student="{{ $student->id }}">
-                                <td>{{ $student->name }}</td>
+                                <td><ruby>{{ $student->name }}<rt>{{ $student->furigana }}</rt></ruby></td>
                                 <td>{{ $student->student_number }}</td>
                                 <td>{{ $student->enrollmentFor($year)?->schoolClass?->name ?? '未定' }}</td>
                                 @foreach ($periods as $period)

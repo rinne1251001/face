@@ -3,6 +3,22 @@
 
 @push('styles')
 <style>
+    .list-table th a { color: var(--color-bg); }
+    /* 名前とフリガナ：ルビ（rt）を「名前の上の行」として並べる
+       ふつうのルビは行の上にはみ出して表示されるので、td の padding の中に入ってしまう
+       縦に並べると、ルビの高さもセルの中身に数えられるので、上下の空白（padding）がそろう */
+    .list-table td ruby {
+        display: inline-flex;
+        flex-direction: column-reverse; /* HTML では「名前 → rt」の順なので、逆にして rt を上にする */
+        align-items: center;            /* 名前とフリガナを中央でそろえる */
+        vertical-align: top;            /* 文字の下にできる余白（ベースライン分）を作らない */
+        line-height: 1.3;
+    }
+    .list-table td rt {
+        font-size: 0.6em;
+        line-height: 1.2;
+    }
+
     .list-table select {
         border: none;
         appearance: none;
@@ -90,7 +106,7 @@
                             </tr>
                             @foreach ($students as $student)
                                 <tr>
-                                    <td>{{ $student->name }}</td>
+                                    <td><ruby>{{ $student->name }}<rt>{{ $student->furigana }}</rt></ruby></td>
                                     @foreach ($columns as ['subjects' => $columnSubjects, 'period' => $period, 'elective' => $elective])
                                         <td>
                                             {{-- この列で、この生徒が受けている授業（クラスの授業の列なら0か1つ。選択授業の列なら、その生徒が選んだ授業） --}}
