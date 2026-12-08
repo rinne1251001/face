@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -15,14 +17,29 @@ use Illuminate\View\View;
 // 修業年限（何年で卒業するか）は学科ごとに決まり、年度更新の「卒業」の判定に使う
 class DepartmentController extends Controller
 {
-    public function index(): View
-    {
-        $departments = Department::query()
-            ->withCount($this->studentsCount()) // 生徒数（卒業生も含む。$department->students_count で使える）
-            ->orderBy('id')
-            ->get();
+    use SortsList; // applySort()
 
-        return view('admin.departments.index', compact('departments'));
+    // 一覧（学科名・修業年限・生徒数で並び替えできる。何も指定がなければ登録した順）
+    public function index(Request $request): Response
+    {
+        $query = Department::query()
+            ->withCount($this->studentsCount()); // 生徒数（卒業生も含む。$department->students_count で使える）
+
+        [$sort, $direction] = $this->applySort($query, $request, [
+            'id' => 'id',                  // 登録した順（見出しはない。何も指定がないときの並び順）
+            'name' => 'name',
+            'years' => 'years',
+            'students' => 'students_count', // withCount で作った「生徒数」の列
+        ], 'id');
+        $departments = $query->orderBy('id')->get(); // 同じ値どうしは登録した順
+
+        // Ajax（見出しを押した並び替え）のときは、一覧の表の部分だけを返す
+        $view = $request->ajax() ? 'admin.departments.partials.list' : 'admin.departments.index';
+
+        return response()
+            ->view($view, compact('departments', 'sort', 'direction'))
+            // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
+            ->header('Vary', 'X-Requested-With');
     }
 
     public function create(): View

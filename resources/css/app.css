@@ -603,7 +603,8 @@ button {
     display: grid;
     gap: 5px;
 }
-.input label {
+.input label,
+.label {
     font-size: 0.8em;
     padding-left: 2px;
     font-weight: bolder;
@@ -611,11 +612,11 @@ button {
 }
 .input input {
     min-width: 0;
+    color: var(--color-font);
     border: 1.5px solid var(--color-main);
     border-radius: 10px;
     outline: none;
-    padding: 7px 10px;
-    font-size: 1.05em;
+    padding: 10px 20px;
 }
 .input input::placeholder {
     color: var(--color-main);
@@ -623,6 +624,12 @@ button {
 }
 .input input:focus {
     outline: 1px solid var(--color-main);
+}
+.input .input-data {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 3px;
 }
 .input-error {
     color: var(--color-accent);
@@ -635,8 +642,9 @@ button {
 ========================= */
 .selectbox {
     outline: none;
-    color: var(--color-main);
-    border: var(--color-main) 1px solid;
+    color: var(--color-font);
+    border: 1.5px solid var(--color-main);
+    border-radius: 10px;
     padding: 10px 50px 10px 20px;
     appearance: none;
     background:

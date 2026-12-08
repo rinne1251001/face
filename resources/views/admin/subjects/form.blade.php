@@ -27,22 +27,6 @@
             min-width: 0;
         }
 
-        /* チェックボックスには、.input の入力欄の見た目（背景・余白）を付けない */
-        .input input[type="checkbox"] {
-            padding: 0;
-            background: none;
-        }
-
-        /* 学年の選択欄（.input は select の見た目を決めていないので、.input の入力欄と同じ見た目にする） */
-        .input > select {
-            min-width: 0;
-            background-color: color-mix(in srgb, var(--color-font-light), transparent 80%);
-            border: none;
-            outline: none;
-            padding: 7px 10px;
-            font-size: 1.05em;
-        }
-
         .check-container {
             position: relative;
             justify-self: start;
@@ -93,13 +77,6 @@
         }
 
         /* 曜日と時限 */
-        .same-periods {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            padding: 6px 2px;
-        }
-
         .schedule-list {
             display: grid;
             gap: 8px;
@@ -199,7 +176,7 @@
         .hint {
             color: var(--color-font-light1);
             font-size: 0.85em;
-            padding: 4px 2px 0;
+            padding: 10px 2px 5px;
         }
 
         /* 時限の選択欄（教室・担当教師の選択欄と同じ枠にする） */
@@ -219,15 +196,15 @@
             border-color: var(--color-main);
         }
 
-        .search-container {
+        .subject-search {
             position: relative;
             width: 100%;
         }
-        .search-container input {
+        .subject-search input {
             outline: none;
             width: 100%;
         }
-        .search-container ul {
+        .subject-search ul {
             position: absolute;
             width: 100%;
             top: 100%;
@@ -240,10 +217,10 @@
             box-shadow: 4px 4px 10px rgba(0, 0, 0, 0.15);
         }
         /* 検索欄（または候補）にフォーカスがあり、候補が1件以上あるときだけ一覧を開く */
-        .search-container:focus-within ul:has(> li) {
+        .subject-search:focus-within ul:has(> li) {
             display: block;
         }
-        .search-container li {
+        .subject-search li {
             padding: 15px 20px;
             cursor: pointer;
             background-color: var(--color-sub);
@@ -251,24 +228,24 @@
             align-items: flex-end;
             gap: 7px;
         }
-        .search-container li:hover,
-        .search-container li:focus {
+        .subject-search li:hover,
+        .subject-search li:focus {
             filter: brightness(0.95);
             outline: none;
         }
-        .search-container li span:nth-child(2) {
+        .subject-search li span:nth-child(2) {
             font-size: 0.9em;
             opacity: 0.7;
         }
-        .search-container li.empty {
+        .subject-search li.empty {
             cursor: default;
             opacity: 0.7;
         }
-        .search-container li.empty:hover {
+        .subject-search li.empty:hover {
             filter: none;
         }
         /* キーボード（↑↓）で選んでいる候補 */
-        .search-container li.active {
+        .subject-search li.active {
             filter: brightness(0.9);
         }
         /* 選んだ担当教師・クラス */
@@ -341,7 +318,7 @@
                 <div>
                     <div class="input">
                         <label for="grade">学年</label>
-                        <select id="grade" name="grade" required>
+                        <select class="selectbox" id="grade" name="grade" required>
                             @for ($g = 1; $g <= $maxGrade; $g++)
                                 <option value="{{ $g }}" @selected((int) old('grade', $subject->grade) === $g)>{{ $g }}年</option>
                             @endfor
@@ -356,7 +333,7 @@
                 <div>
                     <div class="input">
                         <label for="teacher-search">担当教師<span style="font-size: 0.9em;">（名前・ログインIDで検索して選ぶ。何人でも追加できます）</span></label>
-                        <div class="search-container">
+                        <div class="subject-search">
                             {{-- name を付けないので、検索の文字そのものは送信されない --}}
                             <input type="search" id="teacher-search" placeholder="名前で検索" autocomplete="off"
                                 role="combobox" aria-controls="teacher-results" aria-expanded="false" aria-autocomplete="list">
@@ -383,7 +360,7 @@
                 <div>
                     <div class="input">
                         <label for="class-search">クラス<span style="font-size: 0.9em;">（クラス名で検索して選ぶ。何クラスでも追加できます。選ばなくても保存できます）</span></label>
-                        <div class="search-container">
+                        <div class="subject-search">
                             {{-- name を付けないので、検索の文字そのものは送信されない --}}
                             <input type="search" id="class-search" placeholder="クラス名で検索" autocomplete="off"
                                 role="combobox" aria-controls="class-results" aria-expanded="false" aria-autocomplete="list">
@@ -412,16 +389,20 @@
                     $checkedDays = array_map('intval', old('days', $subject->schedules->pluck('day_of_week')->all()));
                 @endphp
                 <div>
-                    <div class="input">
-                        <label>曜日と時限、教室と担当教師<span style="font-size: 0.9em;">（授業がある曜日にチェックして、時限を選ぶ。1限だけの授業は「1限〜1限」）</span></label>
-
-                        <label class="same-periods">
-                            <input type="checkbox" id="same-periods" name="same_periods" value="1" @checked(old('same_periods'))>
-                            全ての曜日を同じ時限にする
-                        </label>
+                    <div>
+                        <label class="label">曜日と時限、教室と担当教師<span style="font-size: 0.9em;">（授業がある曜日にチェックして、時限を選ぶ。1限だけの授業は「1限〜1限」）</span></label>
                         <div class="hint">
-                            教室と担当教師は、クラスを選んだときはクラスごとに、選ばないときは教室ごとに決めます（どちらも「未設定」のままで保存できます）。
-                            「＋ 追加」を押すと、教室と担当教師の欄が増えます。担当教師は、上の「担当教師」で選んだ教師から選びます。
+                            <div>
+                                <label class="checkbox">
+                                    <input type="checkbox" id="same-periods" name="same_periods" value="1" @checked(old('same_periods'))>
+                                    <svg><use href="#check" /></svg>
+                                    全ての曜日を同じ時限にする
+                                </label>
+                            </div>
+                            <p>
+                                教室と担当教師は、クラスを選んだときはクラスごとに、選ばないときは教室ごとに決めます（どちらも「未設定」のままで保存できます）。
+                                「＋ 追加」を押すと、教室と担当教師の欄が増えます。担当教師は、上の「担当教師」で選んだ教師から選びます。
+                            </p>
                         </div>
 
                         <div class="schedule-list" id="schedule-list">
@@ -484,20 +465,14 @@
                 <div>
                     <div class="input">
                         <label for="start_date">授業開始日（空なら年度の初めから）</label>
-                        {{-- 年度の外の日は選べないようにする（サーバーでもチェックする） --}}
-                        <input type="date" id="start_date" name="start_date" value="{{ old('start_date', $subject->start_date?->format('Y-m-d')) }}" min="{{ $year->start_date->format('Y-m-d') }}" max="{{ $year->end_date->format('Y-m-d') }}">
+                        <div class="input-data">
+                            {{-- 年度の外の日は選べないようにする（サーバーでもチェックする） --}}
+                            <input type="date" id="start_date" name="start_date" value="{{ old('start_date', $subject->start_date?->format('Y-m-d')) }}" min="{{ $year->start_date->format('Y-m-d') }}" max="{{ $year->end_date->format('Y-m-d') }}">
+                            <span>～</span>
+                            <input type="date" id="end_date" name="end_date" value="{{ old('end_date', $subject->end_date?->format('Y-m-d')) }}" min="{{ $year->start_date->format('Y-m-d') }}" max="{{ $year->end_date->format('Y-m-d') }}">
+                        </div>
                     </div>
-                    @foreach ($errors->get('start_date') as $message)
-                        <p class="input-error">{{ $message }}</p>
-                    @endforeach
-                </div>
-
-                <div>
-                    <div class="input">
-                        <label for="end_date">授業終了日（空なら年度の終わりまで）</label>
-                        <input type="date" id="end_date" name="end_date" value="{{ old('end_date', $subject->end_date?->format('Y-m-d')) }}" min="{{ $year->start_date->format('Y-m-d') }}" max="{{ $year->end_date->format('Y-m-d') }}">
-                    </div>
-                    @foreach ($errors->get('end_date') as $message)
+                    @foreach ([...$errors->get('start_date'), ...$errors->get('end_date')] as $message)
                         <p class="input-error">{{ $message }}</p>
                     @endforeach
                 </div>

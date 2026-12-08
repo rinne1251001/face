@@ -2,27 +2,119 @@
 
 namespace App\Http\Controllers\Teacher;
 
+use App\Http\Controllers\Concerns\FiltersSubjects;
+use App\Http\Controllers\Concerns\SortsList;
+use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
+use App\Models\Classroom;
 use App\Models\Student;
 use App\Models\Subject;
-use App\Services\AttendanceRecord;
+use App\Models\SubjectSchedule;
+use App\Models\SubjectScheduleRoom;
+use App\Models\Teacher;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 // 担当授業
 class SubjectController extends Controller
 {
+    use FiltersSubjects; // 期間・時限・受講生徒数での絞り込み（管理者の授業一覧と共通）
+    use SortsList; // applySort()
+    use UsesAcademicYear; // findYear()
 
-    public function index(): View
-{
-    
-    $subjects = Subject::all();
+    // 担当授業の一覧（今年度。?year=2026 があればその年度）
+    //   検索（授業名・クラス名）・期間・時限・教室・生徒数での絞り込みと、並び替えができる（何も指定がなければ時間割の順）
+    //   教室は、授業の曜日ごとに登録した教室（同じ授業でも、曜日やクラスで教室が違うことがある）
+    public function index(Request $request): Response
+    {
+        /** @var Teacher $teacher */
+        $teacher = $request->user('teacher');
+        $year = $this->findYear($request); // 年度が1つもなければ null（授業も0件）
 
-    return view('teacher.subjects.index', compact('subjects'));
-}
+        // この教師が担当している、この年度の授業（絞り込みの選択肢と、一覧の元）
+        $mine = fn (): Builder => Subject::query()
+            ->where('subjects.academic_year_id', $year->id ?? 0)
+            ->whereHas('teachers', fn ($t) => $t->whereKey($teacher->id));
+
+        // 検索の文字（文字以外が送られてきたときは絞り込まない）
+        $input = $request->query('q');
+        $q = is_string($input) ? trim($input) : '';
+        // 期間：担当授業にある期間だけ受け付ける。時限・生徒数：範囲の外や、おかしな値なら「すべて」
+        $terms = $this->termOptions($mine());
+        $term = $this->termChoice($request, $terms);
+        $period = $this->periodChoice($request);
+        $students = $this->studentsChoice($request);
+        // 教室：担当授業で使う教室だけ受け付ける（選択肢。教室名の順）
+        $classrooms = Classroom::query()
+            ->whereIn('id', SubjectScheduleRoom::query()
+                ->whereHas('schedule', fn ($s) => $s->whereIn('subject_id', $mine()->select('subjects.id')))
+                ->whereNotNull('classroom_id')
+                ->select('classroom_id'))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+        $classroomId = $request->integer('classroom_id');
+        if (! $classrooms->contains('id', $classroomId)) {
+            $classroomId = 0;
+        }
+
+        $query = $mine()
+            ->with(['schedules.rooms.classroom', 'schoolClasses' => fn ($c) => $c->orderBy('name')])
+            ->withCount('students') // 受講生徒数（$subject->students_count で使える。並び替えにも使う）
+            // キーワード：授業名・クラス名
+            ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
+                ->where('subjects.name', 'like', "%{$q}%")
+                ->orWhereHas('schoolClasses', fn ($c) => $c->where('name', 'like', "%{$q}%"))))
+            ->when($term !== '', fn ($w) => $this->whereTerm($w, $term))
+            ->when($period > 0, fn ($w) => $this->wherePeriod($w, $period))
+            ->when($classroomId > 0, fn ($w) => $w->whereHas('schedules.rooms', fn ($r) => $r->where('classroom_id', $classroomId)))
+            ->when($students !== '', fn ($w) => $this->whereStudentCount($w, $students));
+
+        // 並び替え（何も指定がなければ時間割の順）
+        [$sort, $direction] = $this->applySort($query, $request, [
+            'name' => 'subjects.name',
+            // 期間：開始日の順（通年の授業は開始日が空なので、昇順では先頭、降順では最後になる）
+            'term' => 'subjects.start_date',
+            // 時限：いちばん早い曜日・時限の順（月曜1限 → 100＋1 = 101）
+            'schedule' => SubjectSchedule::selectRaw('min(day_of_week * 100 + period_start)')
+                ->whereColumn('subject_schedules.subject_id', 'subjects.id'),
+            // 教室：名前がいちばん前の教室の順（教室が登録されていない授業は、昇順で先頭）
+            'classroom' => Classroom::selectRaw('min(classrooms.name)')
+                ->join('subject_schedule_rooms', 'subject_schedule_rooms.classroom_id', '=', 'classrooms.id')
+                ->join('subject_schedules', 'subject_schedules.id', '=', 'subject_schedule_rooms.subject_schedule_id')
+                ->whereColumn('subject_schedules.subject_id', 'subjects.id'),
+            'students' => 'students_count', // withCount('students') で作られる「受講生徒数」の列
+        ], 'schedule');
+
+        $subjects = $query
+            ->orderBySchedule() // 同じ値どうしは時間割の順 → 授業名の順
+            ->orderBy('subjects.id')
+            ->get();
+
+        // 何か1つでも絞り込んでいるか（「クリア」の表示と、0件のときの文に使う）
+        $filtering = $q !== '' || $term !== '' || $period > 0 || $classroomId > 0 || $students !== '';
+
+        // Ajax（見出しを押した並び替え）のときは、一覧の表の部分だけを返す
+        $view = $request->ajax() ? 'teacher.subjects.partials.list' : 'teacher.subjects.index';
+
+        return response()
+            ->view($view, [
+                'year' => $year,
+                'subjects' => $subjects,
+                // 絞り込みの選択肢
+                'terms' => $terms,                         // 期間（キー => 「4月1日 - 9月30日」「通年」）
+                'maxPeriod' => Subject::maxPeriod(),       // 時限（1〜最後の時限）
+                'classrooms' => $classrooms,               // 教室（担当授業で使う教室だけ）
+                'studentRanges' => self::STUDENT_RANGES,   // 受講生徒数
+                ...compact('q', 'term', 'period', 'classroomId', 'students', 'filtering', 'sort', 'direction'),
+            ])
+            // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
+            ->header('Vary', 'X-Requested-With');
+    }
 
     // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率）
     public function show(Request $request, Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
@@ -72,7 +164,7 @@ class SubjectController extends Controller
             'end' => $end,
             'lessonsTotal' => $lessonsTotal,
             'lessonsSoFar' => $lessonsSoFar,
-            'lessonsHeld' => $records->map(fn (AttendanceRecord $record) => "{$record->date}-{$record->period}")->unique()->count(), // 出欠を取ったコマ
+            'lessonsHeld' => $records->map(fn (array $record) => "{$record['date']}-{$record['period']}")->unique()->count(), // 出欠を取ったコマ
             'summary' => $summary, // present・late・excused・absent（のべ人数）と rate（%。数えるコマがなければ null）
             'checkinPeriod' => $checkinPeriod, // 今日この授業がなければ null
         ]);

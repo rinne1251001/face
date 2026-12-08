@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', '顔写真一覧')
 @push('styles')
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
     <style>
         .sample-container {
             display: flex;
@@ -44,77 +45,51 @@
             <h1>顔写真一覧</h1>
         </div>
 
-        <div class="table-container">
-            <table>
-                <thead>
-                    <tr>
-                        <th>名前</th>
-                        <th>顔写真</th>
-                        <th>登録品質</th>
-                        <th>特徴量</th>
-                        <th>成功率</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse ($students as $student)
-                        @php($quality = $qualities[$student->id])
-                        @php($old = $student->faceSamples->where('model_version', '!=', $modelVersion)->count())
-                        <tr @class(['inactive' => ! $student->is_active])>
-                            <td>
-                                <a href="{{ route('admin.students.show', $student) }}">{{ $student->name }}</a>
-                                <br><span class="small">{{ $student->student_number }}{{ $student->is_active ? '' : '（停止中・照合の対象外）' }}</span>
-                            </td>
-                            <td>
-                                <div class="sample-container">
-                                    @foreach ($student->faceSamples as $sample)
-                                        @php($score = $quality['scores'][$sample->id] ?? null)
-                                        @if ($sample->image_path)
-                                            {{-- 押すと、大きい写真を別のタブで開く --}}
-                                            <a href="{{ route('admin.faces.image', $sample) }}" target="_blank" rel="noopener">
-                                                <img src="{{ route('admin.faces.image', $sample) }}" alt="{{ $student->name }}の顔写真" loading="lazy"
-                                                     @class(['weak' => $score !== null && $score < $threshold, 'old' => $sample->model_version !== $modelVersion])
-                                                     title="{{ $sample->model_version !== $modelVersion ? '古いモデルの写真（照合に使われません）' : ($score !== null ? "ほかの写真との似ている度合い {$score}" : '登録 '.$sample->created_at->format('Y/n/j')) }}">
-                                            </a>
-                                        @endif
-                                    @endforeach
-                                </div>
-                                <a class="small" href="{{ route('admin.faces.create', $student) }}">{{ $student->faceSamples->isEmpty() ? '登録する' : '追加・削除' }}</a>
-                            </td>
-                            <td>
-                                <span @class(['quality-good' => $quality['level'] === 'good', 'quality-poor' => in_array($quality['level'], ['poor', 'none'], true)])>{{ $quality['label'] }}</span>
-                            </td>
-                            <td>
-                                @if ($student->faceSamples->isEmpty())
-                                    －
-                                @else
-                                    {{-- 次元の数（モデルで決まる。ふつうは全部同じ）と、照合に使える写真の数 --}}
-                                    {{ $student->faceSamples->pluck('dimension')->unique()->sort()->implode('・') }}次元
-                                    <br><span class="small">{{ $quality['usable'] }}件（{{ $modelVersion }}）</span>
-                                    @if ($old > 0)
-                                        <br><span class="small">古いモデル {{ $old }}件（照合に使われません）</span>
-                                    @endif
-                                @endif
-                            </td>
-                            <td>
-                                @if (isset($matchCounts[$student->id]) && $matchCounts[$student->id]['total'] > 0)
-                                    @php($count = $matchCounts[$student->id])
-                                    {{ round($count['accepted'] / $count['total'] * 100) }}%
-                                    <br><span class="small">{{ $count['accepted'] }}/{{ $count['total'] }}回</span>
-                                @else
-                                    －<br><span class="small">記録なし</span>
-                                @endif
-                            </td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="5">生徒が登録されていません。</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
+        <div class="index-container">
+            {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+            <form class="search-container" method="GET" action="{{ route('admin.faces.index') }}" role="search">
+                <div style="display: flex;">
+                    <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号で検索..." aria-label="生徒を検索">
+                    <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                </div>
+                <div>
+                    {{-- 学科・学年・クラス（今年度の在籍で絞り込む） --}}
+                    @include('admin.partials.enrollment-filters')
+                    {{-- 登録品質（表の「登録品質」と同じ判定） --}}
+                    <select name="quality" aria-label="登録品質で絞り込む" onchange="this.form.requestSubmit()">
+                        <button data-placeholder="登録品質"><selectedcontent></selectedcontent></button>
+                        <option value="">すべての登録品質</option>
+                        @foreach ($qualityFilters as $value => $label)
+                            <option value="{{ $value }}" @selected($quality === $value)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                    {{-- 成功率（その生徒が「いちばん近い」と判定された照合のうち、本人と認められた割合） --}}
+                    <select name="success" aria-label="成功率で絞り込む" onchange="this.form.requestSubmit()">
+                        <button data-placeholder="成功率"><selectedcontent></selectedcontent></button>
+                        <option value="">すべての成功率</option>
+                        @foreach ($successRanges as $value => $range)
+                            <option value="{{ $value }}" @selected($success === $value)>{{ $range['label'] }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
+                <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
+                <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
+                {{-- 絞り込んでいるときだけ出す --}}
+                @if ($filtering)
+                    <a class="clear-link" href="{{ route('admin.faces.index') }}">クリア</a>
+                @endif
+            </form>
 
-        {{-- ページ送り --}}
-        @include('partials.pagination', ['paginator' => $students])
+            {{-- data-ajax-list：この中の data-ajax が付いたリンク（並び替え・ページ送り）を押すと、リロードせずにここだけ入れ替わる --}}
+            <div data-ajax-list>
+                @include('admin.faces.partials.list')
+            </div>
+        </div>
 
     </div>
 </main>
 @endsection
+@push('scripts')
+    @vite('resources/js/ajax-list.js')
+@endpush

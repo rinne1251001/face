@@ -1,5 +1,7 @@
 @extends('layouts.app')
 @section('title', 'アクセスエラー')
+@push('styles')
+@endpush
 @section('content')
 
     <main>
@@ -8,3 +10,5 @@
     </main>
 
 @endsection
+@push('scripts')
+@endpush

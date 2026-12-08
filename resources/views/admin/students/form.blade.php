@@ -107,7 +107,6 @@
                             <div class="input">
                                 <label for="department_id">学科 <span class="required-badge">*</span> <span class="optional-note">{{ $year->label }}の学科</span></label>
                                 <select class="selectbox" id="department_id" name="department_id" required>
-                                    <button data-placeholder="学科"><selectedcontent></selectedcontent></button>    
                                     <option value="" selected disabled>選択してください</option>
                                     @foreach ($departments as $department)
                                         <option value="{{ $department->id }}" @selected(old('department_id', $enrollment->department_id) == $department->id)>
