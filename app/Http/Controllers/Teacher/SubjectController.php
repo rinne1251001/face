@@ -15,6 +15,15 @@ use Illuminate\View\View;
 // 担当授業
 class SubjectController extends Controller
 {
+
+    public function index(): View
+{
+    
+    $subjects = Subject::all();
+
+    return view('teacher.subjects.index', compact('subjects'));
+}
+
     // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率）
     public function show(Request $request, Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
     {

@@ -116,6 +116,7 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::resource('subjects', Teacher\SubjectController::class)->only(['show']); // Teacher\ を付ける。index メソッドはまだないので show だけ
         Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
         Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
+        Route::resource('subjects', Teacher\SubjectController::class)->only(['index', 'show']);
 
         // 出席受付（入校証をかざす → 顔認証）既定ガードが teacher なので、can は教師で判定される
         Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])

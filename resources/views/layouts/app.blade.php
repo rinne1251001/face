@@ -63,6 +63,7 @@
                 ['label' => 'クラス',   'url' => route('teacher.classes.index')],
                 ['label' => '分析', 'url' => route('teacher.analyses.index')],
                 ['label' => '設定', 'url' => route('teacher.settings.index')],
+                ['label' => '授業', 'url' => route('teacher.subjects.index')],
             ];
  
             // ユーザーメニュー（PC右側・スマホヘッダー）
