@@ -128,8 +128,13 @@
                 @endforelse
             </fieldset>
 
-            <p><label><input type="checkbox" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : true)> 照合の対象にする</label></p>
-
+            <div>
+                <label class="checkbox">
+                    <input type="checkbox" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : true)>
+                    <svg><use href="#check" /></svg>
+                    照合の対象にする
+                </label>
+            </div>
             <button>まとめて保存</button>
         </form>
     </div>

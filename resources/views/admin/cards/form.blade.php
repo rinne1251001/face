@@ -24,9 +24,13 @@
                 </div>
 
                 <div>
-                    <label for="is_active">有効かどうか</label>
-                    <input type="checkbox" id="is_active" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : $card->is_active)>
+                    <label class="checkbox">
+                        <input type="checkbox" id="is_active" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : $card->is_active)>
+                        <svg><use href="#check" /></svg>
+                        有効かどうか
+                    </label>
                 </div>
+                
 
                 @if ($errors->any())
                     <ul>

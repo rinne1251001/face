@@ -181,9 +181,10 @@
                     </div>
 
                     <div>
-                        <label class="checkbox-item">
+                        <label class="checkbox">
                             <input type="checkbox" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : $student->is_active)>
-                            <span style="font-weight: 600;">照合の対象にする</span>
+                            <svg><use href="#check" /></svg>
+                            照合の対象にする
                         </label>
                     </div>
                 </fieldset>

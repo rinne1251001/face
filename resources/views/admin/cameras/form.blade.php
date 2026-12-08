@@ -47,9 +47,9 @@
                 </div>
 
                 <div>
-                    <label>
-                        {{-- 入力エラーで戻ってきたときは、さっきのチェック（外していれば送られてこないので null → チェックなし） --}}
+                    <label class="checkbox">
                         <input type="checkbox" name="can_login" value="1" @checked(session()->hasOldInput() ? old('can_login') : $camera->can_login)>
+                        <svg><use href="#check" /></svg>
                         ログインできる
                     </label>
                     <br><span class="muted">使わなくなったカメラや、なくしたカメラは、チェックを外すとログインを止められます（ログイン中のカメラも、次の操作でログアウトになります）。</span>
