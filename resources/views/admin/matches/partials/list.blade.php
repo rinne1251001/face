@@ -1,7 +1,6 @@
 {{-- 照合ログ一覧の表の部分。並び替え・ページ送りのときは、ここだけを Ajax で入れ替える
      照合方法で「入校証」を選んだときは、照合ログ（MatchLog）の代わりに、入校証をタッチした記録（CardRead）が並ぶ --}}
-{{-- 全部で何件か（表には config('app.per_page') 件ずつ出す） --}}
-<p>{{ $logs->total() }}件</p>
+<p>全{{ $logs->total() }}件</p>
 
 <div class="table-container">
     <table>

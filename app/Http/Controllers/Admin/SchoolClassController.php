@@ -97,7 +97,8 @@ class SchoolClassController extends Controller
         $classes = $query
             ->orderBy('name') // 同じ値どうしはクラス名の順（生徒数が同じクラスなど）
             ->orderBy('id')
-            ->get();
+            ->paginate(config('app.per_page'))
+            ->withQueryString();
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示や、0件のときの文に使う）
         $filtering = $q !== '' || $students !== '' || $teachers !== '';

@@ -4,12 +4,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
 <style>
     :root {
-        --text-sub: #4f4d60;
-        --avatar-cool-bg: #e9edf8;
         --avatar-warm-bg: #fae9e5;
         --avatar-warm-color: #b86e62;
-        --tag-bg: #f2f3f8;
-        --tag-color: #626d91;
         --danger: #b86e62;
     }
 
