@@ -22,20 +22,43 @@
             {{-- どの年度の受け持ち・担当を保存するか --}}
             <input type="hidden" name="year" value="{{ $year?->year }}">
 
-            <p><label>名前<br><input name="name" value="{{ old('name', $teacher->name) }}" required></label></p>
-            <p><label>ログインID<br>
-                <input name="login_id"
+            <div>
+                <div class="input">
+                    <label for="name">名前</label>
+                    <input name="name" id="name" value="{{ old('name', $teacher->name) }}" required>
+                </div>
+                @foreach ($errors->get('name') as $message)
+                    <p class="input-error">{{ $message }}</p>
+                @endforeach
+            </div>
+
+            <div>
+                <div class="input">
+                    <label for="login_id">ログインID</label>
+                    <input name="login_id" id="login_id"
                        value="{{ old('login_id', $teacher->login_id) }}"
                        pattern="[a-zA-Z0-9_-]+"
                        title="半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください"
                        maxlength="50"
                        required>
-            </label>
+                </div>
+                    @foreach ($errors->get('login_id') as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
+                </div>
             <br><span class="muted">半角英数字・ハイフン（-）・アンダースコア（_）のみ使えます。空白や全角文字は入力できません。</span>
             </p>
-            <p><label>パスワード（8文字以上）<br>
-                <input type="password" name="password" autocomplete="new-password" @required(! $teacher->exists)>
-            </label>
+            
+            <div>
+                <div class="input">
+                    <label for="password">パスワード（8文字以上）</label>
+                    <input type="password" name="password" id="password" autocomplete="new-password" @required(! $teacher->exists)>
+                </div>
+                @foreach ($errors->get('password') as $message)
+                    <p class="input-error">{{ $message }}</p>
+                @endforeach
+            </div>
+
             @if ($teacher->exists)
                 <br><span class="muted">変更しない場合は空欄のままにしてください。</span>
             @endif
