@@ -5,7 +5,7 @@
     $yearOptions = \App\Models\AcademicYear::query()->orderByDesc('year')->get(['id', 'year']);
 @endphp
 <form method="GET" style="display: flex; align-items: center; gap: 8px; margin-bottom: 16px;">
-    <label for="year-switch">年度</label>
+    <label class="year-label" for="year-switch">年度</label>
     <select class="select-year" id="year-switch" name="year" onchange="this.form.submit()">
         <button data-placeholder="年度"><selectedcontent></selectedcontent></button>
         @foreach ($yearOptions as $option)

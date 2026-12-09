@@ -768,6 +768,12 @@ button {
         linear-gradient(to bottom right, var(--color-main) 50%, transparent 50%) right 20px center / 5px 6px no-repeat;
 }
 
+.year-label {
+    font-size: 1.3em;
+    padding-left: 2px;
+    font-weight: bolder;
+    color: var(--color-font);
+}
 .select-year {
     appearance: base-select;
     align-items: center;

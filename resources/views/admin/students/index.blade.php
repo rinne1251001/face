@@ -31,7 +31,7 @@
 
         {{-- 年度の切り替え（ほかの年度のクラスでは絞り込めないので、検索の条件は付けずに切り替える） --}}
         <form class="year-switch" method="GET">
-            <label for="year-select">年度</label>
+            <label class="year-label" for="year-select">年度</label>
             <select class="select-year" id="year-select" class="select-filter" name="year" onchange="this.form.submit()">
                 <button data-placeholder="年度"><selectedcontent></selectedcontent></button>
                 @foreach ($years as $y)
