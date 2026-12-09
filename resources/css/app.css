@@ -520,7 +520,79 @@ button {
 /* =========================
     カレンダー
 ========================= */
-
+.calendar-container {
+    width: 100%;
+}
+.week-container {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    padding-block: 10px;
+}
+.week-container > a {
+    color: var(--color-main);
+}
+.week-container > a:hover {
+    color: var(--color-accent);
+}
+.week-container > div {
+    font-size: 1.4em;
+    font-weight: bold;
+    color: var(--color-main);
+}
+.calendar {
+    overflow-x: auto;
+    max-width: 100%;
+}
+.calendar table {
+    display: inline-grid;
+    /* 日の数は週によって5〜7日（土日は授業があるときだけ）なので、表の --days から受け取る */
+    grid-template-columns: auto repeat(var(--days, 5), 1fr);
+    border-top: 1px solid var(--color-main);
+    border-left: 1px solid var(--color-main);
+    width: 100%;
+    min-width: 0;
+}
+.calendar thead,
+.calendar tbody,
+.calendar tr {
+    display: contents;
+}
+.calendar th,
+.calendar td {
+    padding: 10px;
+    border-right: 1px solid var(--color-main);
+    border-bottom: 1px solid var(--color-main);
+    text-align: center;
+    white-space: nowrap;
+}
+.calendar th {
+    color: var(--color-bg);
+    background-color: var(--color-main);
+}
+.calendar th:first-child {
+    width: 3em;
+}
+.calendar td {
+    font-size: 0.9em;
+}
+.calendar td div + div {
+    margin-top: 5px;
+}
+/* 祝日・休校など、毎週の授業がない日 */
+.calendar .off {
+    background-color: var(--color-sub);
+}
+.calendar th small {
+    display: block;
+    font-size: 0.75em;
+    font-weight: normal;
+}
+/* 変則授業 */
+.calendar .special {
+    color: var(--color-accent);
+    font-weight: bold;
+}
 
 
 /* =========================
