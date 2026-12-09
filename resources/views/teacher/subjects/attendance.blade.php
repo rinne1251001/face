@@ -128,8 +128,12 @@
                 @if ($lockReason === null && $students->isNotEmpty())
                     <div class="attendance-tools">
                         {{-- 2時限以上続く授業：2つ目からの時限を、1つ目の時限と同じにする --}}
-                        @if (count($periods) > 1)
-                            <label><input type="checkbox" id="same-as-first"> {{ $periods[0] }}限と同じ出席にする</label>
+                        @if (count($periods) > 1)                                
+                                <label class="checkbox">
+                                    <input type="checkbox" id="same-as-first"> 
+                                    <svg><use href="#check" /></svg>
+                                    {{ $periods[0] }}限と同じ出席にする
+                                </label>
                         @endif
                         {{-- 記録がないセルだけを変える（顔認証などで記録があるセルはそのまま） --}}
                         <label>

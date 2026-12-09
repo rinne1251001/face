@@ -41,8 +41,9 @@
             @endif
             </p>
             <p>
-                <label>
+                <label class="checkbox">
                     <input type="checkbox" name="can_login" value="1" @checked(session()->hasOldInput() ? old('can_login') : $teacher->can_login)>
+                    <svg><use href="#check" /></svg>
                     ログインできる
                 </label>
                 <br><span class="muted">退職などで使わなくなったアカウントは、削除せずにチェックを外すと、受け持ちの記録を残したままログインだけを止められます。</span>

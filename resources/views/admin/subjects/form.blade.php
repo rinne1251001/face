@@ -389,8 +389,9 @@
                     $checkedDays = array_map('intval', old('days', $subject->schedules->pluck('day_of_week')->all()));
                 @endphp
                 <div>
-                    <div>
+                    <div class="input">
                         <label class="label">曜日と時限、教室と担当教師<span style="font-size: 0.9em;">（授業がある曜日にチェックして、時限を選ぶ。1限だけの授業は「1限〜1限」）</span></label>
+
                         <div class="hint">
                             <div>
                                 <label class="checkbox">
