@@ -1,5 +1,5 @@
 {{-- 顔写真一覧の表の部分。並び替え・ページ送りのときは、ここだけを Ajax で入れ替える --}}
-<p>全{{ $students->total() }}人</p>
+<p class="table-cnt">全{{ $students->total() }}人</p>
 
 <div class="table-container">
     <table>

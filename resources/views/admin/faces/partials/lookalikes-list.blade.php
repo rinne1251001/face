@@ -7,7 +7,7 @@
     @endif
 </div>
 
-<p>全{{ $logs->total() }}件（計{{ $filteredCounts['students'] }}人）</p>
+<p class="table-cnt">全{{ $logs->total() }}件（計{{ $filteredCounts['students'] }}人）</p>
 <div class="table-container">
     <table>
         <thead>
