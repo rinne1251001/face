@@ -415,8 +415,9 @@
                     <div class="input">
                         <label>曜日と時限、教室と担当教師<span style="font-size: 0.9em;">（授業がある曜日にチェックして、時限を選ぶ。1限だけの授業は「1限〜1限」）</span></label>
 
-                        <label class="same-periods">
+                        <label class="checkbox">
                             <input type="checkbox" id="same-periods" name="same_periods" value="1" @checked(old('same_periods'))>
+                            <svg><use href="#check" /></svg>
                             全ての曜日を同じ時限にする
                         </label>
                         <div class="hint">

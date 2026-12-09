@@ -10,7 +10,11 @@
         @csrf
         <p><label>ログインID<br><input name="login_id" value="{{ old('login_id') }}" required autofocus></label></p>
         <p><label>パスワード<br><input type="password" name="password" required></label></p>
-        <p><label><input type="checkbox" name="remember" value="1"> ログイン状態を保持する</label></p>
+        <label class="checkbox">
+            <input type="checkbox"><input type="checkbox" name="remember" value="1">
+            <svg><use href="#check" /></svg>
+            ログイン状態を保持する
+        </label><br>
         @error('login_id')<p class="error">{{ $message }}</p>@enderror
         <button>ログイン</button>
         </form>
