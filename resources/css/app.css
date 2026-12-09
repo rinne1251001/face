@@ -516,12 +516,22 @@ button {
     検索
 ========================= */
 .search-container {
+    container-type: inline-size; /* フォームの横幅で切り替える */
     display: grid;
-    flex-wrap: wrap; /* スマホの幅では、絞り込みの欄を次の行に回す（横にはみ出さないように） */
-    gap: 5px;
+    grid-template-columns: 1fr auto; /* 左：検索欄　右：クリア（ないときは幅0） */
+    gap: .5rem 0;
     color: var(--color-main);
 }
+.search-container .search-row {
+    display: contents;
+    gap: .5rem 0;
+}
+.search-container .search {
+    display: flex;
+    min-width: 0;
+}
 .search-container button {
+    flex: none;
     background-color: var(--color-main);
     border: var(--color-main) 1px solid;
     color: var(--color-bg);
@@ -530,15 +540,27 @@ button {
     place-content: center;
 }
 .search-container input {
+    flex: 1;
     min-width: 0;
     border: var(--color-main) 1px solid;
     outline: none;
     padding: 10px 20px;
 }
+.search-container .clear {
+    width: 6em;
+    display: grid;
+    place-items: center;
+}
+.search-container .filter-selects {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+    gap: .5rem;
+}
 .search-container select {
     appearance: base-select;
     align-items: center;
-    width: min(100%, 15rem);
+    width: 100%;
     padding: 0.3rem .7rem 0.3rem 1rem;
     border: none;
     border-radius: 0;
@@ -589,6 +611,17 @@ button {
 .search-container .clear-link {
     align-self: center;
     padding-inline: 10px;
+}
+/* 検索欄が300pxを切る幅：縦並びにして、クリアは一番下の中央へ */
+@container (width < calc(300px + 6em)) {
+    .search-container .search {
+        grid-column: 1 / -1;
+    }
+    .search-container .clear {
+        grid-column: 1 / -1;
+        order: 1;
+        justify-self: center;
+    }
 }
 
 /* =========================

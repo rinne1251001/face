@@ -7,12 +7,6 @@
 .btn-action { color: var(--color-main); text-decoration: none; font-size: 13px; padding: 4px 8px; border: 1px solid var(--color-font-light); border-radius: 4px; background: var(--color-bg); }
 .btn-action:hover { background: var(--color-bg); }
 
-/* 並び替え（見出し全体をリンクにして、どこを押しても並び替わるようにする） */
-.sort-link { display: flex; align-items: center; gap: 2px; padding: 12px 16px; color: inherit; text-decoration: none; user-select: none; }
-.sort-arrow { font-size: 10px; opacity: .3; }
-.sort-arrow.active { opacity: 1; color: var(--color-main); }
-[data-ajax-list][aria-busy="true"] { opacity: .5; transition: opacity .2s; } /* 読み込み中は少し薄くする */
-
 /* バッジ・その他 */
 .badge-status.inactive { color: var(--color-accent); }
 .action-links { display: flex; gap: 8px; }
@@ -51,11 +45,19 @@
         <div class="index-container">
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.students.index') }}" role="search">
-                <div style="display: flex;">
-                    <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索..." aria-label="生徒を検索">
-                    <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                <div class="search-row">
+                    <div class="search">
+                        <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索..." aria-label="生徒を検索">
+                        <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                    </div>
+                    @if ($filtering)
+                        <div class="clear">
+                            {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
+                            <a class="clear-link" href="{{ route('admin.students.index', ['year' => $year->year]) }}">クリア</a>
+                        </div>
+                    @endif
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、選んでいる年度の在籍で絞り込む） --}}
                     <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
                         <button data-placeholder="学科"><selectedcontent></selectedcontent></button>
@@ -92,10 +94,6 @@
                 <input type="hidden" name="year" value="{{ $year->year }}">
                 <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
                 <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
-                {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
-                @if ($filtering)
-                    <a class="clear-link" href="{{ route('admin.students.index', ['year' => $year->year]) }}">クリア</a>
-                @endif
             </form>
 
             {{-- data-ajax-list：この中の data-ajax が付いたリンクを押すと、リロードせずにここだけ入れ替わる --}}
