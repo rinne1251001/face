@@ -1,5 +1,5 @@
 {{-- 教室一覧の表の部分。並び替えのときは、ここだけを Ajax で入れ替える --}}
-<p>全{{ $rooms->count() }}件</p>
+<p>全{{ $rooms->total() }}件</p>
 <div class="table-container">
     <table>
         <thead>
@@ -44,3 +44,6 @@
         </tbody>
     </table>
 </div>
+
+{{-- ページ送り --}}
+@include('partials.pagination', ['paginator' => $rooms])

@@ -1,10 +1,7 @@
 {{-- 生徒一覧の表の部分。並び替え・ページ送りのときは、ここだけを Ajax で入れ替える
      クラス・出席番号・学年は、選んでいる年度（$year）の在籍の値 --}}
-<div class="table-info">
-    @if ($students->total() > 0)
-        <span>全 <strong>{{ $students->total() }}</strong> 件中 {{ $students->firstItem() }}〜{{ $students->lastItem() }} 件を表示</span>
-    @endif
-</div>
+
+<p>全{{ $students->total() }}件</p>
 
 <div class="table-container">
     <table>

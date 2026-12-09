@@ -67,7 +67,8 @@ class ClassroomController extends Controller
         $rooms = $query
             ->orderBy('name') // 同じ値どうしは教室名の順（同じ階の中など）
             ->orderBy('id')
-            ->get();
+            ->paginate(config('app.per_page'))
+            ->withQueryString();
 
         // 階の選択肢（登録されている階だけ。小さい順）
         $floors = Classroom::query()->select('floor')->distinct()->orderBy('floor')->get();

@@ -360,7 +360,7 @@
                             <div class="input">
                                 {{-- 新年度を入れると、4月1日〜翌年3月31日が自動で入る（手で直すこともできる） --}}
                                 <label for="start_date">年度範囲</label>
-                                <div style="display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 3px;">
+                                <div class="input-data">
                                     <input type="date" id="start_date" name="start_date" value="{{ old('start_date', $newYear.'-04-01') }}" aria-label="開始日">
                                     <span>～</span>
                                     <input type="date" id="end_date" name="end_date" value="{{ old('end_date', ($newYear + 1).'-03-31') }}" aria-label="終了日">

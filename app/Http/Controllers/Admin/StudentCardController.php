@@ -3,26 +3,106 @@
 namespace App\Http\Controllers\Admin;  // 例：Admin/FaceMatchController.phpなら「Admin」
 
 // 必要なクラスや機能をインポートする
-use App\Models\StudentCard;
-use App\Models\Student;
+use App\Http\Controllers\Concerns\FiltersByEnrollment;
+use App\Http\Controllers\Concerns\SortsList;
+use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
+use App\Models\AcademicYear;
+use App\Models\Student;
+use App\Models\StudentCard;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // クラス宣言
 class StudentCardController extends Controller
 {
-    // 一覧画面
-    public function index(): View
-    {
-        // student_cardsテーブルのデータをコレクション形式で一括取得
-        $cards = StudentCard::query()
-            ->paginate(config('app.per_page'));
+    use FiltersByEnrollment; // enrollmentFilters() など（学科・学年・クラスでの絞り込み）
+    use SortsList; // applySort()
+    use UsesAcademicYear; // yearOrFail()
 
-        // resources/views/admin/cards/index.blade.phpのファイルを画面に表示
-        return view('admin.cards.index', compact('cards'));
+    // 有効かどうかでの絞り込みの選択肢（URL の ?active= の値 => 表示）
+    private const ACTIVE_FILTERS = [
+        'yes' => '有効',
+        'no' => '停止中',
+    ];
+
+    // 一覧画面（検索・学科・学年・クラス・生徒・有効かどうかでの絞り込み・並び替え）
+    //   学科・学年・クラス・生徒は、今年度（?year= があればその年度）の在籍で絞り込む
+    public function index(Request $request): Response|RedirectResponse
+    {
+        if (! AcademicYear::query()->exists()) {
+            return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
+        }
+        $year = $this->yearOrFail($request);
+
+        // 検索の文字（文字以外が送られてきたときは絞り込まない）
+        $input = $request->query('q');
+        $q = is_string($input) ? trim($input) : '';
+        $filters = $this->enrollmentFilters($request); // 学科・学年・クラス
+        // 生徒：'none' なら持ち主のいない入校証だけ。数字ならその生徒の入校証。どちらでもなければ 0（すべて）
+        $studentId = $request->query('student_id') === 'none' ? 'none' : $request->integer('student_id');
+        // 有効かどうか：ACTIVE_FILTERS のキーだけ受け付ける
+        $active = $request->query('active');
+        if (! is_string($active) || ! array_key_exists($active, self::ACTIVE_FILTERS)) {
+            $active = '';
+        }
+
+        $query = StudentCard::query()
+            ->with('student') // 生徒の名前も一緒に読み込む（1枚ごとに SQL が増えないように）
+            // キーワード：持ち主の名前・フリガナ・学籍番号、IDm（IDm は大文字で保存しているので、大文字にして探す）
+            ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
+                ->whereHas('student', fn ($s) => $s
+                    ->where('name', 'like', "%{$q}%")
+                    ->orWhere('furigana', 'like', "%{$q}%")
+                    ->orWhere('student_number', 'like', "%{$q}%"))
+                ->orWhere('idm', 'like', '%'.mb_strtoupper($q).'%')))
+            // 学科・学年・クラス：持ち主の、その年度の在籍で絞り込む
+            ->when($this->hasEnrollmentFilter($filters), fn ($w) => $w->whereHas('student.enrollments', $this->enrollmentCondition($year, $filters)))
+            ->when($studentId === 'none', fn ($w) => $w->whereNull('student_id'))
+            ->when(is_int($studentId) && $studentId > 0, fn ($w) => $w->where('student_id', $studentId))
+            ->when($active !== '', fn ($w) => $w->where('is_active', $active === 'yes'));
+
+        // 並び替え（何も指定がなければ、生徒の名前（フリガナ）の順）
+        [$sort, $direction] = $this->applySort($query, $request, [
+            // 生徒の名前は別のテーブルにあるので、サブクエリで取り出す（持ち主がいない入校証は、昇順で先頭）
+            'student' => Student::select('furigana')->whereColumn('students.id', 'student_cards.student_id'),
+            'idm' => 'idm',
+            'active' => 'is_active',
+        ], 'student');
+
+        $cards = $query
+            ->orderBy('idm') // 同じ値どうしは IDm の順
+            ->paginate(config('app.per_page'))
+            ->withQueryString(); // ページ送り・並び替えのリンクにも、検索・絞り込みの条件を付ける
+
+        // 何か1つでも絞り込んでいるか（「クリア」の表示と、0件のときの文に使う）
+        $filtering = $q !== '' || $this->hasEnrollmentFilter($filters) || $studentId !== 0 || $active !== '';
+
+        // Ajax（並び替え・ページ送り）のときは、一覧の表の部分だけを返す
+        if ($request->ajax()) {
+            return response()
+                ->view('admin.cards.partials.list', compact('cards', 'filtering', 'sort', 'direction'))
+                ->header('Vary', 'X-Requested-With');
+        }
+
+        return response()
+            ->view('admin.cards.index', [
+                'year' => $year,
+                'cards' => $cards,
+                ...$this->enrollmentFilterOptions($year), // 学科・学年・クラスの選択肢
+                // 生徒の選択肢：その年度に在籍している生徒（学科・学年・クラスを選んでいたら、その生徒だけ。フリガナ順）
+                'students' => Student::query()
+                    ->whereHas('enrollments', $this->enrollmentCondition($year, $filters))
+                    ->orderBy('furigana')
+                    ->get(['id', 'name', 'student_number']),
+                'activeFilters' => self::ACTIVE_FILTERS,
+                ...compact('q', 'filters', 'studentId', 'active', 'filtering', 'sort', 'direction'),
+            ])
+            // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
+            ->header('Vary', 'X-Requested-With');
     }
 
     // 新規作成画面
