@@ -408,6 +408,11 @@ button {
 /* =========================
     テーブル
 ========================= */
+.table-cnt {
+    color: var(--color-main);
+    font-size: 1.2em;
+    font-weight: bold;       
+}
 .table-container {
     overflow-x: auto;
     max-width: 100%;

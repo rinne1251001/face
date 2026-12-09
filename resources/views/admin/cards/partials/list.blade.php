@@ -1,5 +1,5 @@
 {{-- 入校証一覧の表の部分。並び替え・ページ送りのときは、ここだけを Ajax で入れ替える --}}
-<p>全{{ $cards->total() }}件</p>
+<p class="table-cnt">全{{ $cards->total() }}件</p>
 
 <div class="table-container">
     <table>

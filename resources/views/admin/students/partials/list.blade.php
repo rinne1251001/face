@@ -1,7 +1,8 @@
 {{-- 生徒一覧の表の部分。並び替え・ページ送りのときは、ここだけを Ajax で入れ替える
      クラス・出席番号・学年は、選んでいる年度（$year）の在籍の値 --}}
 
-<p>全{{ $students->total() }}件</p>
+<p class="table-cnt">全{{ $students->total() }}件</p>
+
 
 <div class="table-container">
     <table>

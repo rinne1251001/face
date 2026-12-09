@@ -1,4 +1,5 @@
 {{-- 学科の一覧の表の部分。並び替えのときは、ここだけを Ajax で入れ替える --}}
+<p class="table-cnt">全{{ $departments->count() }}件</p>
 <div class="table-container">
     <table>
         <thead>

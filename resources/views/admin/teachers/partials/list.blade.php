@@ -1,7 +1,7 @@
 {{-- 教師一覧の表の部分。並び替えのときは、ここだけを Ajax で入れ替える
      受け持ちクラス・担当授業は、選んでいる年度（$year）の分 --}}
     
-<p>全{{ $teachers->total() }}件</p>
+<p class="table-cnt">全{{ $teachers->total() }}件</p>
 <div class="table-container">
     <table>
         <thead>
