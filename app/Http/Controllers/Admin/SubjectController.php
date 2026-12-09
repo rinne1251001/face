@@ -95,7 +95,8 @@ class SubjectController extends Controller
         $subjects = $query
             ->orderBySchedule() // 同じ値どうしは時間割の順 → 授業名の順
             ->orderBy('id')
-            ->get();
+            ->paginate(config('app.per_page'))
+            ->withQueryString();
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示に使う）
         $filtering = $q !== '' || $term !== '' || $period > 0 || $grade > 0 || $classId !== 0 || $students !== '';
