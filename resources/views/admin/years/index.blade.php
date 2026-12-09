@@ -23,7 +23,8 @@
                 {{-- 年度を選ぶと、その年度の内容に切り替わる（URL は /admin/years?year=2026） --}}
                 <form method="GET" action="{{ route('admin.years.index') }}">
                     <label for="year">表示</label>
-                    <select id="year" name="year" onchange="this.form.submit()">
+                    <select class="select-year" id="year" name="year" onchange="this.form.submit()">
+                        <button data-placeholder="年度"><selectedcontent></selectedcontent></button>
                         @foreach ($years as $year)
                             <option value="{{ $year->year }}" @selected($year->is($selected))>{{ $year->label }}</option>
                         @endforeach
