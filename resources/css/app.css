@@ -401,7 +401,12 @@ button {
 
 .index-container {
     display: grid;
-    gap: 20px;
+    gap: 40px;
+    grid-template-columns: minmax(0, 1fr);
+}
+.search-wrapper {
+    display: grid;
+    gap: 15px;
     grid-template-columns: minmax(0, 1fr);
 }
 
@@ -797,13 +802,93 @@ button {
         linear-gradient(to bottom right, var(--color-main) 50%, transparent 50%) right 20px center / 5px 6px no-repeat;
 }
 
-.year-label {
+/* =========================
+    checkbox
+========================= */
+.checkbox {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    stroke: var(--color-font-light);
+    cursor: pointer;
+    transition: .2s;
+
+    & input { position: absolute; opacity: 0; }
+    & svg {
+        box-sizing: border-box;
+        width: 1.4em;
+        height: 1.4em;
+        padding: 4px;
+        border: 1.5px solid var(--color-font-light);
+        border-radius: 50%;
+        margin-top: 1px;
+    }
+    &:has(:checked) {
+        color: var(--color-main);
+        stroke: var(--color-bg);
+        font-weight: bolder;
+        & svg {
+            background: var(--color-main);
+            border-color: var(--color-main);
+        }
+    }
+    @media (hover: hover) {
+        &:hover {
+            opacity: .8;
+        }
+    }
+}
+
+/* =========================
+    ページネーション
+========================= */
+.pagination,
+.pagination a,
+.pagination .cur {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    transition: .2s;
+}
+.pagination { gap: 10px; }
+.pagination a,
+.pagination .cur {
+    width: 2.5em;
+    height: 2.5em;
+    border: var(--color-main) 1px solid;
+    border-radius: 50%;
+}
+.pagination span {
+    color: var(--color-main);
+}
+.pagination .cur,
+.pagination a:hover {
+    color: var(--color-white);
+    background-color: var(--color-main);
+}
+
+
+/* =========================
+    年度
+========================= */
+.year-container {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.select-year {
+    display: flex;
+    align-items:
+    center; gap: 8px;
+}
+.select-year label {
     font-size: 1.3em;
     padding-left: 2px;
     font-weight: bolder;
     color: var(--color-font);
 }
-.select-year {
+.select-year select {
     appearance: base-select;
     align-items: center;
     width: min(100%, 200px);
@@ -878,74 +963,12 @@ button {
     }
     & option:checked .check { opacity: 1; }
 }
-
-/* =========================
-    checkbox
-========================= */
-.checkbox {
-    justify-self: start;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    stroke: var(--color-font-light);
-    cursor: pointer;
-    transition: .2s;
-
-    & input { position: absolute; opacity: 0; }
-    & svg {
-        box-sizing: border-box;
-        width: 1.4em;
-        height: 1.4em;
-        padding: 4px;
-        border: 1.5px solid var(--color-font-light);
-        border-radius: 50%;
-        margin-top: 1px;
-    }
-    &:has(:checked) {
-        color: var(--color-main);
-        stroke: var(--color-bg);
-        font-weight: bolder;
-        & svg {
-            background: var(--color-main);
-            border-color: var(--color-main);
-        }
-    }
-    @media (hover: hover) {
-        &:hover {
-            opacity: .8;
-        }
-    }
+.year-notice {
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-size: 14px;
+    background: color-mix(in srgb, var(--color-font-light), transparent 80%);
 }
-
-/* =========================
-    ページネーション
-========================= */
-.pagination,
-.pagination a,
-.pagination .cur {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    transition: .2s;
-}
-.pagination { gap: 10px; }
-.pagination a,
-.pagination .cur {
-    width: 2.5em;
-    height: 2.5em;
-    border: var(--color-main) 1px solid;
-    border-radius: 50%;
-}
-.pagination span {
-    color: var(--color-main);
-}
-.pagination .cur,
-.pagination a:hover {
-    color: var(--color-white);
-    background-color: var(--color-main);
-}
-
-
 
 
 

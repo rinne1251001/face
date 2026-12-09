@@ -29,73 +29,66 @@
             @endif
         </div>
 
-        {{-- 年度の切り替え（ほかの年度のクラスでは絞り込めないので、検索の条件は付けずに切り替える） --}}
-        <form class="year-switch" method="GET">
-            <label class="year-label" for="year-select">年度</label>
-            <select class="select-year" id="year-select" class="select-filter" name="year" onchange="this.form.submit()">
-                <button data-placeholder="年度"><selectedcontent></selectedcontent></button>
-                @foreach ($years as $y)
-                    <option value="{{ $y->year }}" @selected($y->is($year))>{{ $y->label }}</option>
-                @endforeach
-            </select>
-            <noscript><button class="btn">表示</button></noscript>
-        </form>
-
-        @include('admin.partials.year-lock-notice', ['year' => $year])
-
         <div class="index-container">
-            {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
-            <form class="search-container" method="GET" action="{{ route('admin.students.index') }}" role="search">
-                <div class="search-row">
-                    <div class="search">
-                        <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索..." aria-label="生徒を検索">
-                        <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
-                    </div>
-                    @if ($filtering)
-                        <div class="clear">
-                            {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
-                            <a class="clear-link" href="{{ route('admin.students.index', ['year' => $year->year]) }}">クリア</a>
+            <div class="search-wrapper">
+                <div class="year-container">
+                    @include('admin.partials.year-switch', ['year' => $year])
+                    @include('admin.partials.year-lock-notice', ['year' => $year])
+                </div>
+
+                {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+                <form class="search-container" method="GET" action="{{ route('admin.students.index') }}" role="search">
+                    <div class="search-row">
+                        <div class="search">
+                            <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索..." aria-label="生徒を検索">
+                            <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                         </div>
-                    @endif
-                </div>
-                <div class="filter-selects">
-                    {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、選んでいる年度の在籍で絞り込む） --}}
-                    <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="学科"><selectedcontent></selectedcontent></button>
-                        <option value="">すべての学科</option>
-                        @foreach ($departments as $department)
-                            <option value="{{ $department->id }}" @selected($departmentId === $department->id)>{{ $department->name }}</option>
-                        @endforeach
-                    </select>
-                    <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="学年"><selectedcontent></selectedcontent></button>
-                        <option value="">すべての学年</option>
-                        @for ($g = 1; $g <= $maxGrade; $g++)
-                            <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
-                        @endfor
-                    </select>
-                    <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
-                        <option value="">すべてのクラス</option>
-                        <option value="none" @selected($classId === 'none')>クラス未定</option>
-                        @foreach ($classes as $class)
-                            <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
-                        @endforeach
-                    </select>
-                    {{-- 良い・ふつう・要再登録 は、顔写真の一覧の「登録品質」と同じ判定（今のモデルの写真が2枚以上ある生徒だけが当てはまる） --}}
-                    <select name="faces" aria-label="顔写真で絞り込む" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="顔写真で絞り込む"><selectedcontent></selectedcontent></button>
-                        <option value="">すべての顔写真</option>
-                        @foreach ($faceFilters as $value => $label)
-                            <option value="{{ $value }}" @selected($faces === $value)>{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
-                <input type="hidden" name="year" value="{{ $year->year }}">
-                <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
-                <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
-            </form>
+                        @if ($filtering)
+                            <div class="clear">
+                                {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
+                                <a class="clear-link" href="{{ route('admin.students.index', ['year' => $year->year]) }}">クリア</a>
+                            </div>
+                        @endif
+                    </div>
+                    <div class="filter-selects">
+                        {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、選んでいる年度の在籍で絞り込む） --}}
+                        <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="学科"><selectedcontent></selectedcontent></button>
+                            <option value="">すべての学科</option>
+                            @foreach ($departments as $department)
+                                <option value="{{ $department->id }}" @selected($departmentId === $department->id)>{{ $department->name }}</option>
+                            @endforeach
+                        </select>
+                        <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="学年"><selectedcontent></selectedcontent></button>
+                            <option value="">すべての学年</option>
+                            @for ($g = 1; $g <= $maxGrade; $g++)
+                                <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
+                            @endfor
+                        </select>
+                        <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
+                            <option value="">すべてのクラス</option>
+                            <option value="none" @selected($classId === 'none')>クラス未定</option>
+                            @foreach ($classes as $class)
+                                <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
+                            @endforeach
+                        </select>
+                        {{-- 良い・ふつう・要再登録 は、顔写真の一覧の「登録品質」と同じ判定（今のモデルの写真が2枚以上ある生徒だけが当てはまる） --}}
+                        <select name="faces" aria-label="顔写真で絞り込む" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="顔写真で絞り込む"><selectedcontent></selectedcontent></button>
+                            <option value="">すべての顔写真</option>
+                            @foreach ($faceFilters as $value => $label)
+                                <option value="{{ $value }}" @selected($faces === $value)>{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
+                    <input type="hidden" name="year" value="{{ $year->year }}">
+                    <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
+                    <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
+                </form>
+            </div>
 
             {{-- data-ajax-list：この中の data-ajax が付いたリンクを押すと、リロードせずにここだけ入れ替わる --}}
             <div data-ajax-list>

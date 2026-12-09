@@ -46,7 +46,6 @@
                     </td>
                     <td>
                         <div class="actions">
-                            <a class="btn-action" href="{{ route('admin.teachers.show', [$teacher, 'year' => $year->year]) }}">詳細</a>
                             <a class="btn-action" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year->year]) }}">編集</a>
                             <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" onsubmit="return confirm('この教師を削除しますか？')">
                                 @csrf
