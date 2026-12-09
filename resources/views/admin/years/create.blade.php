@@ -399,7 +399,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="ay-table-container">
+                    <div class="table-container ay-table-container">
                         <div>個別調整</div>
                         <table>
                             <thead>
@@ -433,7 +433,7 @@
                         （これまでの記録は残ります。教師の画面の「ログイン可」で、いつでも戻せます）。
                         新しい教師は、年度を登録したあとで教師の画面から追加します。
                     </p>
-                    <div class="ay-table-container">
+                    <div class="table-container ay-table-container">
                         <table data-teacher-table>
                             <thead>
                                 <tr><th>コピー</th><th>名前</th><th>ログインID</th></tr>

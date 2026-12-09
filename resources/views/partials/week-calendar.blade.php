@@ -6,7 +6,7 @@
 <div class="calendar-container">
     <div class="week-container">
         <a href="{{ route('teacher.dashboard', ['date' => $monday->copy()->subWeek()->toDateString()]) }}#{{ $anchor }}" aria-label="前の週">◀</a>
-        <div>{{ $isThisWeek ? '今週' : $monday->format('n月j日').'の週' }}</div>
+        <div>{{ $isThisWeek ? '今週' : $monday->format('n月j日').'の週' }}<input type="date" style="display: none;"></div>
         <a href="{{ route('teacher.dashboard', ['date' => $monday->copy()->addWeek()->toDateString()]) }}#{{ $anchor }}" aria-label="次の週">▶</a>
     </div>
     <div class="calendar">
