@@ -15,7 +15,7 @@ class WeekTimetable
     /**
      * @param  Collection<int, Subject>  $subjects  表に出す授業（schedules と students.enrollments を読み込んでおく）
      * @param  int|null  $classId  クラスの時間割にするときは、そのクラスのID（そのクラスが受ける時限だけを出す）
-     * @return array{days: Collection<int, array{date: Carbon, label: string, note: string|null, off: bool}>, grid: array<int, array<string, array<int, array{name: string, special: bool}>>>, lastPeriod: int}
+     * @return array{days: Collection<int, array{date: Carbon, label: string, note: string|null, off: bool}>, grid: array<int, array<string, array<int, array{id: int, name: string, special: bool}>>>, lastPeriod: int}
      */
     public function build(Carbon $monday, Collection $subjects, ?int $classId = null): array
     {
@@ -35,7 +35,7 @@ class WeekTimetable
             ];
         });
 
-        // $grid[時限]['2026-11-30'] = その枠の授業の一覧（name … 授業名、special … 変則授業なら true）
+        // $grid[時限]['2026-11-30'] = その枠の授業の一覧（id … 授業の ID、name … 授業名、special … 変則授業なら true）
         $grid = [];
         foreach ($days as $day) {
             $key = $day['date']->toDateString();
@@ -50,6 +50,7 @@ class WeekTimetable
                         continue;
                     }
                     $grid[$period][$key][] = [
+                        'id' => $subject->id,
                         'name' => $subject->name,
                         'special' => ! in_array($period, $weekly, true) && in_array($period, $special, true),
                     ];

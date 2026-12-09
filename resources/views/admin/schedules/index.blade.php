@@ -83,46 +83,11 @@
                 </div>
             </div>
 
-            <div class="calendar-container">
-                <div class="week-container">
-                    <a href="{{ route('admin.schedules.index', ['date' => $monday->copy()->subWeek()->toDateString()]) }}">◀</a>
-                    <div>{{ $isThisWeek ? '今週' : $monday->format('n月j日').'の週' }}</div>
-                    <a href="{{ route('admin.schedules.index', ['date' => $monday->copy()->addWeek()->toDateString()]) }}">▶</a>
-                </div>
-                <div class="calendar">
-                    <table style="--days: {{ $days->count() }}">
-                        <thead>
-                            <tr>
-                                <th></th>
-                                @foreach ($days as $day)
-                                    <th>
-                                        {{ $day['label'] }} ({{ $day['date']->format('n/j') }})
-                                        @if ($day['note'])
-                                            <small>{{ $day['note'] }}</small>
-                                        @endif
-                                    </th>
-                                @endforeach
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @for ($period = 1; $period <= $lastPeriod; $period++)
-                                <tr>
-                                    <th>{{ $period }}限</th>
-                                    @foreach ($days as $day)
-                                        <td @class(['off' => $day['off']])>
-                                            @foreach ($grid[$period][$day['date']->toDateString()] ?? [] as $item)
-                                                <div @class(['special' => $item['special']])>
-                                                    {{ $item['name'] }}@if ($item['special'])（変則）@endif
-                                                </div>
-                                            @endforeach
-                                        </td>
-                                    @endforeach
-                                </tr>
-                            @endfor
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+            @include('partials.week-calendar', [
+                'week' => ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod],
+                'weekUrl' => fn (string $date): string => route('admin.schedules.index', ['date' => $date]),
+                'subjectUrl' => fn (int $id): string => route('admin.subjects.show', $id),
+            ])
 
             <div class="schedule-list">
                 <h2>クラスの授業変更（今日以降）</h2>

@@ -66,8 +66,20 @@
             <h1>担当授業</h1>
         </div>
 
+        {{-- 週のカレンダー（partials.week-calendar）に渡す関数
+             週を移る先は教師のホーム。授業は、自分が担当する授業だけ詳細へのリンクにする（ほかの先生の授業の詳細は開けないため） --}}
+        @php
+            $weekUrl = fn (string $date): string => route('teacher.dashboard', ['date' => $date]);
+            $subjectUrl = fn (int $id): ?string => in_array($id, $mySubjectIds, true) ? route('teacher.subjects.show', $id) : null;
+        @endphp
+
         {{-- 自分が担当する授業の週のカレンダー（◀ ▶ で週を移る） --}}
-        @include('partials.week-calendar', ['week' => $subjectWeek, 'anchor' => 'my-subjects'])
+        @include('partials.week-calendar', [
+            'week' => $subjectWeek,
+            'anchor' => 'my-subjects',
+            'weekUrl' => $weekUrl,
+            'subjectUrl' => $subjectUrl,
+        ])
 
         <section class="teacher-card">
             <h2>今日の授業</h2>
@@ -107,7 +119,12 @@
         @forelse ($classWeeks as ['label' => $label, 'week' => $week])
             <section class="teacher-card">
                 <h2>{{ $label }}</h2>
-                @include('partials.week-calendar', ['week' => $week, 'anchor' => 'my-classes'])
+                @include('partials.week-calendar', [
+                    'week' => $week,
+                    'anchor' => 'my-classes',
+                    'weekUrl' => $weekUrl,
+                    'subjectUrl' => $subjectUrl,
+                ])
             </section>
         @empty
             <p class="muted teacher-empty">この週の受け持ちクラスはありません。</p>

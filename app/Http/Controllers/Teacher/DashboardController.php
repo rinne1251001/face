@@ -115,6 +115,8 @@ class DashboardController extends Controller
             'isThisWeek' => $monday->isSameDay($today->copy()->startOfWeek(Carbon::MONDAY)),
             'subjectWeek' => $timetable->build($monday, $mySubjects), // days・grid・lastPeriod
             'classWeeks' => $classWeeks,                              // クラスごとの [schoolClass, label, week]
+            // 週のカレンダーで、授業の詳細へのリンクにする授業（自分が担当する授業だけ。ほかの先生の授業の詳細は開けないため）
+            'mySubjectIds' => $mySubjects->modelKeys(),
         ]);
     }
 }

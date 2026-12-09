@@ -95,54 +95,18 @@
         <hr>
 
         {{-- クラスとして受ける授業（祝日・休校・振替・変則授業・このクラスの授業変更を反映） --}}
-        {{-- 週を移ったあとも、ページの上に戻らずにカレンダーの位置を表示する（#calendar） --}}
-        <div class="calendar-container" id="calendar">
-            <div class="week-container">
-                @if ($hasPrevWeek)
-                    <a href="{{ route('admin.classes.show', [$schoolClass, 'date' => $monday->copy()->subWeek()->toDateString()]) }}#calendar" aria-label="前の週">◀</a>
-                @else
-                    <span></span>
-                @endif
-                <div>{{ $isThisWeek ? '今週' : $monday->format('Y年n月j日').'の週' }}</div>
-                @if ($hasNextWeek)
-                    <a href="{{ route('admin.classes.show', [$schoolClass, 'date' => $monday->copy()->addWeek()->toDateString()]) }}#calendar" aria-label="次の週">▶</a>
-                @else
-                    <span></span>
-                @endif
-            </div>
-            <div class="calendar">
-                <table style="--days: {{ $days->count() }}">
-                    <thead>
-                        <tr>
-                            <th></th>
-                            @foreach ($days as $day)
-                                <th>
-                                    {{ $day['label'] }} ({{ $day['date']->format('n/j') }})
-                                    @if ($day['note'])
-                                        <small>{{ $day['note'] }}</small>
-                                    @endif
-                                </th>
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @for ($period = 1; $period <= $lastPeriod; $period++)
-                            <tr>
-                                <th>{{ $period }}限</th>
-                                @foreach ($days as $day)
-                                    <td @class(['off' => $day['off']])>
-                                        @foreach ($grid[$period][$day['date']->toDateString()] ?? [] as $item)
-                                            <div @class(['special' => $item['special']])>
-                                                {{ $item['name'] }}@if ($item['special'])（変則）@endif
-                                            </div>
-                                        @endforeach
-                                    </td>
-                                @endforeach
-                            </tr>
-                        @endfor
-                    </tbody>
-                </table>
-            </div>
+        {{-- 週を移ったあとも、ページの上に戻らずにカレンダーの位置を表示する（#calendar）
+             カレンダーで選べる日は、このクラスの年度のあいだだけ（minDate・maxDate） --}}
+        <div id="calendar">
+            @include('partials.week-calendar', [
+                'week' => ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod],
+                'anchor' => 'calendar',
+                'weekUrl' => fn (string $date): string => route('admin.classes.show', [$schoolClass, 'date' => $date]),
+                'subjectUrl' => fn (int $id): string => route('admin.subjects.show', $id),
+                'minDate' => $academicYear->start_date->toDateString(),
+                'maxDate' => $academicYear->end_date->toDateString(),
+                'weekFormat' => 'Y年n月j日',
+            ])
         </div>
     </div>
 </main>

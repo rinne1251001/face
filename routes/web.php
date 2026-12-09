@@ -113,7 +113,6 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::post('logout', [Teacher\LoginController::class, 'logout'])->name('logout');
 
         // 担当授業：詳細・出席一覧と、表からの出欠の変更
-        Route::resource('subjects', Teacher\SubjectController::class)->only(['show']); // Teacher\ を付ける。index メソッドはまだないので show だけ
         Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
         Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
         Route::resource('subjects', Teacher\SubjectController::class)->only(['index', 'show']);
