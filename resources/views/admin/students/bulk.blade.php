@@ -39,7 +39,7 @@
             {{-- 学科と学年は、表の全員に共通（学科や学年が違う生徒は、分けて登録する） --}}
             <p>
                 <label>学科（全員共通）
-                    <select name="department_id" required @class(['invalid' => $errors->has('department_id')])>
+                    <select class="selectbox" name="department_id" required @class(['invalid' => $errors->has('department_id')])>
                         <option value="">選択してください</option>
                         @foreach ($departments as $department)
                             <option value="{{ $department->id }}" @selected(old('department_id') == $department->id)>{{ $department->name }}（{{ $department->years }}年制）</option>
@@ -47,7 +47,7 @@
                     </select>
                 </label>
                 <label>学年（全員共通）
-                    <select name="grade" required @class(['invalid' => $errors->has('grade')])>
+                    <select class="selectbox" name="grade" required @class(['invalid' => $errors->has('grade')])>
                         @for ($g = 1; $g <= $maxGrade; $g++)
                             <option value="{{ $g }}" @selected((int) old('grade', 1) === $g)>{{ $g }}年</option>
                         @endfor
@@ -57,7 +57,7 @@
 
             <p>
                 <label>クラスをまとめて設定
-                    <select id="bulk-class">
+                    <select class="selectbox" id="bulk-class">
                         <option value="">選択してください</option>
                         @foreach ($classes as $class)
                             <option value="{{ $class->id }}">{{ $class->name }}</option>

@@ -16,7 +16,7 @@
             <p><label>学科名<br><input name="name" value="{{ old('name', $department->name) }}" placeholder="例：情報処理科" maxlength="50" required></label></p>
             <p>
                 <label>修業年限（何年で卒業するか）<br>
-                    <select name="years" required>
+                    <select class="selectbox" name="years" required>
                         @for ($y = 1; $y <= 6; $y++)
                             <option value="{{ $y }}" @selected((int) old('years', $department->years ?? 2) === $y)>{{ $y }}年制</option>
                         @endfor

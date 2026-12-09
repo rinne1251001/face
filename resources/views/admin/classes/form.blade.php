@@ -33,7 +33,7 @@
 
                 <p>
                     <label>学年<br>
-                        <select name="grade" required>
+                        <select class="selectbox" name="grade" required>
                             @for ($g = 1; $g <= $maxGrade; $g++)
                                 <option value="{{ $g }}" @selected((int) old('grade', $schoolClass->grade) === $g)>{{ $g }}年</option>
                             @endfor
@@ -42,7 +42,7 @@
                 </p>
                 <p>
                     <label>ホームルームの教室<br>
-                        <select name="classroom_id">
+                        <select class="selectbox"name="classroom_id">
                             <option value="">未設定</option>
                             @foreach ($classrooms as $classroom)
                                 <option value="{{ $classroom->id }}" @selected(old('classroom_id', $schoolClass->classroom_id) == $classroom->id)>

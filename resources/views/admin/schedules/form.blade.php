@@ -213,7 +213,7 @@
 
                     <div>
                         <label for="day_of_week">その日の授業</label>
-                        <select id="day_of_week" name="day_of_week">
+                        <select class="selectbox" id="day_of_week" name="day_of_week">
                             <option value="">授業なし（休校・学校行事など）</option>
                             @foreach (\App\Models\Subject::DAYS as $number => $label)
                                 <option value="{{ $number }}" @selected(old('day_of_week') == $number)>{{ $label }}曜日の時間割で授業</option>
