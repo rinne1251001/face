@@ -22,7 +22,7 @@
 
                 <div>
                     <label for="floor">階</label>
-                    <select id="floor" name="floor" required>
+                    <select class="selectbox" id="floor" name="floor" required>
                         {{-- 地下1階〜20階（0階はない）。コントローラーのチェックと同じ範囲 --}}
                         @foreach (range(-1, 9) as $f)
                             @continue($f === 0)
