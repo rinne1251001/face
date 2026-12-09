@@ -21,11 +21,19 @@
         <div class="index-container">
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.classes.index') }}" role="search">
-                <div style="display: flex;">
-                    <input type="search" name="q" value="{{ $q }}" placeholder="クラス名・教師名で検索" aria-label="クラスを検索">
-                    <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                <div class="search-row">
+                    <div class="search">
+                        <input type="search" name="q" value="{{ $q }}" placeholder="クラス名・教師名で検索" aria-label="クラスを検索">
+                        <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                    </div>
+                    @if ($filtering)
+                        <div class="clear">
+                            {{-- 絞り込んでいるときだけ出す（年度はそのまま） --}}
+                            <a class="clear-link" href="{{ route('admin.classes.index', ['year' => $year->year]) }}">クリア</a>
+                        </div>
+                    @endif
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む --}}
                     <select name="students" aria-label="生徒数で絞り込む" onchange="this.form.requestSubmit()">
                         <button data-placeholder="生徒数"><selectedcontent></selectedcontent></button>
@@ -45,9 +53,6 @@
                 <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
                 <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
                 <input type="hidden" name="year" value="{{ $year->year }}">
-                @if ($filtering)
-                    <a class="clear-link" href="{{ route('admin.classes.index', ['year' => $year->year]) }}">クリア</a>
-                @endif
             </form>
 
             {{-- data-ajax-list：この中の見出し（data-ajax が付いたリンク）を押すと、リロードせずにここだけ入れ替わる --}}

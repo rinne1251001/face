@@ -37,11 +37,11 @@
         <div class="index-container">
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.teachers.index') }}" role="search">
-                <div style="display: flex;">
+                <div class="search-row">
                     <input type="search" name="q" value="{{ $q }}" placeholder="名前・ログインID・クラス・授業で検索..." aria-label="教師を検索">
                     <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（受け持ちクラス・担当授業は、選んでいる年度の分で絞り込む） --}}
                     {{-- 担当学年：その学年のクラスを受け持っているか、その学年の授業を担当している教師 --}}
                     <select name="grade" aria-label="担当学年で絞り込む" onchange="this.form.requestSubmit()">
