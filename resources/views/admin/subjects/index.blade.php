@@ -75,11 +75,11 @@
         <div class="index-container">
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.subjects.index') }}" role="search">
-                <div style="display: flex;">
+                <div class="search-row">
                     <input type="search" name="q" value="{{ $q }}" placeholder="授業名・教師名・クラスで検索" aria-label="授業を検索">
                     <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む --}}
                     {{-- 期間の選択肢は、この年度の授業にある期間だけ（例：通年・4月1日 - 9月30日・10月1日 - 3月31日） --}}
                     <select name="term" aria-label="期間で絞り込む" onchange="this.form.requestSubmit()">
