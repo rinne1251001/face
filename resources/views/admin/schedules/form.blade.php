@@ -101,7 +101,8 @@
             display: grid;
             align-content: start;
             gap: 10px;
-            border: var(--color-sub) 4px solid;
+            border: var(--color-main) 4px solid;
+            background-color: color-mix(in srgb, var(--color-sub), var(--color-bg) 50%);
             border-radius: 10px;
             padding: 10px;
         }
@@ -229,7 +230,7 @@
                     {{-- 曜日を選んだときだけ出る。選択肢（日付の年度の週）は、下の JavaScript が並べる --}}
                     <div id="day-week-field" hidden>
                         <label for="day-week">どの週の時間割か</label>
-                        <select id="day-week" name="week" data-old="{{ old('week') }}">
+                        <select class="selectbox" id="day-week" name="week" data-old="{{ old('week') }}">
                             <option value="">先に日付を選んでください</option>
                         </select>
                         {{-- 例：→ 11月3日（火・文化の日）の時間割で授業します --}}
@@ -263,7 +264,7 @@
 
                     <div>
                         <label for="subject_id">授業</label>
-                        <select id="subject_id" name="subject_id" required>
+                        <select class="selectbox" id="subject_id" name="subject_id" required>
                             <option value="">選択してください</option>
                             @foreach ($subjects as $subject)
                                 <option value="{{ $subject->id }}" @selected(old('subject_id') == $subject->id)>{{ $subject->name }}（{{ $subject->academicYear->label }}）</option>
@@ -286,13 +287,13 @@
 
                     <div>
                         <label for="special-period-start">時限</label>
-                        <select name="period_start" id="special-period-start" aria-label="開始時限">
+                        <select class="selectbox" name="period_start" id="special-period-start" aria-label="開始時限">
                             @for ($p = 1; $p <= \App\Models\Subject::maxPeriod(); $p++)
                                 <option value="{{ $p }}" @selected(old('period_start', 1) == $p)>{{ $p }}限</option>
                             @endfor
                         </select>
                         〜
-                        <select name="period_end" id="special-period-end" aria-label="終了時限">
+                        <select class="selectbox" name="period_end" id="special-period-end" aria-label="終了時限">
                             @for ($p = 1; $p <= \App\Models\Subject::maxPeriod(); $p++)
                                 <option value="{{ $p }}" @selected(old('period_end', 1) == $p)>{{ $p }}限</option>
                             @endfor
@@ -328,7 +329,7 @@
 
                     <div>
                         <label for="change-class">クラス</label>
-                        <select id="change-class" name="school_class_id" required>
+                        <select class="selectbox" id="change-class" name="school_class_id" required>
                             <option value="">選択してください</option>
                             @foreach ($classes as $class)
                                 <option value="{{ $class->id }}" @selected(old('school_class_id') == $class->id)>{{ $class->name }}（{{ $class->academicYear->label }}）</option>
@@ -338,7 +339,7 @@
 
                     <div>
                         <label for="change-type">変更の種類</label>
-                        <select id="change-type" name="type" required>
+                        <select class="selectbox"id="change-type" name="type" required>
                             @foreach (\App\Models\ClassLessonChange::TYPES as $value => $label)
                                 <option value="{{ $value }}" @selected(old('type', 'change') === $value)>{{ $label }}</option>
                             @endforeach
@@ -362,7 +363,7 @@
 
                             <div data-show-for="change cancel move swap">
                                 <label for="change-lesson">授業</label>
-                                <select id="change-lesson" name="lesson" data-lessons-for="change-date">
+                                <select class="selectbox" id="change-lesson" name="lesson" data-lessons-for="change-date">
                                     <option value="">クラスと日付を選んでください</option>
                                 </select>
                             </div>
@@ -384,7 +385,7 @@
                         <div class="swap-to">
                             <div data-show-for="change add">
                                 <label for="change-to-subject">代わりにする授業</label>
-                                <select id="change-to-subject" name="to_subject_id">
+                                <select class="selectbox" id="change-to-subject" name="to_subject_id">
                                     <option value="">選択してください</option>
                                     @foreach ($subjects as $subject)
                                         <option value="{{ $subject->id }}" @selected(old('to_subject_id') == $subject->id)>{{ $subject->name }}（{{ $subject->academicYear->label }}）</option>
@@ -402,7 +403,7 @@
 
                             <div data-show-for="swap">
                                 <label for="change-to-lesson">入れ替える相手の授業</label>
-                                <select id="change-to-lesson" name="to_lesson" data-lessons-for="change-to-date">
+                                <select class="selectbox" id="change-to-lesson" name="to_lesson" data-lessons-for="change-to-date">
                                     <option value="">相手の日付を選んでください</option>
                                 </select>
                             </div>
