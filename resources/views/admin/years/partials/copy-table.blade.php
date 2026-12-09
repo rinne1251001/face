@@ -2,7 +2,7 @@
      $field … 送信するときの名前（'classes' か 'subjects'）
      $label … 名前の列の見出し
      $rows  … 最初から出しておく行（['copy' => 1, 'name' => '1T1', 'grade' => 1] の配列） --}}
-<div class="ay-table-container">
+<div class="table-container ay-table-container">
     <table data-copy-table="{{ $field }}">
         <thead>
             <tr><th>コピー</th><th>{{ $label }}</th><th>学年</th></tr>

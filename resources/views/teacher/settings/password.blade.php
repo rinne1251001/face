@@ -65,35 +65,34 @@
                 @csrf
                 @method('PUT')
 
-                <div class="inp-container">
-                    <div class="inp-hov">
-                        <label id="current_password">現在のパスワード</label>
-                        <input for="current_password" type="password" name="current_password" autocomplete="current-password" required autofocus>
+                <div>
+                    <div class="input">
+                        <label for="current_password">現在のパスワード</label>
+                        <input for="current_password" id="current_password" type="password" name="current_password" autocomplete="current-password" required autofocus>
                     </div>
-                    @if ($errors->has('current_password'))
-                        @foreach ($errors->get('current_password') as $message)
-                            <p>{{ $message }}</p>
-                        @endforeach
-                    @endif
+                    @foreach ($errors->get('current_password') as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
                 </div>
 
                 <div>
-                    <div class="inp-hov">
-                        <label id="password">新しいパスワード（8文字以上）</label>
-                        <input for="password" type="password" name="password" autocomplete="new-password" required>
+                    <div class="input">
+                        <label for="password">新しいパスワード</label>
+                        <input for="password" id="password" type="password" name="password" autocomplete="new-password" required>
                     </div>
-                    @if ($errors->has('password'))
-                        @foreach ($errors->get('password') as $message)
-                            <p>{{ $message }}</p>
-                        @endforeach
-                    @endif
+                    @foreach ($errors->get('password') as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
                 </div>
 
                 <div>
-                    <div class="inp-hov">
-                        <label id="password_confirmation">新しいパスワード（確認のためもう一度）</label>
-                        <input for="password_confirmation" type="password" name="password_confirmation" autocomplete="new-password" required>
+                    <div class="input">
+                        <label for="password_confirmation">新しいパスワード（確認のためもう一度）</label>
+                        <input for="password_confirmation" id="password_confirmation" type="password" name="password_confirmation" autocomplete="new-password" required>
                     </div>
+                    @foreach ($errors->get('password_confirmation') as $message)
+                                <p class="input-error">{{ $message }}</p>
+                            @endforeach
                 </div>
 
                 <button class="btn">変更する</button>
