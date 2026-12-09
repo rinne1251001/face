@@ -13,7 +13,17 @@
             @if ($department->exists)
                 @method('PUT')
             @endif
-            <p><label>学科名<br><input name="name" value="{{ old('name', $department->name) }}" placeholder="例：情報処理科" maxlength="50" required></label></p>
+            
+            <div>
+                <div class="input">
+                    <label for="name">学科名</label>
+                    <input name="name" value="{{ old('name', $department->name) }}" placeholder="例：情報処理科" maxlength="50" required>
+                </div>
+                @foreach ($errors->get('name') as $message)
+                    <p class="input-error">{{ $message }}</p>
+                @endforeach
+            </div>
+
             <p>
                 <label>修業年限（何年で卒業するか）<br>
                     <select class="selectbox" name="years" required>
