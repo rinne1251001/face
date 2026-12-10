@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use App\Casts\EncryptedVector;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MassPrunable;
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * 受付で送られた特徴量（使い回しの検知だけに使う。App\Services\Face\ReplayGuard）
+ *
+ * @property int $id
+ * @property int $student_id
+ * @property int|null $match_log_id
+ * @property string $request_id
+ * @property list<float>|null $embedding
+ * @property string $model_version
+ */
+class CheckinEmbedding extends Model
+{
+    use MassPrunable;
+
+    public const UPDATED_AT = null;
+
+    protected $fillable = ['student_id', 'match_log_id', 'request_id', 'embedding', 'model_version'];
+
+    protected $hidden = ['embedding'];
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return ['embedding' => EncryptedVector::class]; // 顔写真の特徴量と同じく暗号化して保存する
+    }
+
+    // 消してよい記録：config/face.php の replay.window_days より古いもの（それより古い送信とは比べない）
+    /** @return Builder<static> */
+    public function prunable(): Builder
+    {
+        return static::query()->where('created_at', '<', now()->subDays(config()->integer('face.replay.window_days', 30)));
+    }
+}

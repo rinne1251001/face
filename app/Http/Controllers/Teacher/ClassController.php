@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
 use App\Actions\Attendance\ApplyManualChanges;
@@ -15,6 +17,7 @@ use App\Models\Student;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
+use App\Services\SubjectClassMap;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -31,6 +34,8 @@ class ClassController extends Controller
     // 表の選択肢の順（未記録の「none」は先頭に別で出す）
     private const STATUS_ORDER = ['present', 'absent', 'excused', 'late'];
 
+    public function __construct(private readonly SubjectClassMap $classMap) {}
+
     public function index(Request $request): View
     {
         $teacher = $request->user('teacher');
@@ -46,8 +51,8 @@ class ClassController extends Controller
 
     public function show(Request $request, SchoolClass $schoolClass, SchoolCalendar $calendar): View
     {
+        // 受け持ちのクラスかは、ルートの ->can('view', 'schoolClass')（SchoolClassPolicy）で確かめ済み
         $teacher = $request->user('teacher');
-        abort_unless($teacher->hasSchoolClass($schoolClass), 403, 'このクラスの受け持ちではありません。');
 
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
         $date = Carbon::parse($request->query('date', today()->toDateString()));
@@ -108,8 +113,8 @@ class ClassController extends Controller
     //   statuses[生徒ID][授業ID][時限] = present / absent / excused / late、または none（記録を消して未記録に戻す）
     public function update(Request $request, SchoolClass $schoolClass, ApplyManualChanges $applyChanges): RedirectResponse
     {
+        // 受け持ちのクラスかは、ルートの ->can('manageAttendance', 'schoolClass')（SchoolClassPolicy）で確かめ済み
         $teacher = $request->user('teacher');
-        abort_unless($teacher->hasSchoolClass($schoolClass), 403, 'このクラスの受け持ちではありません。');
 
         $data = $request->validate([
             'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
@@ -168,27 +173,36 @@ class ClassController extends Controller
     }
 
     // 表の行・授業・列（画面の表示と、変更してよいセルの確認の両方で使う）
-    //   students … クラスの生徒（出席番号の順）。それぞれが受講している授業（subjects）も読み込む
+    //   students … クラスの生徒（出席番号の順）。それぞれが受講している、その日の年度の授業（subjects）も読み込む
     //   subjects … このクラスの誰かが受講していて、その日に授業があるもの
     //   columns  … 表の列（時限の順）。1列は [period（時限）, elective（選択授業の列か）, subjects（その列の授業）]
     //              ・クラスの授業：「授業 × 時限」で1列ずつ（3〜5限の授業なら3列）。subjects は1つ
     //              ・選択授業：同じ時限のものを1列にまとめる（見出しは「選択授業」。どの授業かは、生徒のセルに出す）
+    //   読み込む授業は、その日を含む年度の分だけ（ほかの年度の授業は、その日に授業がないので読まない）。
+    //   授業ごとのクラスは SubjectClassMap（SQL 1本）で求める（授業ごとに受講生と在籍を読み込まない）
     /** @return array{0: Collection<int, Student>, 1: Collection<int, Subject>, 2: Collection<int, array{period: int, elective: bool, subjects: Collection<int, Subject>}>} */
     private function tableFor(SchoolClass $schoolClass, Carbon $date): array
     {
-        // クラスの生徒と、それぞれがその曜日に受講している授業
+        $yearId = AcademicYear::containing($date)?->id;
+
+        // クラスの生徒と、それぞれがその日の年度に受講している授業
         $students = $schoolClass->students()
-            ->with('subjects.schedules')
+            ->with([
+                'subjects' => fn ($query) => $query->where('subjects.academic_year_id', $yearId),
+                'subjects.schedules',
+                'subjects.academicYear',
+            ])
             ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER) // 出席番号を数値に変換して並べる（9 → 11 の順）
             ->orderBy('attend_number')                        // 同じ数値（9 と 09 など）は文字の順
             ->get();
 
-        // このクラスの誰かが受講している、その曜日の授業
+        // このクラスの誰かが受講している授業（1つの授業を1つのモデルにまとめてから、クラスの一覧を入れる）
         // （flatMap->subjects と同じ意味。こう書くと、中身が Subject だと PHPStan に伝わる）
-        $subjects = $students->flatMap(fn (Student $student) => $student->subjects)
-            ->unique('id')
-            ->filter(fn ($subject) => $subject->periodsOn($date) !== []) // その日に授業があるものに絞る
-            ->values();
+        $subjects = $this->classMap->apply(
+            $students->flatMap(fn (Student $student) => $student->subjects)->unique('id')->values(),
+        );
+        // その日に授業があるものに絞る
+        $subjects = $subjects->filter(fn (Subject $subject) => $subject->periodsOn($date) !== [])->values();
 
         // 「授業 × 時限」の一覧（3〜5限の授業なら3つ）
         // （クラスの授業変更で、このクラスが受けない時限は出さない）

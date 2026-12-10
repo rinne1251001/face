@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\SortsList;
@@ -101,9 +103,10 @@ class MatchController extends Controller
         $table = $isCard ? 'card_reads' : 'match_logs';
 
         $query
-            // 選んだ年度の記録だけ（年度の開始日〜終了日）
-            ->whereDate("{$table}.created_at", '>=', $year->start_date)
-            ->whereDate("{$table}.created_at", '<=', $year->end_date)
+            // 選んだ年度の記録だけ（年度の開始日の0時 〜 終了日の翌日の0時より前）
+            //   列を DATE() で包まずに比べる（包むと (created_at, id) の索引が使えず、照合ログを全部読むことになる）
+            ->where("{$table}.created_at", '>=', $year->start_date->copy()->startOfDay())
+            ->where("{$table}.created_at", '<', $year->end_date->copy()->addDay()->startOfDay())
             // 学科・学年・クラス：その生徒（照合ログはいちばん近かった生徒）の、その年度の在籍で絞り込む
             ->when($departmentId > 0 || $grade > 0 || $classId > 0, fn ($w) => $w->whereHas('student.enrollments', fn ($e) => $e
                 ->where('academic_year_id', $year->id)

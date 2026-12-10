@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services;
 
+use App\Enums\AttendanceStatus;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 
@@ -13,7 +16,7 @@ use Illuminate\Support\Carbon;
 // 顔認証をしなかった生徒は、受付が終わった（hasClosed）時点で欠席として扱う
 // 公欠と、受付時間の外の出欠は、教師が出席一覧から手動で登録する
 //
-// 使い方：$window = CheckinWindow::for(today(), 1); $window->statusAt(now()); // 'present' / 'late' / null
+// 使い方：$window = CheckinWindow::for(today(), 1); $window->statusAt(now()); // AttendanceStatus::Present / Late / null
 final class CheckinWindow
 {
     private function __construct(
@@ -24,8 +27,10 @@ final class CheckinWindow
 
     public static function for(CarbonInterface $date, int $period): self
     {
-        $times = config("school.periods.{$period}")
-            ?? throw new \LogicException("{$period}限の時刻が config/school.php にありません。");
+        $times = config("school.periods.{$period}");
+        if (! is_array($times) || ! is_string($times['start'] ?? null) || ! is_string($times['end'] ?? null)) {
+            throw new \LogicException("{$period}限の時刻が config/school.php にありません。");
+        }
 
         $startsAt = Carbon::parse($date->toDateString().' '.$times['start']);
 
@@ -36,17 +41,23 @@ final class CheckinWindow
         );
     }
 
-    // その時刻に顔認証したときの状態：'present'（出席）か 'late'（遅刻）。受付時間の外なら null
-    public function statusAt(CarbonInterface $time): ?string
+    // その時刻に顔認証したときの状態：出席（Present）か遅刻（Late）。受付時間の外なら null
+    public function statusAt(CarbonInterface $time): ?AttendanceStatus
     {
         $minute = $this->minute($time);
 
         return match (true) {
             $minute->lt($this->opensAt) => null,      // 受付前
-            $minute->lte($this->startsAt) => 'present',
-            $minute->lte($this->closesAt) => 'late',
+            $minute->lte($this->startsAt) => AttendanceStatus::Present,
+            $minute->lte($this->closesAt) => AttendanceStatus::Late,
             default => null,                          // 受付終了後
         };
+    }
+
+    // その時刻に受付時間の中か
+    public function isOpenAt(CarbonInterface $time): bool
+    {
+        return $this->statusAt($time) !== null;
     }
 
     // 受付が始まったか

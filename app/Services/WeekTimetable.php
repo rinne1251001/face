@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services;
 
 use App\Models\Subject;
@@ -13,7 +15,8 @@ class WeekTimetable
     public function __construct(private SchoolCalendar $calendar) {}
 
     /**
-     * @param  Collection<int, Subject>  $subjects  表に出す授業（schedules と students.enrollments を読み込んでおく）
+     * @param  Collection<int, Subject>  $subjects  表に出す授業（schedules と academicYear を読み込み、
+     *                                            授業ごとのクラスは SubjectClassMap::apply() で入れておく。入れていなければ students.enrollments を読み込む）
      * @param  int|null  $classId  クラスの時間割にするときは、そのクラスのID（そのクラスが受ける時限だけを出す）
      * @return array{days: Collection<int, array{date: Carbon, label: string, note: string|null, off: bool}>, grid: array<int, array<string, array<int, array{id: int, name: string, special: bool}>>>, lastPeriod: int}
      */

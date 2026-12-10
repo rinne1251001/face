@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Concerns\FiltersSubjects;
@@ -118,11 +120,9 @@ class SubjectController extends Controller
     }
 
     // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率）
-    public function show(Request $request, Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
+    public function show(Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
-
+        // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
         // students.enrollments.schoolClass … 生徒のクラス、academicYear … 期間を調べるため
         $subject->load(['academicYear', 'schedules', 'students.enrollments.schoolClass']);
         $year = $subject->academicYear;

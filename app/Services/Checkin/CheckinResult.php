@@ -4,10 +4,33 @@ declare(strict_types=1);
 
 namespace App\Services\Checkin;
 
-// 記録の結果（画面に返す result の値。face-checkin.js の RESULT_VIEW / RESULT_NOTICE のキーと同じ）
+// 受付の結果（画面に返す result の値）。先生の受付・教室のカメラの受付で、返事の result はすべてこの値のどれか
+//   face-checkin.js の RESULT_VIEW / RESULT_NOTICE / addLog() のキーと同じにする
 enum CheckinResult: string
 {
-    case Recorded = 'recorded'; // 今回の受付で記録した（同じ request_id の再送も含む）
-    case Already = 'already';   // 先に別の受付や手動で記録済みだった
-    case Closed = 'closed';     // どの授業も受付時間の外だった
+    // 記録まで進んだとき
+    case Recorded = 'recorded';        // 今回の受付で記録した（同じ request_id の再送も含む）
+    case Already = 'already';          // 先に別の受付や手動で記録済みだった
+    case Closed = 'closed';            // どの授業も受付時間の外だった（端末の時刻でも、サーバーに届いた時刻でも）
+
+    // 入校証をかざしたあと、顔認証へ進む
+    case Ready = 'ready';
+
+    // 受け付けなかったとき（カメラの状態）
+    case Paused = 'paused';            // 一時停止中
+    case ModeChanged = 'mode_changed'; // 画面の受付の方法が、サーバーの状態と違う
+
+    // 受け付けなかったとき（入校証）
+    case UnknownCard = 'unknown_card'; // 登録されていない（または使えない）入校証
+    case CardInactive = 'card_inactive'; // 使用停止中の入校証・停止中の生徒
+
+    // 受け付けなかったとき（生徒は分かった）
+    case NotEnrolled = 'not_enrolled'; // いまの授業の受講者ではない
+
+    // 顔認証で断ったとき（App\Actions\Checkin\FaceMatchStatus から変わる）
+    case Mismatch = 'mismatch';        // 入校証の持ち主の顔と一致しなかった
+    case Unknown = 'unknown';          // 登録済みの生徒と一致しなかった
+    case Spoof = 'spoof';              // なりすまし対策で断った
+    case Replay = 'replay';            // 前に送られた特徴量の使い回し
+    case ChallengeFailed = 'challenge_failed'; // サーバーが発行した使い捨ての値・動作の確認が合わなかった
 }

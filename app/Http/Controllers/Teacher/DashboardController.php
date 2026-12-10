@@ -1,23 +1,29 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
+use App\Models\ClassLessonChange;
 use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Services\SchoolCalendar;
+use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
 // 教師のホーム：担当授業と受け持ちクラスの週のカレンダー・今日の授業・担当授業・受け持ちクラスの一覧
+//   朝にすべての先生が開く画面なので、受講生と在籍のモデル（students.enrollments）は読み込まない。
+//   授業ごとのクラスは SubjectClassMap（SQL 1本）で求め、受け持ちクラスのカレンダーは、そのクラスに関係する授業だけを読む
 class DashboardController extends Controller
 {
     // ?date=2026-11-24 で、その日を含む週のカレンダー（省略すると今週）
-    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable): View
+    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap): View
     {
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
 
@@ -26,12 +32,12 @@ class DashboardController extends Controller
 
         $yearId = AcademicYear::currentOrNewest()?->id; // 担当授業・受け持ちクラスは今年度の分だけ出す
 
-        $subjects = $teacher->subjects()
+        $subjects = $classMap->apply($teacher->subjects()
             ->where('subjects.academic_year_id', $yearId)
             ->with(['academicYear', 'schedules'])
             ->withCount('students')
             ->orderBySchedule()
-            ->get();
+            ->get());
 
         // 今日の授業を時限ごとの行にする（今日の曜日に時間割がある授業だけ。3〜5限なら3行）
         $todayRows = $subjects
@@ -69,14 +75,14 @@ class DashboardController extends Controller
             ->pluck('id');
 
         // 担当授業のカレンダー：自分が担当する授業だけ
-        $mySubjects = $teacher->subjects()
+        //   academicYear … 授業の期間（前期・後期など）を調べるため。授業変更でどのクラスの授業かは、SubjectClassMap で求める
+        $mySubjects = $classMap->apply($teacher->subjects()
             ->whereIn('subjects.academic_year_id', $weekYearIds)
-            // academicYear … 授業の期間（前期・後期など）を調べるため、students.enrollments … 授業変更でどのクラスの授業かを調べるため
-            ->with(['academicYear', 'schedules', 'students.enrollments'])
+            ->with(['academicYear', 'schedules'])
             ->orderBy('name')
-            ->get();
+            ->get());
 
-        // 担当クラスのカレンダー：クラスごとに、そのクラスが受ける授業（担当の先生にかかわらず、すべて）
+        // 担当クラスのカレンダー：クラスごとに、そのクラスが受ける授業（担当の先生にかかわらず）
         $weekClasses = $teacher->schoolClasses()
             ->whereIn('school_classes.academic_year_id', $weekYearIds)
             ->with('academicYear')
@@ -85,13 +91,28 @@ class DashboardController extends Controller
             ->get();
         // 年度の変わり目の週は、去年度と今年度のクラスが並ぶので、クラス名に年度を付ける（例：1T1（2025年度））
         $multiYear = $weekClasses->pluck('academic_year_id')->unique()->count() > 1;
-        $yearSubjects = $weekClasses->isEmpty()
+        // 受け持ちクラスに関係する授業だけを読む（年度の全授業は読まない）
+        //   ・受け持ちクラスの生徒が受講している授業（SubjectClassMap::subjectIdsTakenBy()。SQL 1本）
+        //   ・その週に、クラスの授業変更で「代わりにする」授業
+        $classIds = array_values(array_map('intval', $weekClasses->modelKeys()));
+        $relatedSubjectIds = $classIds === [] ? [] : array_values(array_unique([
+            ...$classMap->subjectIdsTakenBy($classIds),
+            ...ClassLessonChange::query()
+                ->whereIn('school_class_id', $classIds)
+                ->whereBetween('date', [$monday->toDateString(), $sunday->toDateString()])
+                ->whereNotNull('to_subject_id')
+                ->pluck('to_subject_id')
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->all(),
+        ]));
+        $yearSubjects = $relatedSubjectIds === []
             ? collect()
-            : Subject::query()
+            : $classMap->apply(Subject::query()
+                ->whereKey($relatedSubjectIds)
                 ->whereIn('academic_year_id', $weekClasses->pluck('academic_year_id')->unique())
-                ->with(['academicYear', 'schedules', 'students.enrollments'])
+                ->with(['academicYear', 'schedules'])
                 ->orderBy('name')
-                ->get();
+                ->get());
         $classWeeks = $weekClasses->map(fn (SchoolClass $schoolClass) => [
             'schoolClass' => $schoolClass,
             'label' => $multiYear ? "{$schoolClass->name}（{$schoolClass->academicYear->label}）" : $schoolClass->name,

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;  // 例：Admin/FaceMatchController.phpなら「Admin」
 
 // 必要なクラスや機能をインポートする

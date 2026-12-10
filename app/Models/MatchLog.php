@@ -10,18 +10,66 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-// 顔の照合ログ（照合するたびに1行。created_at だけ使う）
+/**
+ * 顔の照合ログ（照合するたびに1行。created_at だけ使う）
+ *
+ * @property int $id
+ * @property string|null $request_id
+ * @property int|null $student_id
+ * @property int|null $second_student_id
+ * @property string|null $pair_key 1位と2位の組み合わせ（pairKeyOf()。保存するときに自動で入る）
+ * @property float|null $similarity
+ * @property float|null $margin
+ * @property float|null $real_score
+ * @property float|null $live_score
+ * @property bool $spoof
+ * @property bool $replay
+ * @property bool $accepted
+ * @property string $model_version
+ * @property int|null $teacher_id
+ * @property int|null $camera_id
+ */
 class MatchLog extends Model
 {
     use MassPrunable;
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
 
     protected function casts(): array
     {
-        return ['accepted' => 'boolean', 'real_score' => 'float', 'live_score' => 'float', 'spoof' => 'boolean'];
+        return [
+            'student_id' => 'integer',
+            'second_student_id' => 'integer',
+            'teacher_id' => 'integer',
+            'camera_id' => 'integer',
+            'accepted' => 'boolean',
+            'real_score' => 'float',
+            'live_score' => 'float',
+            'spoof' => 'boolean',
+            'replay' => 'boolean',
+        ];
+    }
+
+    // 保存するたびに、1位と2位の組み合わせ（pair_key）を入れ直す（どの画面から作っても入るように）
+    protected static function booted(): void
+    {
+        static::saving(static function (MatchLog $log): void {
+            $first = $log->getAttribute('student_id');
+            $second = $log->getAttribute('second_student_id');
+            $log->pair_key = self::pairKeyOf($first === null ? null : (int) $first, $second === null ? null : (int) $second);
+        });
+    }
+
+    // 1位と2位の組み合わせ（入れ替わっても同じ値。2位がいなければ「1位-」。1位がいなければ null）
+    public static function pairKeyOf(?int $first, ?int $second): ?string
+    {
+        return match (true) {
+            $first === null => null,
+            $second === null => "{$first}-",
+            default => min($first, $second).'-'.max($first, $second),
+        };
     }
 
     // 最も近かった生徒（該当者がいない・生徒が削除されたときは null）

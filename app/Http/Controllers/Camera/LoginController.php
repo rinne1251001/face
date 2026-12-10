@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Camera;
 
 use App\Http\Controllers\Controller;
@@ -18,8 +20,7 @@ class LoginController extends Controller
         return view('auth.login', [
             'title' => 'カメラログイン',
             'action' => route('camera.login'),
-        ],
-        );
+        ]);
     }
 
     public function login(Request $request): RedirectResponse
@@ -44,6 +45,7 @@ class LoginController extends Controller
 
     // ログアウトするときも、パスワードを入れる（生徒がログアウトできないように。CameraUnlock を参照）
     // カメラの画面からは JavaScript で送られてくるので、ログイン画面の URL を JSON で返す
+    // カメラのログインだけを終わらせる（session()->invalidate() はしない。カメラのセッションは別のクッキー：UseCameraSessionCookie）
     public function logout(Request $request, CameraUnlock $unlock): RedirectResponse|JsonResponse
     {
         /** @var \App\Models\Camera $camera */
@@ -51,7 +53,8 @@ class LoginController extends Controller
         $unlock->check($request, $camera);
 
         Auth::guard('camera')->logout();
-        $request->session()->invalidate();
+        $request->session()->forget(['camera_checkin.mode', 'camera_checkin.paused']); // 受付の状態は、ふだんの受付に戻す
+        $request->session()->regenerate(true); // 前のセッションID の行は消す
         $request->session()->regenerateToken();
 
         return $request->expectsJson()

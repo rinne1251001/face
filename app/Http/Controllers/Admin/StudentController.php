@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\SortsList;
@@ -11,6 +13,7 @@ use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
+use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -18,7 +21,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -403,11 +405,21 @@ class StudentController extends Controller
         }
 
         // 生徒を消してから（顔データ・在籍・受講授業・出席記録は外部キー制約で一緒に削除される）、
-        // 確定したあとで顔写真のフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
+        // 確定したあとで顔写真のファイルとフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
         // （照合の索引（FaceIndex）は、Student の observer が版を上げる）
-        DB::transaction(function () use ($student): void {
+        // 写真は、行に入っているパスで消す（APP_KEY を変えて、フォルダ名の求め方が変わっていても消せるように。FaceImageStore）
+        $images = app(FaceImageStore::class);
+        $paths = array_values(array_filter(
+            $student->faceSamples()->pluck('image_path')->all(),
+            static fn (mixed $path): bool => is_string($path) && $path !== '',
+        ));
+        DB::transaction(function () use ($student, $images, $paths): void {
+            $studentId = $student->id;
             $student->delete();
-            DB::afterCommit(static fn () => Storage::disk('local')->deleteDirectory("faces/{$student->id}"));
+            DB::afterCommit(static function () use ($images, $paths, $studentId): void {
+                $images->delete($paths);
+                $images->deleteStudent($studentId);
+            });
         });
 
         return redirect()->route('admin.students.index', ['year' => $year->year])->with('status', '削除しました。');

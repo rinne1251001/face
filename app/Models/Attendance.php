@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
+use App\Enums\TimeSource;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,7 +23,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property AttendanceMethod $method
  * @property int|null $match_log_id
  * @property int|null $teacher_id
- * @property CarbonImmutable|null $checked_at 打刻が起きた時刻（手動の記録は null）
+ * @property CarbonImmutable|null $checked_at 打刻が起きた時刻（判定に使った時刻。手動の記録は null）
+ * @property TimeSource|null $time_source 判定にどの時刻を使ったか（手動の記録は null）
+ * @property CarbonImmutable|null $client_captured_at 端末が送ってきた時刻そのもの（使わなかったときも残す）
+ * @property bool $needs_review 先生の確認が必要か（回線が切れていて、あとから届いた打刻など）
  * @property string|null $request_id 端末が送る冪等キー（同じ受付の再送を見分ける）
  */
 class Attendance extends Model
@@ -38,6 +42,9 @@ class Attendance extends Model
         'match_log_id',
         'teacher_id',
         'checked_at',
+        'time_source',
+        'client_captured_at',
+        'needs_review',
         'request_id',
     ];
 
@@ -49,6 +56,9 @@ class Attendance extends Model
             'method' => AttendanceMethod::class,
             'period' => 'integer',
             'checked_at' => 'immutable_datetime',
+            'time_source' => TimeSource::class,
+            'client_captured_at' => 'immutable_datetime',
+            'needs_review' => 'boolean',
         ];
     }
 

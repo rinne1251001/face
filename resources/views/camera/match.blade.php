@@ -124,6 +124,13 @@
             padding-bottom: 2px;
         }
 
+        /* 回線が切れていて、端末に保存している受付の数（face-checkin.js が書き換える） */
+        .pending-status {
+            margin-top: 6px;
+            font-weight: bold;
+            color: var(--color-error-font, #c0392b);
+        }
+
         /* パスワードを聞く画面（見た目の枠は、メッセージのモーダルと同じ .flash-modal） */
         .unlock-form {
             display: grid;
@@ -180,6 +187,7 @@
                  data-kiosk
                  data-card-url="{{ route('camera.checkin.card') }}"
                  data-checkin-url="{{ route('camera.checkin.store') }}"
+                 data-challenges-url="{{ route('camera.checkin.challenges') }}"
                  data-lessons-url="{{ route('camera.lessons') }}"
                  data-mode-url="{{ route('camera.mode') }}"
                  data-logout-url="{{ route('camera.logout') }}"
@@ -218,6 +226,8 @@
                     <div class="read-status">
                         <h2>入校証リーダーの状態</h2>
                         <p id="readerStatus">入校証リーダー：未接続</p>
+                        {{-- 回線が切れていて、端末に保存している受付の数（face-checkin.js が書き換える。0件なら隠す） --}}
+                        <p id="pendingStatus" class="pending-status" role="status" hidden></p>
                     </div>
                 </div>
 

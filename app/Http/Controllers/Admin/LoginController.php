@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
@@ -39,10 +41,13 @@ class LoginController extends Controller
         return $this->redirectAfterLogin($request, 'admin', route('admin.students.index'));
     }
 
+    // 管理者のログインだけを終わらせる（session()->invalidate() はしない）
+    //   同じブラウザで教師としてログインしていても、そちらは消さない。
+    //   セッションID と CSRF トークンは作り直す（ログアウトの前の値を使い回させない）
     public function logout(Request $request): RedirectResponse
     {
         Auth::guard('admin')->logout();
-        $request->session()->invalidate();
+        $request->session()->regenerate(true); // 前のセッションID の行は消す
         $request->session()->regenerateToken();
 
         return redirect()->route('admin.login');

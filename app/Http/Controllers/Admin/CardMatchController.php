@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
@@ -132,10 +134,10 @@ class CardMatchController extends Controller
                 return false;
             }
 
-            // 登録の直前（5分以内）にこの入校証をタッチした記録にも、生徒を付けておく
+            // 登録の直前（config/school.php の card_match.link_recent_minutes 分以内）にこの入校証をタッチした記録にも、生徒を付けておく
             $card->reads()
                 ->whereNull('student_id')
-                ->where('created_at', '>=', now()->subMinutes(5))
+                ->where('created_at', '>=', now()->subMinutes(config()->integer('school.card_match.link_recent_minutes', 5)))
                 ->update(['student_id' => $student->id]);
 
             return true;

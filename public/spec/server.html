@@ -47,6 +47,7 @@
         <ol>
             <li><a href="#use">利用サーバー</a></li>
             <li><a href="#build">構築方法</a></li>
+            <li><a href="#que">キューについて</a></li>
         </ol>
     </nav>
 
@@ -222,6 +223,103 @@ LOG_LEVEL=error</code></pre>
                 <p>Tera Termでコマンドを打つ</p>
                 <pre><code class="language-plaintext">/usr/local/bin/php8.5 artisan config:clear
 /usr/local/bin/php8.5 artisan optimize</code></pre>
+            </section>
+        </div>
+
+        <div class="content-wrapper">
+            <h2 id="que">キューについて</h2>
+            <section>
+                <h3>FACE_INDEX_REBUILD</h3>
+                <p>索引の作り直し</p>
+                <div class="table-container">
+                    <table border="1">
+                        <thead>
+                            <tr>
+                                <th>値</th>
+                                <th>環境</th>
+                                <th>いつ作り直すか</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>after_response</td>
+                                <td>php artisan queue:workが使えないとき</td>
+                                <td>ブラウザへレスポンスを返した直後</td>
+                            </tr>
+                            <tr>
+                                <td>queue</td>
+                                <td>php artisan queue:workが使えるとき</td>
+                                <td>変更がDBに確定した直後にジョブを積んで裏で作り直す</td>
+                            </tr>
+                            <tr>
+                                <td>lazy</td>
+                                <td>返事のあとの処理が使えないとき<br>生徒が少なく作り直しがすぐ終わるとき</td>
+                                <td>入校証なしの全校照合のリクエストが来た時</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section>
+                <h3>RETENTION_PRUNE</h3>
+                <p>古いデータの削除</p>
+                <div class="table-container">
+                    <table border="1">
+                        <thead>
+                            <tr>
+                                <th>値</th>
+                                <th>環境</th>
+                                <th>いつ消すか</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>after_response</td>
+                                <td>php artisan queue:workが使えない環境</td>
+                                <td>ブラウザへレスポンスを返した直後<br>1回につき最大20秒で終わらなければ次のきっかけで続きから消す</td>
+                            </tr>
+                            <tr>
+                                <td>queue</td>
+                                <td>php artisan queue:workが使える環境</td>
+                                <td>ジョブを積みqueue:workが裏で消す<br>1回につき最大50秒</td>
+                            </tr>
+                            <tr>
+                                <td>lazy</td>
+                                <td>返事のあとの処理が使えない<br>途中で止められるホスト</td>
+                                <td>きっかけのリクエストの中で消す<br>1回につき最大1秒で少しずつ消し残りは次のきっかけで続ける</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section>
+                <h3>QUEUE_CONNECTION</h3>
+                <p>キューの接続先</p>
+                <div class="table-container">
+                    <table border="1">
+                        <thead>
+                            <tr>
+                                <th>値</th>
+                                <th>環境</th>
+                                <th>意味</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>sync</td>
+                                <td>queue:workを動かさない時</td>
+                                <td>同期実行<br>キューにジョブを投げたとき、バックグラウンドのワーカーに渡さないでその場で即座に実行</td>
+                            </tr>
+                            <tr>
+                                <td>database／redis</td>
+                                <td>queue:workを動かす時</td>
+                                <td>非同期実行<br>ジョブをjobsテーブル／Redisに積み、別のプロセスで動くqueue:workが取り出して実行</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </section>
         </div>
 

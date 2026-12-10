@@ -35,9 +35,7 @@ class AttendanceController extends Controller
     //   その日のこの授業の時限を、すべて列に並べる（3〜5限の授業なら 3限・4限・5限 の3列）
     public function attendance(Request $request, Subject $subject, SchoolCalendar $calendar): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
-
+        // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
         $date = Carbon::parse($request->query('date', today()->toDateString()));
         $year = $subject->academicYear; // 生徒のクラスは、この授業の年度の在籍で決まる
@@ -117,8 +115,8 @@ class AttendanceController extends Controller
     //   statuses[生徒ID][時限] = present / absent / excused / late、または none（記録を消して未記録に戻す）
     public function update(Request $request, Subject $subject, ApplyManualChanges $applyChanges): RedirectResponse
     {
+        // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
         $this->ensureEditable($subject->academicYear); // 読み取り専用の年度の出席は変更させない
 
         $data = $request->validate([

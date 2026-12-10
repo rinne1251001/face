@@ -77,6 +77,13 @@
             padding-bottom: 2px;
         }
 
+        /* 回線が切れていて、端末に保存している受付の数（face-checkin.js が書き換える） */
+        .pending-status {
+            margin-top: 6px;
+            font-weight: bold;
+            color: var(--color-error-font, #c0392b);
+        }
+
         .period-container {
             color: color-mix(in srgb, var(--color-font), transparent 20%);
             border: var(--color-main) 1px solid;
@@ -105,9 +112,11 @@
 
         {{-- 何限の出席かは、送り先の URL（?period=）で伝える --}}
         {{-- data-card-url … 入校証をかざしたときの送り先 ／ data-checkin-url … 顔認証の送り先 --}}
+        {{-- data-challenges-url … 顔認証で使う使い捨ての値をもらう先（face-checkin.js が先にもらっておく） --}}
         <div id="face-checkin"
              data-card-url="{{ route('teacher.checkin.card', [$subject, 'period' => $period]) }}"
              data-checkin-url="{{ route('teacher.checkin.store', [$subject, 'period' => $period]) }}"
+             data-challenges-url="{{ route('teacher.checkin.challenges', $subject) }}"
              data-server-time-ms="{{ now()->getTimestampMs() }}">
             <div class="page-header">
                 <h1>{{ $subject->name }}（{{ \App\Models\Subject::DAYS[$today->dayOfWeekIso] }}）{{ $period }}限出席受付（{{ $window->opensAt->format('G:i') }}~{{ $window->startsAt->format('G:i') }}）</h1>
@@ -148,6 +157,8 @@
                 <div class="read-status">
                     <h2>入校証リーダーの状態</h2>
                     <p id="readerStatus">入校証リーダー：未接続</p>
+                    {{-- 回線が切れていて、端末に保存している受付の数（face-checkin.js が書き換える。0件なら隠す） --}}
+                    <p id="pendingStatus" class="pending-status" role="status" hidden></p>
                 </div>
 
                 {{-- 2時限以上続く授業は、ここで受け付ける時限を切り替える --}}

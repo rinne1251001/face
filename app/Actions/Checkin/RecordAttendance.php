@@ -16,6 +16,8 @@ use App\Services\Checkin\OccurredAt;
 // あえてトランザクションで包まない：REPEATABLE READ のトランザクションの中で createOrFirst を何回も呼ぶと、
 // 2件目からの「一意制約違反 → 読み直し」が古いスナップショットを読んで、例外になることがあるため。
 // 途中で失敗しても、同じ request_id で送り直せば残りが記録され、返事も recorded になる。
+//
+// 判定に使った時刻の根拠（time_source・client_captured_at・needs_review）も一緒に残す（OccurredAt）
 final class RecordAttendance
 {
     /**
@@ -52,9 +54,8 @@ final class RecordAttendance
                     'status' => $status,
                     'method' => $method,
                     'match_log_id' => $matchLogId,
-                    'checked_at' => $occurred->at,
                     'request_id' => $requestId,
-                ],
+                ] + $occurred->toAttendanceAttributes(),
             );
 
             $row = ['slot' => $slot, 'attendance' => $attendance];

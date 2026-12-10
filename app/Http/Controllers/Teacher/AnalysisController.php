@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
@@ -8,7 +10,6 @@ use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
-use App\Models\Teacher;
 use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use Illuminate\Http\Request;
@@ -50,11 +51,9 @@ class AnalysisController extends Controller
     }
 
     // クラスの詳細：生徒ごと・時限ごとの、月別の出席率
-    public function showClass(Request $request, SchoolClass $class, AttendanceStats $stats): View
+    public function showClass(SchoolClass $class, AttendanceStats $stats): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->hasSchoolClass($class), 403, 'このクラスの受け持ちではありません。');
-
+        // 受け持ちのクラスかは、ルートの ->can('view', 'class')（SchoolClassPolicy）で確かめ済み
         $students = $class->students()
             ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER) // 出席番号を数値に変換して並べる（9 → 11 の順）
             ->orderBy('attend_number')                        // 同じ数値（9 と 09 など）は文字の順
@@ -76,11 +75,9 @@ class AnalysisController extends Controller
     }
 
     // 生徒の詳細：全体の出席率、時限ごと・授業ごとの月別の出席率
-    public function showStudent(Request $request, Student $student, AttendanceStats $stats): View
+    public function showStudent(Student $student, AttendanceStats $stats): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($this->canSeeStudent($teacher, $student), 403, 'この生徒の受け持ち・担当ではありません。');
-
+        // 受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
         $year = AcademicYear::currentOrNewest();
         abort_if($year === null, 404);
 
@@ -104,11 +101,9 @@ class AnalysisController extends Controller
     }
 
     // 授業の詳細：時限ごと・曜日×時限ごと・生徒ごとの出席率
-    public function showSubject(Request $request, Subject $subject, AttendanceStats $stats): View
+    public function showSubject(Subject $subject, AttendanceStats $stats): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
-
+        // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
         $students = $subject->students()->orderBy('student_number')->get();
         $records = $stats->forSubject($subject);
         $months = AttendanceStats::monthsSoFar($subject->academicYear);
@@ -156,12 +151,5 @@ class AnalysisController extends Controller
             ->sortKeys()
             ->map(fn ($periodRecords) => AttendanceStats::row($periodRecords, $months))
             ->all();
-    }
-
-    // この生徒の分析を見てよいか：生徒のクラスを受け持っている、または生徒が受けている授業を担当している
-    private function canSeeStudent(Teacher $teacher, Student $student): bool
-    {
-        return $teacher->schoolClasses()->whereHas('enrollments', fn ($e) => $e->where('student_id', $student->id))->exists()
-            || $teacher->subjects()->whereHas('students', fn ($s) => $s->whereKey($student->id))->exists();
     }
 }

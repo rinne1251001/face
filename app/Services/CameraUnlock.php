@@ -1,9 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services;
 
 use App\Models\Camera;
 use App\Models\Teacher;
+use App\Services\Auth\LoginAttempts;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -13,10 +16,16 @@ use Illuminate\Validation\ValidationException;
 //   次のどちらかが合っていれば通す
 //     ・ログインIDを空にして（またはカメラのログインIDで）、このカメラのパスワード
 //     ・先生のログインIDとパスワード（ログインできない設定の先生は通さない）
-//   間違いが続いたら、しばらく受け付けない（1分に5回まで。合っていたら数え直す）
-class CameraUnlock
+//   間違いの数え方
+//     ・カメラごと・IPアドレスごと：1分に5回まで（合っていたら数え直す）
+//     ・先生のログインIDごと：教師のログイン画面と同じ数（LoginAttempts）。
+//       教室のカメラを何台も回って、同じ先生のパスワードを試し続けることはできない
+final readonly class CameraUnlock
 {
     private const MAX_ATTEMPTS = 5;
+    private const DECAY_SECONDS = 60;
+
+    public function __construct(private LoginAttempts $teacherAttempts) {}
 
     // 合っていなければ ValidationException（画面には「ログインIDまたはパスワードが違います。」）
     public function check(Request $request, Camera $camera): void
@@ -34,22 +43,36 @@ class CameraUnlock
             ]);
         }
 
-        if (! $this->matches($camera, (string) $request->input('login_id'), (string) $request->input('password'))) {
-            RateLimiter::hit($key, 60); // 60秒たったら、数えた回数を消す
+        $loginId = (string) $request->input('login_id');
+        $password = (string) $request->input('password');
+        $isCamera = $loginId === '' || $loginId === $camera->login_id;
+
+        // 先生のログインIDなら、ログイン画面と同じ数で止める（確かめる前に）
+        if (! $isCamera) {
+            $this->teacherAttempts->ensureTeacherCanTry($loginId, 'password');
+        }
+
+        $matches = $isCamera
+            ? Hash::check($password, $camera->password)
+            : $this->teacherMatches($loginId, $password);
+
+        if (! $matches) {
+            RateLimiter::hit($key, self::DECAY_SECONDS);
+            if (! $isCamera) {
+                $this->teacherAttempts->teacherFailed($loginId);
+            }
             throw ValidationException::withMessages(['password' => 'ログインIDまたはパスワードが違います。']);
         }
 
         RateLimiter::clear($key);
+        if (! $isCamera) {
+            $this->teacherAttempts->teacherSucceeded($loginId);
+        }
     }
 
-    private function matches(Camera $camera, string $loginId, string $password): bool
+    // 先生のログインIDとパスワード（ログインできない設定の先生は通さない）
+    private function teacherMatches(string $loginId, string $password): bool
     {
-        // ログインIDが空、またはこのカメラのログインID → このカメラのパスワード
-        if ($loginId === '' || $loginId === $camera->login_id) {
-            return Hash::check($password, $camera->password);
-        }
-
-        // それ以外 → 先生のログインIDとパスワード
         $teacher = Teacher::where('login_id', $loginId)->first();
 
         return $teacher !== null && $teacher->can_login && Hash::check($password, $teacher->password);

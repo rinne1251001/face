@@ -1,0 +1,51 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MassPrunable;
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * 受付ごとにサーバーが発行する使い捨ての値と、求める動作（App\Services\Checkin\ChallengeIssuer）
+ *
+ * @property int $id
+ * @property string $nonce
+ * @property string $action
+ * @property int|null $camera_id
+ * @property int|null $teacher_id
+ * @property CarbonImmutable $issued_at
+ * @property CarbonImmutable $expires_at
+ * @property string|null $request_id 使った受付（null ならまだ使っていない）
+ * @property CarbonImmutable|null $used_at
+ */
+class CheckinChallenge extends Model
+{
+    use MassPrunable;
+
+    public $timestamps = false;
+
+    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'issued_at', 'expires_at', 'request_id', 'used_at'];
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return [
+            'camera_id' => 'integer',
+            'teacher_id' => 'integer',
+            'issued_at' => 'immutable_datetime',
+            'expires_at' => 'immutable_datetime',
+            'used_at' => 'immutable_datetime',
+        ];
+    }
+
+    // 消してよい値：期限が切れてから retention_days 日たったもの
+    /** @return Builder<static> */
+    public function prunable(): Builder
+    {
+        return static::query()->where('expires_at', '<', now()->subDays(config()->integer('school.checkin.challenge.retention_days', 7)));
+    }
+}
