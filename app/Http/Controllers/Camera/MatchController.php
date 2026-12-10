@@ -16,7 +16,6 @@ use App\Http\Resources\CheckinResource;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\CardRead;
-use App\Models\Classroom;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Models\Subject;
@@ -173,8 +172,8 @@ class MatchController extends Controller
             ));
         }
 
-        // 2. この教室の、いまの授業の受講者か
-        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at, showRoom: false);
+        // 2. この教室の、いまの授業の受講者か（受講者でなければ、顔認証には進まない）
+        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at);
         if ($notEnrolled !== null) {
             return CheckinResource::reply($notEnrolled);
         }
@@ -255,7 +254,7 @@ class MatchController extends Controller
         $student = $match->student;
 
         // 2. 生徒は特定できたが、この教室の、いまの授業の受講者ではない
-        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at, showRoom: true);
+        [$slots, $notEnrolled] = $this->lessonsOf($student, $camera, $occurred->at);
         if ($notEnrolled !== null) {
             return CheckinResource::reply($notEnrolled);
         }
@@ -403,12 +402,14 @@ class MatchController extends Controller
     //   まず、この教室の今日の授業（ClassroomLessonCache）と、SQL 1回で確かめる（lessonsHere()）
     //   そこで見つからないとき（この教室の受講者ではない・クラス未定の生徒など）だけ、生徒の今日の授業を全部調べる
     //   （ClassroomLessons::forStudent() は、生徒の授業すべての受講生と在籍を読むので重い。受付のたびには呼ばない）
+    // 受講者でないときの返事には、生徒の名前・クラスも、ほかの教室の名前も入れない（どの受付の方法でも同じ文）
+    //   入校証だけなら、拾った入校証をかざすだけで、持ち主の名前やいまいる教室がわかってしまう
+    //   顔認証だけなら、照合が別人を選んだときに、その人の名前やいまいる教室がわかってしまう
+    //   （入校証＋顔認証で顔が一致しないときは、MatchFace が mismatch を返すので、ここには来ない）
     //   message … 状態の行に出す文
-    //   hint    … カメラの上の案内と、受付結果の表に出す文（名前は別に出るので、名前を入れない）
-    //   $showRoom … ほかの教室の名前を教えてよいか。顔で本人と確かめたあと（store）だけ true にする
-    //               入校証だけ（card）で教えると、拾った入校証をかざすだけで、本人がいまどの教室にいるかがわかってしまう
+    //   hint    … カメラの上の案内と、顔の枠に出す文
     /** @return array{0: list<LessonSlot>, 1: CheckinReply|null} */
-    private function lessonsOf(Student $student, Camera $camera, CarbonImmutable $at, bool $showRoom): array
+    private function lessonsOf(Student $student, Camera $camera, CarbonImmutable $at): array
     {
         $here = $this->lessonsHere($student, $camera, $at);
         if ($here !== []) {
@@ -429,18 +430,9 @@ class MatchController extends Controller
             return [$here, null];
         }
 
-        // ほかの教室で授業があるなら、その教室を教える（顔で本人と確かめたときだけ）
-        $elsewhere = $showRoom ? collect($open)->first(static fn (LessonSlot $slot): bool => $slot->roomIds !== []) : null;
-        if ($elsewhere !== null) {
-            $rooms = Classroom::whereKey($elsewhere->roomIds)->orderBy('name')->pluck('name')->implode('・');
-            $hint = "今の授業（{$elsewhere->period}限 {$elsewhere->subject->name}）は、{$rooms}です";
-
-            return [[], CheckinReply::of(CheckinResult::NotEnrolled, "{$student->name} さんの{$hint}。", $student)->with(['hint' => $hint])];
-        }
-
         $hint = 'この教室の今の授業の受講者ではありません';
 
-        return [[], CheckinReply::of(CheckinResult::NotEnrolled, "{$student->name} さんは、{$hint}。", $student)->with(['hint' => $hint])];
+        return [[], CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint])];
     }
 
     // この教室で $at に受付時間の授業（ClassroomLessonCache）のうち、この生徒が受けるもの

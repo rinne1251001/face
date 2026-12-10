@@ -236,7 +236,7 @@ final class FaceIndex
     private function rebuild(string $key, string $latestKey): array
     {
         $built = $this->buildCentroids();
-        $payload = $this->encrypter->encrypt($built);
+        $payload = $this->encrypter->encryptString(serialize($built));
         $this->cache->put($key, $payload, now()->addDay());
         $this->cache->put($latestKey, $payload, now()->addWeek()); // 次に版が上がったときの「直前の版」
 
@@ -307,7 +307,7 @@ final class FaceIndex
             return null;
         }
         try {
-            $centroids = $this->encrypter->decrypt($payload);
+            $centroids = unserialize($this->encrypter->decryptString($payload), ['allowed_classes' => false]);
         } catch (DecryptException) {
             return null;
         }

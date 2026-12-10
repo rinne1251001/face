@@ -83,7 +83,8 @@ const ACTION_CHECKS = {
 const RESULT_VIEW = {
     recorded: { ok: true, label: (s, r) => `${s.name} さん ${r.status_label}` },
     already: { ok: true, label: (s) => `${s.name} さん 記録済み` },
-    not_enrolled: { ok: false, label: (s) => `${s.name} さん 受講者外` },
+    // 受講者でないときは、名前は返ってこない（入校証の持ち主や、照合で選ばれた別人の名前を出さないため）
+    not_enrolled: { ok: false, label: (s, r) => r.hint ?? '受講者ではありません' },
     closed: { ok: false, label: () => '受付時間外' },
     unknown: { ok: false, label: () => '該当者なし' },
     spoof: { ok: false, label: () => '本人を確認できません' },
@@ -97,8 +98,9 @@ const san = (r) => `${r.student.name} さん`;
 const RESULT_NOTICE = {
     recorded: (r) => ({ title: san(r), sub: `${r.status_label}を記録しました`, tone: 'ok' }),
     already: (r) => ({ title: san(r), sub: `記録済みです（${r.status_label}）`, tone: 'ok' }),
-    // hint … カメラの画面のときに、サーバーが入れる（例：今の授業（2限 数学）は、302教室です）
-    not_enrolled: (r) => ({ title: san(r), sub: r.hint ?? 'この時限の受講者ではありません', tone: 'ng' }),
+    // 受講者でないときは、名前は返ってこない（入校証の持ち主や、照合で選ばれた別人の名前を出さないため）
+    //   hint … サーバーが入れる（カメラ：この教室の今の授業の受講者ではありません ／ 先生：この時限のこの授業の受講者ではありません）
+    not_enrolled: (r) => ({ title: r.hint ?? 'この授業の受講者ではありません', tone: 'ng' }),
     mismatch: (r) => ({ title: san(r), sub: '顔が一致しませんでした', tone: 'ng' }),
     unknown_card: () => ({ title: '登録されていない入校証です', sub: '管理者に登録を依頼してください', tone: 'ng' }),
     card_inactive: () => ({ title: 'この入校証は使えません', sub: '先生に確認してください', tone: 'ng' }),
@@ -523,7 +525,7 @@ const postCheckin = (sample, idm, capturedAt, challenge) => postWithRetry(root.d
 let logTimer = null; // カメラの画面で、受付の結果を消すタイマー
 function addLog(r, { delayed = false } = {}) {
     const s = r.student;
-    if (!s) return;
+    if (!s) return; // 生徒が分からない結果（該当者なし・受講者でない・受付時間外など）は、表に出さない
     // 同じ人が立ち続けているときに「記録済み」が何行も並ばないようにする
     if (!delayed && r.result === 'already' && lastLogged.id === s.id && Date.now() - lastLogged.at < SAME_PERSON) return;
     lastLogged = { id: s.id, at: Date.now() };
@@ -531,7 +533,6 @@ function addLog(r, { delayed = false } = {}) {
     let text = {
         recorded: `${r.status_label}を記録しました`,
         already: `記録済み（${r.status_label}）`,
-        not_enrolled: r.hint ?? 'この授業の受講者ではありません',
         mismatch: '入校証の持ち主の顔と一致しませんでした',
     }[r.result] ?? r.message;
     if (r.needs_review) text += '（要確認）';

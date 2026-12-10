@@ -6,7 +6,6 @@ namespace App\Casts;
 
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Crypt;
 use InvalidArgumentException;
 
 /**
@@ -30,7 +29,7 @@ final class EncryptedVector implements CastsAttributes
             return null;
         }
 
-        $vector = unpack('g*', Crypt::decryptString((string) $value));
+        $vector = unpack('g*', $model::currentEncrypter()->decryptString((string) $value));
         if ($vector === false) {
             throw new InvalidArgumentException("{$key} を読み取れませんでした。");
         }
@@ -48,6 +47,6 @@ final class EncryptedVector implements CastsAttributes
             throw new InvalidArgumentException("{$key} は数値の配列にしてください。");
         }
 
-        return Crypt::encryptString(pack('g*', ...array_map(floatval(...), $value)));
+        return $model::currentEncrypter()->encryptString(pack('g*', ...array_map(floatval(...), $value)));
     }
 }

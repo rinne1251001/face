@@ -130,7 +130,7 @@ class CheckinController extends Controller
             ));
         }
 
-        // 2. この授業（この時限）の受講者か
+        // 2. この授業（この時限）の受講者か（受講者でなければ、顔認証には進まない）
         $notEnrolled = $this->notEnrolled($subject, $student, $slot->period, $occurred);
         if ($notEnrolled !== null) {
             return CheckinResource::reply($notEnrolled);
@@ -268,11 +268,18 @@ class CheckinController extends Controller
 
     // この生徒が、この授業のこの時限を受けないときは、その返事（受けるなら null）
     //   日付は、ほかの判定と同じ $occurred->at（判定に使う時刻を1つにそろえる）
+    //   返事には、生徒の名前・クラスも、受けない理由（受講者でない・授業変更）も入れない（どの受付の方法でも同じ文。カメラの受付と同じ）
+    //     入校証だけなら、拾った入校証をかざすだけで、持ち主の名前やクラスの予定がわかってしまう
+    //     顔認証だけなら、照合が別人を選んだときに、その人の名前がわかってしまう
+    //     （入校証＋顔認証で顔が一致しないときは、MatchFace が mismatch を返すので、ここには来ない）
     private function notEnrolled(Subject $subject, Student $student, int $period, OccurredAt $occurred): ?CheckinReply
     {
+        $hint = 'この時限のこの授業の受講者ではありません';
+        $reply = CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint]);
+
         // この授業の受講者ではない
         if (! $subject->students()->whereKey($student->id)->exists()) {
-            return CheckinReply::of(CheckinResult::NotEnrolled, "{$student->name} さんはこの授業の受講者ではありません。", $student);
+            return $reply;
         }
 
         // 受講者だが、クラスの授業変更で、この時限はこの授業を受けないクラスの生徒
@@ -281,7 +288,7 @@ class CheckinController extends Controller
         $classIds = $this->subjectLessons->classIdsOn($subject, $date, $period);
         $classId = $student->enrollmentFor($subject->academicYear)?->school_class_id;
         if ($this->subjectLessons->periodsOn($subject, $date) !== [] && $classIds !== [] && $classId !== null && ! in_array($classId, $classIds, true)) {
-            return CheckinReply::of(CheckinResult::NotEnrolled, "{$student->name} さんのクラスは、授業変更のため、この時限はこの授業がありません。", $student);
+            return $reply;
         }
 
         return null;
