@@ -30,6 +30,18 @@ final readonly class OccurredAt
     }
 
     /**
+     * 端末にためてから送った受付か
+     *   かざした・写した時刻（端末の時刻）から、サーバーに届くまでに $inlineSeconds 秒より長くかかったもの
+     *   端末の時刻が送られてこなかった受付は、ためてから送ったとはみなさない
+     *   （どの時刻で判定するかを決め直したあと（within()）でも、端末が送ってきた時刻そのもので比べる）
+     */
+    public function wasQueued(int $inlineSeconds): bool
+    {
+        return $this->clientCapturedAt !== null
+            && $this->receivedAt->getTimestamp() - $this->clientCapturedAt->getTimestamp() > $inlineSeconds;
+    }
+
+    /**
      * 受付時間の内か外かで、使う時刻を決め直す
      *   この時刻（端末の時刻）で受付時間の外でも、サーバーに届いた時刻なら内のときは、届いた時刻を使う
      *   （closed を返すのは、端末の時刻でもサーバーに届いた時刻でも受付時間の外のときだけにする）

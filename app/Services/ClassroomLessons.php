@@ -101,7 +101,7 @@ class ClassroomLessons
         $lessons = [];
         foreach ($subjects as $subject) {
             foreach ($subject->periodsOn($date) as $period) {
-                // 先生の受付（Teacher\CheckinController の notEnrolledMessage）と同じ判定
+                // 先生の受付（Teacher\CheckinController の notEnrolled()）と同じ判定：授業変更で、この時限にこの授業を受けないクラスの生徒は除く
                 // クラスが未定の生徒は止めない
                 $classIds = $subject->classIdsOn($date, $period);
                 if ($classIds !== [] && $classId !== null && ! in_array($classId, $classIds, true)) {

@@ -4,17 +4,18 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Enums\AttendanceStatus;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
-// 出席率の集計（教師の「分析」の画面で使う）
+// 出席率の集計（教師の「分析」の画面と、授業の詳細で使う）
 //
 // 数え方（学校のルールに合わせるときは、このクラスだけ直せばよい）
 //   ・数えるのは「授業が行われたコマ」だけ。出欠の記録が1件以上あるコマを、行われたコマとみなす
@@ -25,8 +26,11 @@ use Illuminate\Support\Collection;
 //     受けるはずの生徒 ＝ 授業の受講生（クラスの授業変更で、そのコマを受けないクラスの生徒は除く。クラス未定の生徒は含める）
 //   ・出席率 ＝（出席 ＋ 遅刻）÷（コマ数 − 公欠）。公欠は、出席にも欠席にも数えない
 //
-// 1件の「出欠」は、1人 × 1授業 × 1日 × 1時限。AttendanceRecord で持つ：
-//   new AttendanceRecord(student_id: 1, subject_id: 2, date: '2026-10-05', month: '2026-10', weekday: 1, period: 1, status: AttendanceStatus::Present)
+// メモリを使いすぎないように（年度の後半ほど記録が増えるので）
+//   ・出欠の記録は、モデルにせず素の行として、コマ（日付・時限）の順に1行ずつ読む（toBase()->cursor()）
+//   ・1コマずつではなく「1人 × 1授業 × 月 × 曜日 × 時限」（今日の分は別）ごとに、状態ごとのコマ数を数える（AttendanceRecord）
+//     画面で使うのは、生徒・授業・月・曜日・時限ごとの出席率と、今日の出欠の数だけなので、これで足りる
+//   ・受講生のクラスは、モデルを読み込まずに SQL 1本で求める（記録がない生徒を欠席に数えるため）
 class AttendanceStats
 {
     // 目立たせる基準：出席率がこれより低い（%）
@@ -35,7 +39,10 @@ class AttendanceStats
     // 目立たせる基準：前の月よりこれ以上下がった（ポイント）
     public const DROP = 10;
 
-    /** @var array<int, Collection<int, AttendanceRecord>> 授業ID => その授業の出欠（同じ画面の中で何度も計算しないように覚えておく） */
+    // 数える状態（AttendanceStatus の値と同じ。AttendanceRecord のプロパティ名にもなっている）
+    private const STATUSES = ['present', 'late', 'excused', 'absent'];
+
+    /** @var array<int, array{records: Collection<int, AttendanceRecord>, lessons: int}> 授業ID => その授業の集計（同じ画面の中で何度も計算しないように覚えておく） */
     private array $cache = [];
 
     public function __construct(private SchoolCalendar $calendar) {}
@@ -46,14 +53,20 @@ class AttendanceStats
     /** @return Collection<int, AttendanceRecord> */
     public function forSubject(Subject $subject): Collection
     {
-        return $this->cache[$subject->id] ??= $this->build($subject);
+        return $this->built($subject)['records'];
+    }
+
+    // ある授業で、出欠を取ったコマ（日付・時限）の数（その授業の年度の初めから、今日まで）
+    public function lessonsHeld(Subject $subject): int
+    {
+        return $this->built($subject)['lessons'];
     }
 
     // あるクラスの生徒の出欠（そのクラスの年度の、すべての授業）
     /** @return Collection<int, AttendanceRecord> */
     public function forClass(SchoolClass $class): Collection
     {
-        $studentIds = $class->enrollments()->pluck('student_id')->all();
+        $studentIds = $class->enrollments()->pluck('student_id')->map(static fn (mixed $id): int => (int) $id)->all();
 
         // このクラスの生徒が受けている、その年度の授業
         $subjects = Subject::query()
@@ -88,100 +101,174 @@ class AttendanceStats
         return $all;
     }
 
-    // 1つの授業の出欠を組み立てる
-    /** @return Collection<int, AttendanceRecord> */
-    private function build(Subject $subject): Collection
+    /** @return array{records: Collection<int, AttendanceRecord>, lessons: int} */
+    private function built(Subject $subject): array
+    {
+        return $this->cache[$subject->id] ??= $this->build($subject);
+    }
+
+    // 1つの授業の出欠を数える
+    /** @return array{records: Collection<int, AttendanceRecord>, lessons: int} */
+    private function build(Subject $subject): array
     {
         $year = $subject->academicYear;
         $to = today()->min($year->end_date); // 今日まで（年度が終わっていれば、年度の終わりまで）
         if ($to->lt($year->start_date)) {
-            return collect(); // まだ始まっていない年度
+            return ['records' => collect(), 'lessons' => 0]; // まだ始まっていない年度
         }
 
         // 1年分の休校・振替・授業変更をまとめて読む（コマごとに SQL を出さないため）
         $this->calendar->preload($year->start_date, $to);
-        // 受講生と、そのクラス（在籍）。classIdsOn() もこれを使う
-        $subject->loadMissing(['schedules', 'students.enrollments']);
+        $subject->loadMissing('schedules');
 
-        // 記録されている出欠を、コマ（日付・時限）ごとにまとめる。記録が1件でもあるコマ ＝ 行われたコマ
-        $lessons = Attendance::query()
+        // 受講生と、そのクラス（この授業の年度の在籍）。classIdsOn() もこれを使う（受講生と在籍のモデルは読み込まない）
+        $classOf = $this->studentClasses($subject);
+        $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
+
+        $today = today()->toDateString();
+        $now = now();
+        /** @var array<string, array{student_id: int, date: string|null, month: string, weekday: int, period: int, present: int, late: int, excused: int, absent: int}> $tally */
+        $tally = [];
+        $lessons = 0;
+
+        // 1コマ分の記録（生徒ID => 状態）を数える。受付が終わったコマなら、記録がない受講生を欠席に数える
+        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessons, $subject, $classOf, $today, $now): void {
+            $date = Carbon::parse($day);
+            $month = $date->format('Y-m');
+            $weekday = $date->dayOfWeekIso;
+            $todayDate = $day === $today ? $day : null;
+
+            if (CheckinWindow::for($date, $period)->hasClosed($now)) {
+                foreach ($this->expectedStudentIds($subject, $date, $period, $classOf) as $studentId) {
+                    $statuses[$studentId] ??= 'absent'; // 記録がなければ欠席
+                }
+            }
+            foreach ($statuses as $studentId => $status) {
+                $key = "{$studentId}|{$month}|{$weekday}|{$period}|{$todayDate}";
+                $tally[$key] ??= [
+                    'student_id' => $studentId,
+                    'date' => $todayDate,
+                    'month' => $month,
+                    'weekday' => $weekday,
+                    'period' => $period,
+                    'present' => 0,
+                    'late' => 0,
+                    'excused' => 0,
+                    'absent' => 0,
+                ];
+                $tally[$key][in_array($status, self::STATUSES, true) ? $status : 'absent']++;
+            }
+            $lessons++;
+        };
+
+        // 記録されている出欠を、コマ（日付・時限）の順に1行ずつ読む。記録が1件でもあるコマ ＝ 行われたコマ
+        //   索引 attendances (subject_id, date, period) の順に読むので、並べ替えはいらない
+        $currentKey = null;
+        $currentDay = '';
+        $currentPeriod = 0;
+        /** @var array<int, string> $statuses 生徒ID => 状態の値（present など） */
+        $statuses = [];
+        $rows = Attendance::query()
+            ->toBase()
+            ->select(['student_id', 'date', 'period', 'status'])
             ->where('subject_id', $subject->id)
             ->whereBetween('date', [$year->start_date->toDateString(), $to->toDateString()])
-            ->get(['student_id', 'date', 'period', 'status'])
-            ->groupBy(fn (Attendance $attendance) => $attendance->date.'|'.$attendance->period);
-
-        /** @var list<AttendanceRecord> $records 出欠の一覧 */
-        $records = [];
-        foreach ($lessons as $key => $rows) {
-            [$day, $period] = explode('|', (string) $key);
-            $date = Carbon::parse($day);
-            $period = (int) $period;
-            $statuses = $rows->pluck('status', 'student_id'); // 生徒ID => 記録された状態（AttendanceStatus）
-
-            // 受けるはずの生徒 ＋ 記録がある生徒（受けるはずでなくても、記録があれば数える）
-            // 受付がまだ終わっていないコマは、記録がある生徒だけ（まだ顔認証をしていない生徒を欠席にしない）
-            $expected = CheckinWindow::for($date, $period)->hasClosed(now())
-                ? $this->expectedStudentIds($subject, $date, $period)
-                : collect();
-            $studentIds = $expected
-                ->concat($statuses->keys())
-                ->map(fn ($id) => (int) $id)
-                ->unique();
-
-            foreach ($studentIds as $studentId) {
-                $status = $statuses->get($studentId);
-                $records[] = new AttendanceRecord(
-                    student_id: $studentId,
-                    subject_id: $subject->id,
-                    date: $date->toDateString(),
-                    month: $date->format('Y-m'),
-                    weekday: $date->dayOfWeekIso, // 1=月 … 7=日
-                    period: $period,
-                    status: $status instanceof AttendanceStatus ? $status : AttendanceStatus::Absent, // 記録がなければ欠席
-                );
+            ->orderBy('date')
+            ->orderBy('period')
+            ->cursor();
+        foreach ($rows as $row) {
+            $day = substr((string) $row->date, 0, 10);
+            $period = (int) $row->period;
+            $key = "{$day}|{$period}";
+            if ($key !== $currentKey) {
+                if ($currentKey !== null) {
+                    $count($currentDay, $currentPeriod, $statuses);
+                }
+                [$currentKey, $currentDay, $currentPeriod, $statuses] = [$key, $day, $period, []];
             }
+            $statuses[(int) $row->student_id] = (string) $row->status;
+        }
+        if ($currentKey !== null) {
+            $count($currentDay, $currentPeriod, $statuses);
         }
 
-        return collect($records);
+        $records = [];
+        foreach ($tally as $row) {
+            $records[] = new AttendanceRecord(
+                student_id: $row['student_id'],
+                subject_id: $subject->id,
+                date: $row['date'],
+                month: $row['month'],
+                weekday: $row['weekday'],
+                period: $row['period'],
+                present: $row['present'],
+                late: $row['late'],
+                excused: $row['excused'],
+                absent: $row['absent'],
+            );
+        }
+
+        return ['records' => collect($records), 'lessons' => $lessons];
+    }
+
+    /**
+     * 受講生と、この授業の年度のクラス（クラスが未定なら null）。SQL 1本で求める
+     *
+     * @return array<int, int|null> 生徒ID => クラスID
+     */
+    private function studentClasses(Subject $subject): array
+    {
+        $classOf = [];
+        DB::table('student_subject')
+            ->leftJoin('enrollments', static fn (JoinClause $join): JoinClause => $join
+                ->on('enrollments.student_id', '=', 'student_subject.student_id')
+                ->where('enrollments.academic_year_id', '=', $subject->academic_year_id))
+            ->where('student_subject.subject_id', $subject->id)
+            ->orderBy('student_subject.student_id')
+            ->get(['student_subject.student_id', 'enrollments.school_class_id'])
+            ->each(static function (object $row) use (&$classOf): void {
+                $classOf[(int) $row->student_id] = $row->school_class_id === null ? null : (int) $row->school_class_id;
+            });
+
+        return $classOf;
     }
 
     // そのコマを受けるはずの生徒（出席一覧の画面と同じ考え方）
     //   ・クラスの授業変更で、そのコマを受けないクラスの生徒は除く
     //   ・その日に予定の授業がない（手動で記録しただけの）コマは、受講生全員
     //   ・クラス未定の生徒は、どのコマでも受けるものとする
-    /** @return Collection<int, int> */
-    private function expectedStudentIds(Subject $subject, CarbonInterface $date, int $period): Collection
+    /**
+     * @param  array<int, int|null>  $classOf  生徒ID => クラスID（studentClasses()）
+     * @return list<int>
+     */
+    private function expectedStudentIds(Subject $subject, CarbonInterface $date, int $period, array $classOf): array
     {
         $classIds = $subject->periodsOn($date) !== [] ? $subject->classIdsOn($date, $period) : [];
 
-        return $subject->students
-            ->filter(function (Student $student) use ($subject, $classIds) {
-                if ($classIds === []) {
-                    return true;
-                }
-                $classId = $student->enrollments->firstWhere('academic_year_id', $subject->academic_year_id)?->school_class_id;
+        $ids = [];
+        foreach ($classOf as $studentId => $classId) {
+            if ($classIds === [] || $classId === null || in_array($classId, $classIds, true)) {
+                $ids[] = $studentId;
+            }
+        }
 
-                return $classId === null || in_array($classId, $classIds, true);
-            })
-            ->pluck('id');
+        return $ids;
     }
 
     // ---------- 数える ----------
 
     // 出席・遅刻・公欠・欠席の数と、出席率（%。数えるコマがなければ null）
-    //   countBy('status') は enum を値（'present' など）にして数える
     /**
      * @param  Collection<int, AttendanceRecord>  $records
      * @return array{present: int, late: int, excused: int, absent: int, total: int, rate: int|null}
      */
     public static function summarize(Collection $records): array
     {
-        $byStatus = $records->countBy('status'); // 状態 => 件数
         $counts = [
-            'present' => $byStatus->get('present', 0),
-            'late' => $byStatus->get('late', 0),
-            'excused' => $byStatus->get('excused', 0),
-            'absent' => $byStatus->get('absent', 0),
+            'present' => (int) $records->sum('present'),
+            'late' => (int) $records->sum('late'),
+            'excused' => (int) $records->sum('excused'),
+            'absent' => (int) $records->sum('absent'),
         ];
 
         $total = array_sum($counts);

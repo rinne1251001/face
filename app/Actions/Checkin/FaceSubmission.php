@@ -6,11 +6,12 @@ namespace App\Actions\Checkin;
 
 /**
  * 端末から届いた顔認証の値（検証済み）。CameraCheckinRequest・TeacherCheckinRequest の faceSubmission() が作る。
+ * 特徴量は、FormRequest で形を確かめて長さ1にそろえたもの（NormalizesEmbedding）
  */
 final readonly class FaceSubmission
 {
     /**
-     * @param  mixed  $embedding  特徴量（形のチェックは FaceVector::normalize() がする）
+     * @param  list<float>  $embedding  長さ1にそろえた特徴量（FaceVector::normalize() を通したもの）
      * @param  float  $real  本物の顔らしさ（Human の antispoof。0〜1）
      * @param  float  $live  生きた顔らしさ（Human の liveness。0〜1）
      * @param  string  $requestId  再送を見分けるキー（UUID）
@@ -18,7 +19,7 @@ final readonly class FaceSubmission
      * @param  string|null  $challengeAction  端末が終えたと言う動作（turn_left など）
      */
     public function __construct(
-        public mixed $embedding,
+        public array $embedding,
         public float $real,
         public float $live,
         public string $modelVersion,

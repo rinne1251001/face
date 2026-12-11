@@ -27,6 +27,20 @@ final class CheckinResponse
             return CheckinReply::of($result, '受付時間外です。出席は記録していません。', $student);
         }
 
+        // 端末にたまっていた送り直しで、この受付の記録は先生が手動で変えた・消していた（先生の変更を戻さない）
+        if ($result === CheckinResult::Revised) {
+            $lessons = implode('・', array_map(
+                static fn (LessonSlot $slot): string => "{$slot->subject->name}（{$slot->period}限）",
+                $outcome->revised,
+            ));
+
+            return CheckinReply::of(
+                $result,
+                "{$student->name} さんの{$lessons}は、先生が記録を変更していたため、この受付は反映しませんでした。",
+                $student,
+            )->with(['lesson_label' => $lessons]);
+        }
+
         $several = count($outcome->recorded) + count($outcome->existing) > 1;
         $rows = $result === CheckinResult::Recorded ? $outcome->recorded : $outcome->existing;
         $statusLabel = self::statusLabel($rows, $several);

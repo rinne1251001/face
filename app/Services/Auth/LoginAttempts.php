@@ -8,24 +8,34 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 /**
- * 教師のパスワードの間違いを、ログインIDごとに数える（config/school.php の teacher_password_attempts）
- *   教師のログイン画面（Teacher\LoginController）と、カメラの画面のパスワード確認（CameraUnlock）で、同じ数を使う。
- *   ルートの throttle:login（ログインID＋IP ごと）やカメラごとの回数とは別に数えるので、
- *   教室のカメラを何台も回ったり、パソコンを替えたりしても、合わせて max 回で止まる
+ * パスワードの間違いを、ログインIDごとに数える（config/school.php の password_attempts）
+ *   ルートの throttle:login（ログインID＋IP ごと）とは別に数えるので、
+ *   パソコンや接続元を替えながら試し続けても、合わせて max 回で止まる
+ *   guard（teacher・admin・camera）ごとに別々に数える（同じログインIDでも、教師と管理者の回数は混ざらない）
+ *     teacher … 教師のログイン画面（Teacher\LoginController）と、カメラの画面のパスワード確認（CameraUnlock）
+ *     admin   … 管理者のログイン画面（Admin\LoginController）
+ *     camera  … カメラのログイン画面（Camera\LoginController）と、カメラの画面のパスワード確認（CameraUnlock）
+ *   ほかの人がわざと間違えて止めることもできるので、回数は少なすぎないようにする
  */
 final readonly class LoginAttempts
 {
+    /**
+     * @param  array<string, array{max: int, decay_seconds: int}>  $limits  guard => 回数と、止める秒数
+     */
     public function __construct(
         private RateLimiter $limiter,
-        private int $maxAttempts,
-        private int $decaySeconds,
+        private array $limits,
     ) {}
 
-    // 止めている間なら ValidationException（$field のエラーにする）
-    public function ensureTeacherCanTry(string $loginId, string $field = 'login_id'): void
+    /**
+     * 止めている間なら ValidationException（$field のエラーにする）
+     *
+     * @param  'teacher'|'admin'|'camera'  $guard
+     */
+    public function ensureCanTry(string $guard, string $loginId, string $field = 'login_id'): void
     {
-        $key = $this->teacherKey($loginId);
-        if ($this->limiter->tooManyAttempts($key, $this->maxAttempts)) {
+        $key = $this->key($guard, $loginId);
+        if ($this->limiter->tooManyAttempts($key, $this->limit($guard)['max'])) {
             $minutes = (int) ceil($this->limiter->availableIn($key) / 60);
 
             throw ValidationException::withMessages([
@@ -34,18 +44,28 @@ final readonly class LoginAttempts
         }
     }
 
-    public function teacherFailed(string $loginId): void
+    /** @param  'teacher'|'admin'|'camera'  $guard */
+    public function failed(string $guard, string $loginId): void
     {
-        $this->limiter->hit($this->teacherKey($loginId), $this->decaySeconds);
+        $this->limiter->hit($this->key($guard, $loginId), $this->limit($guard)['decay_seconds']);
     }
 
-    public function teacherSucceeded(string $loginId): void
+    /** @param  'teacher'|'admin'|'camera'  $guard */
+    public function succeeded(string $guard, string $loginId): void
     {
-        $this->limiter->clear($this->teacherKey($loginId));
+        $this->limiter->clear($this->key($guard, $loginId));
     }
 
-    private function teacherKey(string $loginId): string
+    /** @return array{max: int, decay_seconds: int} */
+    private function limit(string $guard): array
     {
-        return 'teacher-password:'.mb_strtolower(trim($loginId));
+        return $this->limits[$guard] ?? ['max' => 10, 'decay_seconds' => 900];
+    }
+
+    // ログインIDは、大文字・小文字と前後の空白を区別しない（throttle:login と同じ）
+    //   ログインIDをそのままキャッシュのキーにしないように、ハッシュにする
+    private function key(string $guard, string $loginId): string
+    {
+        return "password-attempts:{$guard}:".hash('sha256', mb_strtolower(trim($loginId)));
     }
 }

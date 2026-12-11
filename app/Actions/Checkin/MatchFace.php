@@ -9,7 +9,6 @@ use App\Models\Student;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\OccurredAt;
 use App\Services\Face\FaceIndex;
-use App\Services\Face\FaceVector;
 use App\Services\Face\LivenessCheck;
 use App\Services\Face\ReplayGuard;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -66,8 +65,8 @@ final readonly class MatchFace
             );
         }
 
-        // 3. 照合
-        $query = FaceVector::normalize($face->embedding);
+        // 3. 照合（特徴量は、FormRequest で形を確かめて長さ1にそろえてある。NormalizesEmbedding）
+        $query = $face->embedding;
         $result = $cardOwner !== null
             ? $this->index->verify($cardOwner, $query, $candidateIds)
             : $this->index->identifyPreferring($candidateIds, $query);

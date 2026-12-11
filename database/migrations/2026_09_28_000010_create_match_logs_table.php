@@ -38,6 +38,8 @@ return new class extends Migration
             // そっくり一覧：同じ組み合わせの照合を数える／件数（類似度・margin の範囲）を数える
             $table->index(['pair_key', 'created_at', 'id'], 'match_logs_pair_key_index');
             $table->index(['similarity', 'margin'], 'match_logs_similarity_margin_index');
+            // 顔写真の一覧の「成功率」（生徒ごとに、なりすましを除いた照合のうち、本人と認めた割合）を、表を読まずに索引だけで数える
+            $table->index(['student_id', 'spoof', 'accepted'], 'match_logs_student_success_index');
         });
 
         // 受付ごとにサーバーが発行する使い捨ての値と、求める動作（App\Services\Checkin\ChallengeIssuer）
@@ -66,9 +68,12 @@ return new class extends Migration
             $table->foreignId('match_log_id')->nullable()->constrained('match_logs')->nullOnDelete();
             $table->uuid('request_id');
             $table->text('embedding');
+            // 正規化した特徴量の HMAC（鍵は APP_KEY から作る）。まったく同じ値の送り直しを、復号せずに索引で見つける
+            $table->char('fingerprint', 64);
             $table->string('model_version', 50);
             $table->timestamp('created_at')->useCurrent();
             $table->index(['student_id', 'created_at']);
+            $table->index(['student_id', 'fingerprint']);
             $table->index('created_at');
         });
     }

@@ -12,6 +12,7 @@ enum CheckinResult: string
     case Recorded = 'recorded';        // 今回の受付で記録した（同じ request_id の再送も含む）
     case Already = 'already';          // 先に別の受付や手動で記録済みだった
     case Closed = 'closed';            // どの授業も受付時間の外だった（端末の時刻でも、サーバーに届いた時刻でも）
+    case Revised = 'revised';          // この受付の記録を、先生が手動で変えた・消していた（端末にたまっていた送り直し。記録し直さない）
 
     // 入校証をかざしたあと、顔認証へ進む
     case Ready = 'ready';

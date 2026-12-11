@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Actions\Attendance\ApplyManualChanges;
+use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
@@ -104,9 +105,37 @@ class ClassController extends Controller
             'columns' => $columns, // ← これがなかったので $columns が未定義になっていた
             'attendances' => $attendances,
             'closedLessons' => $closedLessons,
+            // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
+            'reviewCount' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->count(),
             // 自分の担当授業なら、列の見出しから授業の画面へ移動できるようにする
             'mySubjectIds' => array_map('intval', $teacher->subjects()->pluck('subjects.id')->all()),
         ]);
+    }
+
+    // 担任が、遅れて届いた打刻（needs_review）をまとめて確認済みにする（この日の表に出ている記録だけ。出欠は変えない）
+    public function review(Request $request, SchoolClass $schoolClass, ConfirmReviews $confirmReviews): RedirectResponse
+    {
+        // 受け持ちのクラスかは、ルートの ->can('manageAttendance', 'schoolClass')（SchoolClassPolicy）で確かめ済み
+        $teacher = $request->user('teacher');
+
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']]);
+        $date = Carbon::parse($data['date']);
+        $this->ensureEditable($schoolClass->academicYear);
+        $this->ensureDateEditable($date);
+
+        // 表に出ている記録（このクラスの生徒 × この日に授業がある、受講している授業）だけ
+        [$students, $subjects] = $this->tableFor($schoolClass, $date);
+        $count = $confirmReviews->handle(
+            Attendance::query()
+                ->where('date', $date->toDateString())
+                ->whereIn('student_id', $students->pluck('id'))
+                ->whereIn('subject_id', $subjects->pluck('id')),
+            $teacher,
+        );
+
+        return redirect()
+            ->route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->toDateString()])
+            ->with('status', $count > 0 ? "要確認の打刻を{$count}件、確認済みにしました。" : '確認済みにする打刻はありませんでした。');
     }
 
     // 担任が表から出欠を変更する（変更したセルだけが送られてくる）

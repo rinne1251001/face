@@ -25,11 +25,21 @@ use Illuminate\Database\Eloquent\Builder;
  *   3. キャッシュ（暗号化してから置く。storage/framework/cache に平文の特徴量を残さない）
  *   どれもキーに版番号（FaceIndexVersion）が入るので、写真や生徒の有効・停止が変わると、古い索引は使われない。
  *   版が上がったら、RebuildFaceIndex（キューのジョブ）が先に作り直しておく。
+ *
+ * 受講者の顔写真の特徴量（verify()・identifyWithin() で使う）も、復号したものを同じ場所（1 か 2）に置く
+ *   キーは「版番号＋受講者の顔ぶれ」。受付のたびに、同じ授業の受講者の写真を何百枚も DB から読んで復号しない。
+ *   写真の追加・削除や、生徒の有効・停止が変わると版が上がるので、古い写真や停止した生徒は使われない。
+ *   受講者の入れ替えは顔ぶれが変わるので、別のキーになる。
  */
 final class FaceIndex
 {
     /** @var array<string, array<int, string>> このプロセスのメモリに置いた平均ベクトル（いちばん新しい版の1つだけ） */
     private static array $local = [];
+
+    /** @var array<string, array<int, list<string>>> このプロセスのメモリに置いた受講者の特徴量（新しいものから ROSTER_SLOTS 組まで） */
+    private static array $localRosters = [];
+
+    private const ROSTER_SLOTS = 8;
 
     public function __construct(
         private readonly CacheRepository $cache, // 索引の置き場所（キーに版番号が入るので、サーバーごとでもよい）
@@ -44,6 +54,8 @@ final class FaceIndex
         private readonly int $buildWaitSeconds = 15,  // 最初の1回だけ、でき上がりを待つ時間
         private readonly string $memory = 'auto',     // auto / apcu / process / none（config/face.php の index.memory）
         private readonly int $memoryTtlSeconds = 3600,
+        private readonly int $rosterMemoryTtlSeconds = 1800, // 受講者の特徴量を APCu に置く秒数
+        private readonly int $rosterMemoryMaxSamples = 2000, // これより写真の多い顔ぶれは、メモリに置かない
     ) {}
 
     /**
@@ -55,7 +67,8 @@ final class FaceIndex
      */
     public function verify(Student $owner, array $unitQuery, array $rivalIds): MatchResult
     {
-        $scores = $this->bestScores([$owner->id, ...$rivalIds], $unitQuery);
+        // 持ち主と受講者（持ち主はふつう受講者に入っているので、顔ぶれは受講者と同じになり、メモリの分を使い回せる）
+        $scores = $this->bestScores([$owner->id, ...$rivalIds], $unitQuery, remember: true);
         $ownerScore = $scores[$owner->id] ?? null;
         unset($scores[$owner->id]);
         arsort($scores);
@@ -97,7 +110,7 @@ final class FaceIndex
      */
     public function identifyWithin(array $studentIds, array $unitQuery): MatchResult
     {
-        return $this->rank($this->bestScores($studentIds, $unitQuery));
+        return $this->rank($this->bestScores($studentIds, $unitQuery, remember: true));
     }
 
     /**
@@ -112,7 +125,7 @@ final class FaceIndex
         foreach ($this->centroids() as $studentId => $packed) {
             $vector = unpack('g*', $packed);
             if ($vector !== false) {
-                $coarse[$studentId] = self::dot($unitQuery, array_values($vector));
+                $coarse[$studentId] = FaceVector::dot($unitQuery, array_values($vector));
             }
         }
         arsort($coarse);
@@ -156,27 +169,102 @@ final class FaceIndex
     /**
      * @param list<int> $studentIds
      * @param list<float> $unitQuery
+     * @param bool $remember 受講者の顔ぶれのように、何度も同じ組み合わせで照合するなら true（復号した特徴量をメモリに置く）
      * @return array<int, float> 生徒ID => いちばん近い写真との類似度
      */
-    private function bestScores(array $studentIds, array $unitQuery): array
+    private function bestScores(array $studentIds, array $unitQuery, bool $remember = false): array
     {
         if ($studentIds === []) {
             return [];
         }
 
+        $ids = array_values(array_unique($studentIds));
+        $samples = $remember ? $this->rosterSamples($ids) : $this->loadSamples($ids);
+
         $scores = [];
-        FaceSample::query()
-            ->select(['id', 'student_id', 'embedding'])
-            ->where('model_version', $this->modelVersion)
-            ->whereIn('student_id', array_values(array_unique($studentIds)))
-            ->whereHas('student', static fn (Builder $q) => $q->where('is_active', true))
-            ->lazyById(200)
-            ->each(function (FaceSample $sample) use (&$scores, $unitQuery): void {
-                $score = self::dot($unitQuery, $sample->embedding ?? []);
-                $scores[$sample->student_id] = max($scores[$sample->student_id] ?? -1.0, $score);
-            });
+        foreach ($samples as $studentId => $vectors) {
+            foreach ($vectors as $packed) {
+                $vector = unpack('g*', $packed);
+                if ($vector === false) {
+                    continue;
+                }
+                $scores[$studentId] = max($scores[$studentId] ?? -1.0, FaceVector::dot($unitQuery, array_values($vector)));
+            }
+        }
 
         return $scores;
+    }
+
+    /**
+     * 生徒ごとの、照合に使える写真の特徴量（float32 を連結したバイナリ文字列）。DB から読んで復号する
+     * 停止中の生徒の写真は入れない
+     *
+     * @param list<int> $studentIds
+     * @return array<int, list<string>> 生徒ID => 写真ごとの特徴量
+     */
+    private function loadSamples(array $studentIds): array
+    {
+        $samples = [];
+        foreach (array_chunk($studentIds, 1000) as $chunk) {
+            FaceSample::query()
+                ->select(['id', 'student_id', 'embedding'])
+                ->where('model_version', $this->modelVersion)
+                ->whereIn('student_id', $chunk)
+                ->whereHas('student', static fn (Builder $q) => $q->where('is_active', true))
+                ->lazyById(200)
+                ->each(function (FaceSample $sample) use (&$samples): void {
+                    $embedding = $sample->embedding ?? []; // 読むたびに復号するので、1回だけ取り出す
+                    if ($embedding !== []) {
+                        $samples[$sample->student_id][] = pack('g*', ...$embedding);
+                    }
+                });
+        }
+
+        return $samples;
+    }
+
+    /**
+     * 受講者の顔ぶれの特徴量。復号したものをプロセスのメモリか APCu に置いて使い回す（版番号＋顔ぶれごと）
+     * 写真が rosterMemoryMaxSamples 枚より多い顔ぶれは、置かずに毎回読む（APCu を使い切らないように）
+     *
+     * @param list<int> $studentIds
+     * @return array<int, list<string>>
+     */
+    private function rosterSamples(array $studentIds): array
+    {
+        if (! $this->usesProcessMemory() && ! $this->usesApcu()) {
+            return $this->loadSamples($studentIds);
+        }
+
+        $sorted = $studentIds;
+        sort($sorted);
+        $key = "face_roster:{$this->modelVersion}:v{$this->version->current()}:".hash('sha256', implode(',', $sorted));
+
+        if ($this->usesProcessMemory() && isset(self::$localRosters[$key])) {
+            return self::$localRosters[$key];
+        }
+        if ($this->usesApcu()) {
+            $success = false;
+            $value = apcu_fetch($key, $success);
+            if ($success && is_array($value)) {
+                /** @var array<int, list<string>> $value */
+                return $value;
+            }
+        }
+
+        $samples = $this->loadSamples($studentIds);
+        if (array_sum(array_map('count', $samples)) > $this->rosterMemoryMaxSamples) {
+            return $samples;
+        }
+        if ($this->usesProcessMemory()) {
+            // 新しい顔ぶれを先頭に入れ、ROSTER_SLOTS 組を超えた古いものは手放す
+            self::$localRosters = array_slice([$key => $samples] + self::$localRosters, 0, self::ROSTER_SLOTS, true);
+        }
+        if ($this->usesApcu()) {
+            apcu_store($key, $samples, $this->rosterMemoryTtlSeconds); // 入りきらないときは置かれないだけ
+        }
+
+        return $samples;
     }
 
     /**
@@ -338,22 +426,5 @@ final class FaceIndex
 
             return pack('g*', ...array_map(static fn (float $x): float => $norm > 0.0 ? $x / $norm : 0.0, $sum));
         }, $sums);
-    }
-
-    /**
-     * @param list<float> $a
-     * @param list<float> $b
-     */
-    private static function dot(array $a, array $b): float
-    {
-        if (count($a) !== count($b)) {
-            return -1.0; // 次元が違う（モデル違い）なら一致させない
-        }
-        $sum = 0.0;
-        foreach ($a as $i => $x) {
-            $sum += $x * $b[$i];
-        }
-
-        return $sum;
     }
 }

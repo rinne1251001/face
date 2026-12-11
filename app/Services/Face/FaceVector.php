@@ -48,4 +48,24 @@ final class FaceVector
 
         return array_map(static fn (int|float $x): float => $x / $norm, $raw);
     }
+
+    /**
+     * 2つのベクトルの内積（どちらも長さ1なら、そのままコサイン類似度）
+     * 次元が違う（モデル違い）なら -1（一致させない）
+     *
+     * @param  list<float>  $a
+     * @param  list<float>  $b
+     */
+    public static function dot(array $a, array $b): float
+    {
+        if (count($a) !== count($b)) {
+            return -1.0;
+        }
+        $sum = 0.0;
+        foreach ($a as $i => $x) {
+            $sum += $x * $b[$i];
+        }
+
+        return $sum;
+    }
 }

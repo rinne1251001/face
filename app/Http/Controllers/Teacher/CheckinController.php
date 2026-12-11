@@ -52,7 +52,7 @@ class CheckinController extends Controller
     ) {}
 
     // 受付の画面（カメラと、入校証リーダー）
-    public function show(Request $request, Subject $subject, SchoolCalendar $calendar): View
+    public function show(Request $request, Subject $subject, SchoolCalendar $calendar, ChallengeIssuer $issuer): View
     {
         $today = today();
         $period = $subject->periodOrFirst($request->query('period'), $today); // ?period=数字 で何限の受付かを指定
@@ -77,6 +77,7 @@ class CheckinController extends Controller
                     ->count()
                 : $subject->students()->count(),
             'recordedCount' => $this->recordedCount($subject, $period, CarbonImmutable::instance($today)),
+            'challengePool' => $issuer->poolSize(), // 使い捨ての値を、端末に何個までためておくか
         ]);
     }
 

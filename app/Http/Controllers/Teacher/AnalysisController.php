@@ -10,6 +10,7 @@ use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
+use App\Policies\StudentPolicy;
 use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use Illuminate\Http\Request;
@@ -75,20 +76,30 @@ class AnalysisController extends Controller
     }
 
     // 生徒の詳細：全体の出席率、時限ごと・授業ごとの月別の出席率
-    public function showStudent(Student $student, AttendanceStats $stats): View
+    //   担任（今年度、この生徒のクラスを受け持っている）なら、生徒が受けているすべての授業
+    //   担当授業の受講生というだけなら、自分の担当授業の分だけ（ほかの先生の授業の出欠は出さない）
+    public function showStudent(Request $request, Student $student, AttendanceStats $stats): View
     {
-        // 受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
+        // 今年度の受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
+        $teacher = $request->user('teacher');
         $year = AcademicYear::currentOrNewest();
         abort_if($year === null, 404);
 
+        $isHomeroom = StudentPolicy::isHomeroomTeacher($teacher, $student, $year->id);
         $enrollment = $student->enrollments()->where('academic_year_id', $year->id)->with('schoolClass.teachers')->first();
-        $subjects = $student->subjects()->where('subjects.academic_year_id', $year->id)->with('schedules')->orderBySchedule()->get();
-        $records = $stats->forStudent($student, $year);
+        $subjects = $student->subjects()
+            ->where('subjects.academic_year_id', $year->id)
+            ->when(! $isHomeroom, fn ($q) => $q->whereHas('teachers', fn ($t) => $t->whereKey($teacher->id)))
+            ->with('schedules')
+            ->orderBySchedule()
+            ->get();
+        $records = $stats->forSubjects($subjects)->where('student_id', $student->id)->values();
         $months = AttendanceStats::monthsSoFar($year);
 
         return view('teacher.analyses.student', [
             'student' => $student,
             'enrollment' => $enrollment, // 今年度の在籍（在籍していなければ null）
+            'ownSubjectsOnly' => ! $isHomeroom, // 自分の担当授業の分だけを出しているか（画面に断り書きを出す）
             'subjects' => $subjects,
             'months' => $months,
             'overall' => AttendanceStats::rate($records),

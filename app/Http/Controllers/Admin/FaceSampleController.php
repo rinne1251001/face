@@ -91,8 +91,13 @@ class FaceSampleController extends Controller
         // 今のモデルの写真（照合に使われる写真）だけにする条件
         $usable = fn ($f) => $f->where('model_version', $version);
 
+        // 写真は、一覧に出す列だけ読む。特徴量（暗号化した約7KB）は、今のモデルの写真の分だけ読む
+        //（登録品質 FaceQuality::of() が使う。古いモデルの写真の特徴量は使わないので、DB から送らせない）
         $query = Student::query()
-            ->with(['faceSamples' => fn ($q) => $q->orderBy('id')])
+            ->with(['faceSamples' => fn ($q) => $q
+                ->select(['id', 'student_id', 'image_path', 'dimension', 'model_version', 'created_at'])
+                ->selectRaw('case when model_version = ? then embedding end as embedding', [$version])
+                ->orderBy('id')])
             ->withCount(['faceSamples as usable_count' => $usable]) // 照合に使える写真の枚数（「特徴量」の並び替えに使う）
             // キーワード：名前・フリガナ・学籍番号
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
@@ -288,8 +293,12 @@ class FaceSampleController extends Controller
             ->whereHas('student', $condition)
             ->orWhereHas('secondStudent', $condition));
 
-        // 顔写真は、今の照合モデルの写真（照合に使われている写真）
-        $faces = fn ($q) => $q->where('model_version', config('face.model_version'))->whereNotNull('image_path')->orderBy('id');
+        // 顔写真は、今の照合モデルの写真（照合に使われている写真）。画面に出すのは写真だけなので、特徴量の列は読まない
+        $faces = fn ($q) => $q
+            ->select(['id', 'student_id', 'image_path'])
+            ->where('model_version', config('face.model_version'))
+            ->whereNotNull('image_path')
+            ->orderBy('id');
         /** @var Builder<MatchLog> $query */
         $query = MatchLog::query()
             ->where($isLookalike)

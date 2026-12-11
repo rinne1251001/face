@@ -39,18 +39,18 @@ class LoginController extends Controller
             'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください。',
         ]);
 
-        $attempts->ensureTeacherCanTry($credentials['login_id']);
+        $attempts->ensureCanTry('teacher', $credentials['login_id']);
 
         // can_login が false の教師は、IDとパスワードが合っていてもログインできない
         if (! Auth::guard('teacher')->attempt($credentials + ['can_login' => true], $request->boolean('remember'))) {
-            $attempts->teacherFailed($credentials['login_id']);
+            $attempts->failed('teacher', $credentials['login_id']);
 
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');
         }
 
-        $attempts->teacherSucceeded($credentials['login_id']);
+        $attempts->succeeded('teacher', $credentials['login_id']);
         $request->session()->regenerate();
 
         // ログイン前に開こうとしていた教師の画面があればそこへ、なければ教師ホームへ

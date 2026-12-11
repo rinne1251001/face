@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Http\Controllers\Camera\MatchController as CameraMatchController;
 use App\Models\CardRead;
 use App\Models\CheckinChallenge;
 use App\Models\CheckinEmbedding;
@@ -64,15 +65,19 @@ class AppServiceProvider extends ServiceProvider
             buildWaitSeconds: config()->integer('face.index.build_wait_seconds', 15),
             memory: config()->string('face.index.memory', 'auto'),
             memoryTtlSeconds: config()->integer('face.index.memory_ttl_seconds', 3600),
+            rosterMemoryTtlSeconds: config()->integer('face.index.roster_memory_ttl_seconds', 1800),
+            rosterMemoryMaxSamples: config()->integer('face.index.roster_memory_max_samples', 2000),
         ));
 
         // 特徴量の使い回しの検知（config/face.php の replay）
+        //   fingerprintKey … 特徴量の HMAC の鍵（APP_KEY から作る。特徴量そのものを索引に置かないように）
         $this->app->bind(ReplayGuard::class, fn (): ReplayGuard => new ReplayGuard(
             config()->boolean('face.replay.enabled', true),
             config()->float('face.replay.similarity', 0.995),
             config()->integer('face.replay.window_days', 30),
-            config()->integer('face.replay.max_compare', 200),
+            config()->integer('face.replay.max_compare', 20),
             config()->string('face.model_version'),
+            hash_hmac('sha256', 'checkin-embedding-fingerprint', (string) config('app.key')),
         ));
 
         // 顔写真のファイル（config/face.php の images）。フォルダ名の鍵は APP_KEY
@@ -81,7 +86,7 @@ class AppServiceProvider extends ServiceProvider
             $app->make(Encrypter::class),
             config()->string('face.images.directory', 'faces'),
             (string) config('app.key'),
-            config()->integer('face.images.max_pixels', 4096 * 4096),
+            config()->integer('face.images.max_pixels', 1920 * 1920),
             config()->integer('face.images.jpeg_quality', 90),
         ));
 
@@ -92,12 +97,19 @@ class AppServiceProvider extends ServiceProvider
 
             return new ChallengeIssuer(
                 config()->boolean('school.checkin.challenge.enabled', true),
-                config()->integer('school.checkin.challenge.ttl_seconds', 900),
-                config()->integer('school.checkin.challenge.batch', 5),
+                config()->integer('school.checkin.challenge.ttl_seconds', 3 * 3600),
+                max(1, config()->integer('school.checkin.challenge.batch', 20)),
                 $actions,
                 config()->integer('school.checkin.max_client_lag_seconds', 120),
+                max(1, config()->integer('school.checkin.challenge.pool_size', 60)),
+                max(1, config()->integer('school.checkin.challenge.max_unused', 120)),
             );
         });
+
+        // 教室のカメラの受付：これより遅れて届いた受付は「端末にためておいた受付」（一時停止中でも断らない）
+        $this->app->when(CameraMatchController::class)
+            ->needs('$queuedAfterSeconds')
+            ->giveConfig('school.checkin.queued_after_seconds', 30);
 
         // ロック付きの remember（同じキーを同時に作り直すのは1つのリクエストだけ。config/school.php の cache）
         $this->app->bind(LockedCache::class, fn (Application $app): LockedCache => new LockedCache(
@@ -141,12 +153,18 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
-        // 教師のパスワードの間違いの回数（ログインIDごと。config/school.php の teacher_password_attempts）
-        $this->app->bind(LoginAttempts::class, fn (Application $app): LoginAttempts => new LoginAttempts(
-            $app->make(CacheRateLimiter::class),
-            config()->integer('school.teacher_password_attempts.max', 10),
-            config()->integer('school.teacher_password_attempts.decay_seconds', 900),
-        ));
+        // パスワードの間違いの回数（ログインIDごと・guard ごと。config/school.php の password_attempts）
+        $this->app->bind(LoginAttempts::class, function (Application $app): LoginAttempts {
+            $limits = [];
+            foreach (['teacher', 'admin', 'camera'] as $guard) {
+                $limits[$guard] = [
+                    'max' => max(1, config()->integer("school.password_attempts.{$guard}.max", 10)),
+                    'decay_seconds' => max(1, config()->integer("school.password_attempts.{$guard}.decay_seconds", 900)),
+                ];
+            }
+
+            return new LoginAttempts($app->make(CacheRateLimiter::class), $limits);
+        });
     }
 
     /**
@@ -158,8 +176,8 @@ class AppServiceProvider extends ServiceProvider
         // 名前ごとに別々に数えるので、ほかの画面の回数や、ほかの人のログインの回数とは混ざらない
         // 1分あたりの回数は config/school.php の rate_limits
 
-        // ログイン：「ログインID ＋ パソコン（IP）」ごと（管理者・教師で共通）
-        //   教師は、これとは別にログインIDごとにも数える（App\Services\Auth\LoginAttempts）
+        // ログイン：「ログインID ＋ パソコン（IP）」ごと（管理者・教師・カメラで共通）
+        //   これとは別に、ログインIDごとにも数える（App\Services\Auth\LoginAttempts。接続元を替えて試し続けられないように）
         RateLimiter::for('login', fn (Request $request) => Limit::perMinute(self::perMinute('login'))
             ->by(mb_strtolower((string) $request->input('login_id')).'|'.$request->ip()));
 

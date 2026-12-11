@@ -7,6 +7,7 @@ use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
+use App\Http\Middleware\RestrictAdminIps;
 use Illuminate\Support\Facades\Route;
 
 
@@ -23,8 +24,9 @@ Route::redirect('/', '/teacher');
 | 管理者（/admin/...）
 |--------------------------------------------------------------------------
 | ルート名はすべて admin. で始まる（例：admin.students.index）
+| 開ける接続元は .env の ADMIN_ALLOWED_IPS で絞れる（ログイン画面も含む。RestrictAdminIps。空なら絞らない）
 */
-Route::prefix('admin')->name('admin.')->group(function () {
+Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->group(function () {
     Route::middleware('guest:admin')->group(function () {
         Route::get('login', [Admin\LoginController::class, 'show'])->name('login');
         Route::post('login', [Admin\LoginController::class, 'login'])->middleware('throttle:login');
@@ -127,6 +129,10 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])
             ->name('subjects.attendance.update')
             ->can('manageAttendance', 'subject');
+        // 遅れて届いた打刻（要確認）を、まとめて確認済みにする
+        Route::post('subjects/{subject}/attendance/review', [Teacher\AttendanceController::class, 'review'])
+            ->name('subjects.attendance.review')
+            ->can('manageAttendance', 'subject');
 
         // 出席受付（入校証をかざす → 顔認証）
         Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])
@@ -154,6 +160,9 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
         Route::put('classes/{schoolClass}/attendance', [Teacher\ClassController::class, 'update'])
             ->name('classes.attendance.update')
             ->can('manageAttendance', 'schoolClass'); // 担任による出欠の変更
+        Route::post('classes/{schoolClass}/attendance/review', [Teacher\ClassController::class, 'review'])
+            ->name('classes.attendance.review')
+            ->can('manageAttendance', 'schoolClass'); // 担任による、遅れて届いた打刻の確認
 
         // 設定（パスワードの変更）
         Route::get('settings', [Teacher\SettingController::class, 'index'])->name('settings.index');

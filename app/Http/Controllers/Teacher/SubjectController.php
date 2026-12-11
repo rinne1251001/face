@@ -14,7 +14,6 @@ use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\SubjectScheduleRoom;
 use App\Models\Teacher;
-use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
@@ -165,7 +164,7 @@ class SubjectController extends Controller
             'end' => $end,
             'lessonsTotal' => $lessonsTotal,
             'lessonsSoFar' => $lessonsSoFar,
-            'lessonsHeld' => $records->map(fn (AttendanceRecord $record) => "{$record->date}-{$record->period}")->unique()->count(), // 出欠を取ったコマ
+            'lessonsHeld' => $stats->lessonsHeld($subject), // 出欠を取ったコマ（記録が1件以上あるコマ）
             'summary' => $summary, // present・late・excused・absent（のべ人数）と rate（%。数えるコマがなければ null）
             'checkinPeriod' => $checkinPeriod, // 今日この授業がなければ null
         ]);

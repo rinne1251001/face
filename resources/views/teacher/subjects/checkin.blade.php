@@ -84,6 +84,23 @@
             color: var(--color-error-font, #c0392b);
         }
 
+        /* 記録されなかった受付の一覧（face-checkin.js が開く。見た目の枠は、メッセージのモーダルと同じ .flash-modal） */
+        .failed-status button {
+            margin-left: 8px;
+        }
+        .failed-list {
+            display: grid;
+            gap: 12px;
+            padding: 24px;
+            max-width: min(640px, 92vw);
+        }
+        .failed-list ul {
+            max-height: 50vh;
+            overflow-y: auto;
+            padding-left: 1.2em;
+            list-style: disc;
+        }
+
         .period-container {
             color: color-mix(in srgb, var(--color-font), transparent 20%);
             border: var(--color-main) 1px solid;
@@ -113,7 +130,12 @@
         {{-- 何限の出席かは、送り先の URL（?period=）で伝える --}}
         {{-- data-card-url … 入校証をかざしたときの送り先 ／ data-checkin-url … 顔認証の送り先 --}}
         {{-- data-challenges-url … 顔認証で使う使い捨ての値をもらう先（face-checkin.js が先にもらっておく） --}}
+        {{-- data-challenge-pool … 使い捨ての値を、何個まで先にもらっておくか（回線が切れている間に顔認証できる人数） --}}
+        {{-- data-owner … 端末に保存する分を、だれの分か（この先生）ごとに分ける ／ data-timezone … 「その日」を数えるタイムゾーン --}}
         <div id="face-checkin"
+             data-owner="teacher:{{ auth('teacher')->id() }}"
+             data-timezone="{{ config('app.timezone') }}"
+             data-challenge-pool="{{ $challengePool }}"
              data-card-url="{{ route('teacher.checkin.card', [$subject, 'period' => $period]) }}"
              data-checkin-url="{{ route('teacher.checkin.store', [$subject, 'period' => $period]) }}"
              data-challenges-url="{{ route('teacher.checkin.challenges', $subject) }}"
@@ -159,6 +181,10 @@
                     <p id="readerStatus">入校証リーダー：未接続</p>
                     {{-- 回線が切れていて、端末に保存している受付の数（face-checkin.js が書き換える。0件なら隠す） --}}
                     <p id="pendingStatus" class="pending-status" role="status" hidden></p>
+                    {{-- あとから送れたが記録にならなかった受付・断られた受付の数と、一覧のボタン（face-checkin.js。0件なら隠す） --}}
+                    <p id="failedStatus" class="pending-status failed-status" role="status" hidden>
+                        <span id="failedText"></span><button type="button" class="btn-white" id="failedShow">一覧</button>
+                    </p>
                 </div>
 
                 {{-- 2時限以上続く授業は、ここで受け付ける時限を切り替える --}}
@@ -202,6 +228,18 @@
 @endsection
 
 @push('scripts')
+    {{-- 記録されなかった受付の一覧（いつ・入校証か顔認証か・なぜか。特徴量や入校証の IDm は残していない） --}}
+    <dialog id="failedDialog" class="flash-modal">
+        <div class="failed-list">
+            <h2>記録されなかった受付</h2>
+            <p class="note">回線が切れていた間の受付のうち、出席の記録にならなかったものです。出席一覧で、該当する生徒の出欠を確かめてください。</p>
+            <ul id="failedList"></ul>
+            <div class="button-group">
+                <button type="button" class="btn-white" id="failedClose">閉じる</button>
+                <button type="button" class="btn" id="failedClear">一覧を消す</button>
+            </div>
+        </div>
+    </dialog>
     @include('partials.script-check')
     @vite('resources/js/face-checkin.js')
 @endpush

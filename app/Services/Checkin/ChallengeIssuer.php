@@ -9,7 +9,8 @@ use Carbon\CarbonImmutable;
 
 /**
  * 受付ごとにサーバーが発行する使い捨ての値（nonce）と、顔認証のときに求める動作（config/school.php の checkin.challenge）
- *   ・端末は回線が切れても受付を続けられるよう、batch 個まとめてもらっておき、顔認証1回につき1つ使う
+ *   ・端末は回線が切れても受付を続けられるよう、pool_size 個までためておき（batch 個ずつもらう）、顔認証1回につき1つ使う
+ *   ・端末ごとに、まだ使われていない値は max_unused 個までしか発行しない（セッションを盗まれても、表をふくらませられないように）
  *   ・発行したカメラ（または先生）だけが使える。顔を撮った時刻が、発行から ttl_seconds 秒のうちでなければ断る
  *   ・使ったら request_id を入れる。同じ request_id の再送は通し、別の受付での使い回しは断る
  *   ・求める動作（首を左右に向ける・うなずく）ができたかは、端末（face-checkin.js）が確かめる。
@@ -24,11 +25,19 @@ final readonly class ChallengeIssuer
         private int $batch,
         private array $actions,
         private int $captureGraceSeconds, // 発行より何秒前に撮った顔まで受け付けるか（入校証をかざしたあとで、値をもらい足したとき）
+        private int $poolSize,            // 端末にためておく数（画面の data-challenge-pool で face-checkin.js に渡す）
+        private int $maxUnused,           // 端末ごとに、まだ使われていない値をいくつまで発行するか
     ) {}
 
     public function enabled(): bool
     {
         return $this->enabled && $this->actions !== [];
+    }
+
+    // 端末にためておく数（受付の画面に渡す）
+    public function poolSize(): int
+    {
+        return $this->poolSize;
     }
 
     /**
@@ -43,9 +52,21 @@ final readonly class ChallengeIssuer
             return [];
         }
 
+        // まだ使われていない（期限も切れていない）値が多すぎるときは、発行する数を減らす（0 個のこともある）
+        $unused = CheckinChallenge::query()
+            ->where('camera_id', $owner['camera_id'] ?? null)
+            ->where('teacher_id', $owner['teacher_id'] ?? null)
+            ->whereNull('request_id')
+            ->where('expires_at', '>', $now)
+            ->count();
+        $count = min($this->batch, max(0, $this->maxUnused - $unused));
+        if ($count === 0) {
+            return [];
+        }
+
         $expiresAt = $now->addSeconds($this->ttlSeconds);
         $rows = [];
-        for ($i = 0; $i < $this->batch; $i++) {
+        for ($i = 0; $i < $count; $i++) {
             $rows[] = [
                 'nonce' => bin2hex(random_bytes(32)),
                 'action' => $this->actions[random_int(0, count($this->actions) - 1)],

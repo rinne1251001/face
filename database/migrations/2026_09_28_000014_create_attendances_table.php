@@ -50,15 +50,20 @@ return new class extends Migration
             $table->unsignedBigInteger('subject_id');
             $table->date('date');
             $table->unsignedTinyInteger('period');
+            // change … 出欠を変えた（ApplyManualChanges）／ review … 遅れて届いた打刻を確認済みにした（状態は変えていない。ConfirmReviews）
+            $table->string('action', 20)->default('change');
             $table->string('before_status', 20)->nullable(); // null = 変更前は記録がなかった
             $table->string('after_status', 20)->nullable();  // null = 未記録に戻した（記録を消した）
             $table->string('before_method', 20)->nullable(); // 変更前の記録の方法（顔認証だったものを手動で変えた、などがわかる）
+            // 変えた記録を作った受付の request_id（顔認証・入校証の記録だけ）。その受付の送り直しは記録し直さない（RecordAttendance）
+            $table->uuid('request_id')->nullable();
             $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
             $table->timestamp('created_at')->useCurrent();
 
             // 「この授業・この日・この時限」の変更履歴と、「この生徒」の変更履歴を探す
             $table->index(['subject_id', 'date', 'period']);
             $table->index(['student_id', 'created_at']);
+            $table->index('request_id'); // 送り直しが届いたときに、先生が変えた受付かを調べる（RecordAttendance）
         });
     }
 

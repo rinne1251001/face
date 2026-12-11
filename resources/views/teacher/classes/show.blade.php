@@ -47,6 +47,29 @@
         cursor: default;
         background: var(--color-main);
     }
+
+    /* 遅れて届いた打刻（回線が切れていて、あとから届いたもの）の印。マウスを乗せると、端末の時刻と届いた時刻が出る */
+    .review-badge {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 6px;
+        border-radius: 4px;
+        font-size: 0.75em;
+        font-weight: bold;
+        color: var(--color-error-font, #c0392b);
+        border: 1px solid currentColor;
+        white-space: nowrap;
+    }
+    /* 表の上の「要確認の打刻が n 件あります」 */
+    .review-note {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        margin-block: 10px;
+        padding: 10px 14px;
+        border: 1px solid var(--color-error-font, #c0392b);
+    }
 </style>
 @endpush
 
@@ -78,6 +101,22 @@
             @elseif ($subjects->isEmpty())
                 <p class="muted">この日（{{ $dayLabel }}曜日）に、このクラスの生徒が受講する授業はありません。</p>
             @else
+                {{-- 遅れて届いた打刻（回線が切れていて、端末にためておいたもの）。端末の時刻で判定しているので、先生が確かめる --}}
+                @if ($reviewCount > 0)
+                    <form class="review-note" method="POST" action="{{ route('teacher.classes.attendance.review', $schoolClass) }}">
+                        @csrf
+                        <input type="hidden" name="date" value="{{ $date->toDateString() }}">
+                        <span>
+                            <strong>要確認の打刻が {{ $reviewCount }} 件あります。</strong>
+                            回線が切れていて、あとから届いた打刻です（表の「要確認」に、マウスを乗せると時刻が出ます）。
+                            出欠が違っていれば、下の表で変えて「反映」してください。
+                        </span>
+                        @if ($lockReason === null)
+                            <button class="btn">{{ $reviewCount }}件を確認済みにする</button>
+                        @endif
+                    </form>
+                @endif
+
                 {{-- 変更したセルだけを送る（変えていないセルは送らないので、ほかの先生や受付の記録を上書きしない。下の JavaScript） --}}
                 <form method="POST" action="{{ route('teacher.classes.attendance.update', $schoolClass) }}" id="class-attendance">
                     @csrf
@@ -123,7 +162,8 @@
                                                 {{-- 最初は記録のとおり（記録がなければ「未記録」。受付が終わったコマは「欠席（記録なし）」）
                                                      反映できなかったときは、変更した値に戻す（data-original は記録のままなので、色も付く） --}}
                                                 {{-- status は AttendanceStatus（enum）なので、選択肢と比べるときは ->value（文字列）にする --}}
-                                                @php($current = $attendances->get("{$student->id}-{$subject->id}-{$period}")?->status?->value ?? 'none')
+                                                @php($attendance = $attendances->get("{$student->id}-{$subject->id}-{$period}"))
+                                                @php($current = $attendance?->status?->value ?? 'none')
                                                 @php($selected = old("statuses.{$student->id}.{$subject->id}.{$period}", $current))
                                                 <select name="statuses[{{ $student->id }}][{{ $subject->id }}][{{ $period }}]"
                                                         data-original="{{ $current }}"
@@ -134,6 +174,9 @@
                                                         <option value="{{ $value }}" @selected($selected === $value)>{{ $label }}</option>
                                                     @endforeach
                                                 </select>
+                                                @if ($attendance?->needs_review)
+                                                    @include('teacher.partials.review-badge', ['attendance' => $attendance])
+                                                @endif
                                             @empty
                                                 <span>－</span>
                                             @endforelse

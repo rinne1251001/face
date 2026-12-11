@@ -61,6 +61,29 @@
         cursor: default;
         background: var(--color-main);
     }
+
+    /* 遅れて届いた打刻（回線が切れていて、あとから届いたもの）の印。マウスを乗せると、端末の時刻と届いた時刻が出る */
+    .review-badge {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 6px;
+        border-radius: 4px;
+        font-size: 0.75em;
+        font-weight: bold;
+        color: var(--color-error-font, #c0392b);
+        border: 1px solid currentColor;
+        white-space: nowrap;
+    }
+    /* 表の上の「要確認の打刻が n 件あります」 */
+    .review-note {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        margin-block: 10px;
+        padding: 10px 14px;
+        border: 1px solid var(--color-error-font, #c0392b);
+    }
 </style>
 @endpush
 @section('content')
@@ -118,6 +141,23 @@
             <p class="muted">
                 受付が終わっても顔認証をしなかった生徒は欠席になります。公欠と、受付時間の外の出欠は、下の表で変えて「反映」を押してください。
             </p>
+
+            {{-- 遅れて届いた打刻（回線が切れていて、端末にためておいたもの）。端末の時刻で判定しているので、先生が確かめる
+                 出欠が合っていれば「確認済みにする」、違っていれば下の表で変えて「反映」（そのときも印は外れる） --}}
+            @if ($reviewCount > 0)
+                <form class="review-note" method="POST" action="{{ route('teacher.subjects.attendance.review', $subject) }}">
+                    @csrf
+                    <input type="hidden" name="date" value="{{ $date->toDateString() }}">
+                    <span>
+                        <strong>要確認の打刻が {{ $reviewCount }} 件あります。</strong>
+                        回線が切れていて、あとから届いた打刻です（表の「要確認」に、マウスを乗せると時刻が出ます）。
+                        出欠が違っていれば、下の表で変えて「反映」してください。
+                    </span>
+                    @if ($lockReason === null)
+                        <button class="btn">{{ $reviewCount }}件を確認済みにする</button>
+                    @endif
+                </form>
+            @endif
 
             {{-- 変更したセルだけを送る（変えていないセルは送らないので、顔認証やほかの先生の記録を上書きしない。下の JavaScript） --}}
             <form method="POST" action="{{ route('teacher.subjects.attendance.update', $subject) }}" id="subject-attendance" data-first-period="{{ $periods[0] }}">
@@ -184,6 +224,9 @@
                                                     <option value="{{ $value }}" @selected($selected === $value)>{{ $label }}</option>
                                                 @endforeach
                                             </select>
+                                            @if ($attendance?->needs_review)
+                                                @include('teacher.partials.review-badge', ['attendance' => $attendance])
+                                            @endif
                                         @else
                                             <span>－</span>
                                         @endif

@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $match_log_id
  * @property string $request_id
  * @property list<float>|null $embedding
+ * @property string $fingerprint 正規化した特徴量の HMAC（同じ値の送り直しを、復号せずに索引で見つける）
  * @property string $model_version
  */
 class CheckinEmbedding extends Model
@@ -25,9 +26,9 @@ class CheckinEmbedding extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'match_log_id', 'request_id', 'embedding', 'model_version'];
+    protected $fillable = ['student_id', 'match_log_id', 'request_id', 'embedding', 'fingerprint', 'model_version'];
 
-    protected $hidden = ['embedding'];
+    protected $hidden = ['embedding', 'fingerprint'];
 
     /** @return array<string, string> */
     protected function casts(): array

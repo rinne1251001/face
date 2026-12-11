@@ -58,6 +58,28 @@ class DashboardController extends Controller
             ->get()
             ->mapWithKeys(fn ($row) => ["{$row->subject_id}-{$row->period}" => $row->total]);
 
+        // 確認が必要な打刻（回線が切れていて、あとから届いたもの）：担当授業の、直近 review_days 日の分を「授業 × 日」ごとに数える
+        //   attendances_needs_review_index（needs_review, subject_id, date）だけで数えられる
+        $reviewDays = max(1, config()->integer('school.checkin.review_days', 7));
+        $reviews = $subjects->isEmpty() ? collect() : Attendance::query()
+            ->where('needs_review', true)
+            ->whereIn('subject_id', $subjects->pluck('id'))
+            ->where('date', '>=', $today->copy()->subDays($reviewDays - 1)->toDateString())
+            ->where('date', '<=', $today->toDateString())
+            ->selectRaw('subject_id, date, count(*) as total')
+            ->groupBy('subject_id', 'date')
+            ->orderByDesc('date')
+            ->orderBy('subject_id')
+            ->toBase() // 集計した行は Attendance のモデルではないので、素の行（stdClass）として受け取る
+            ->get()
+            ->map(fn (object $row): array => [
+                'subject' => $subjects->firstWhere('id', (int) $row->subject_id),
+                'date' => Carbon::parse((string) $row->date),
+                'total' => (int) $row->total,
+            ])
+            ->filter(fn (array $row): bool => $row['subject'] !== null)
+            ->values();
+
         $classes = $teacher->schoolClasses()
             ->where('school_classes.academic_year_id', $yearId)
             ->withCount('students')
@@ -131,6 +153,8 @@ class DashboardController extends Controller
             'presentCounts' => $presentCounts,
             'subjects' => $subjects,
             'classes' => $classes,
+            'reviews' => $reviews,        // 確認が必要な打刻（[subject, date, total] の一覧。新しい日から）
+            'reviewDays' => $reviewDays,
             // 週のカレンダー
             'monday' => $monday,
             'isThisWeek' => $monday->isSameDay($today->copy()->startOfWeek(Carbon::MONDAY)),

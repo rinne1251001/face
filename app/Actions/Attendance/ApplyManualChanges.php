@@ -106,9 +106,13 @@ final class ApplyManualChanges
     private function logChange(array $keys, ?Attendance $current, ManualChange $change, Teacher $teacher): void
     {
         AttendanceChange::query()->create($keys + [
+            'action' => AttendanceChange::ACTION_CHANGE,
             'before_status' => $current?->status->value,
             'after_status' => $change->status?->value,
             'before_method' => $current?->method->value,
+            // 顔認証・入校証の記録を変えた・消したときは、その受付の request_id を残す
+            // （端末にたまっていた送り直しが、あとから届いても記録し直さない。RecordAttendance）
+            'request_id' => $current?->request_id,
             'teacher_id' => $teacher->id,
         ]);
     }

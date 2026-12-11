@@ -33,17 +33,32 @@ return [
         'max_client_lead_seconds' => 5,
         'max_delayed_seconds' => 6 * 3600,
 
+        // 端末にためておいた受付（回線が切れていた間の分）とみなす遅れ（秒）
+        //   かざした・写した時刻（端末の時刻）から、これより長くたって届いた受付は、教室のカメラが一時停止中でも断らない
+        //   （かざした・写した時点では受付中だった。授業の終わりに一時停止したあとで、まとめて届くことがある）
+        //   face-checkin.js の INLINE_WINDOW（受付の場で送り直している時間。20秒）より長くする
+        'queued_after_seconds' => 30,
+
         // 受付ごとにサーバーが発行する使い捨ての値（App\Services\Checkin\ChallengeIssuer）
-        //   ttl_seconds … 発行してから、この秒数のうちに撮った顔だけ受け付ける（端末は回線が切れても使えるよう、何個か先にもらっておく）
-        //   batch       … 1回に発行する数（端末がためておく数）
+        //   端末は回線が切れても顔認証を続けられるよう、pool_size 個までためておき、顔認証1回につき1つ使う
+        //   ttl_seconds … 発行してから、この秒数のうちに撮った顔だけ受け付ける（回線が切れていても、この時間は受付を続けられる）
+        //   batch       … 1回に発行する数（端末は pool_size に届くまで、何回かに分けてもらう）
+        //   pool_size   … 端末にためておく数（1クラスの人数＋予備。回線が切れている間に、顔認証できる人数）
+        //   max_unused  … 端末（カメラ・先生）ごとに、まだ使われていない値をいくつまで発行するか
+        //                 （セッションを盗まれても、表をふくらませられないように。pool_size より大きくする）
         //   actions     … 顔認証のときに求める動作（face-checkin.js の ACTION_CHECKS と同じキー）
         'challenge' => [
             'enabled' => (bool) env('CHECKIN_CHALLENGE_ENABLED', true),
-            'ttl_seconds' => 15 * 60,
-            'batch' => 5,
+            'ttl_seconds' => 3 * 3600,
+            'batch' => 20,
+            'pool_size' => 60,
+            'max_unused' => 120,
             'actions' => ['turn_left', 'turn_right', 'nod'],
             'retention_days' => 7, // 使い終わった・期限切れの値を残す日数（1日1回消す。retention.prune）
         ],
+
+        // 遅れて届いた打刻（needs_review）を、ダッシュボードに何日前の分まで出すか
+        'review_days' => 7,
     ],
 
     // キャッシュ（App\Support\LockedCache を使う。作り直すのは1つのリクエストだけ）
@@ -99,7 +114,7 @@ return [
 
     // 回数制限：1分あたりの回数（App\Providers\AppServiceProvider の RateLimiter::for() で使う）
     'rate_limits' => [
-        'login' => 5,            // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師で共通）
+        'login' => 5,            // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
         'password' => 5,         // パスワード変更：教師ごと
         'checkin' => 120,        // 先生の受付：教師ごと
         'camera_checkin' => 120, // 教室のカメラの受付：カメラごと
@@ -107,11 +122,20 @@ return [
         'card_match' => 120,     // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
     ],
 
-    // 教師のパスワードの間違い（ログインIDごと。ログイン画面とカメラのパスワード確認で同じ数を使う。App\Services\Auth\LoginAttempts）
-    //   どのパソコン・どのカメラから試しても、合わせてこの回数を超えたら、decay_seconds 秒たつまで受け付けない
+    // パスワードの間違い（ログインIDごと。App\Services\Auth\LoginAttempts）
+    //   どのパソコン・どの接続元から試しても、合わせて max 回を超えたら、decay_seconds 秒たつまで受け付けない
     //   （ほかの人がわざと間違えて止めることもできるので、回数は少なすぎないようにする）
-    'teacher_password_attempts' => [
-        'max' => 10,
-        'decay_seconds' => 15 * 60,
+    //   teacher … 教師のログイン画面と、カメラの画面のパスワード確認（先生のログインIDで入れたとき）
+    //   admin   … 管理者のログイン画面（すべての顔写真を見られるので、止める時間を長くする）
+    //   camera  … カメラのログイン画面と、カメラの画面のパスワード確認（カメラのパスワードで入れたとき）
+    'password_attempts' => [
+        'teacher' => ['max' => 10, 'decay_seconds' => 15 * 60],
+        'admin' => ['max' => 10, 'decay_seconds' => 30 * 60],
+        'camera' => ['max' => 10, 'decay_seconds' => 15 * 60],
     ],
+
+    // 管理者の画面（ログイン画面を含む）を開ける接続元（App\Http\Middleware\RestrictAdminIps）
+    //   .env の ADMIN_ALLOWED_IPS にカンマ区切りで書く（例：10.0.0.0/8,192.168.1.10）。空なら絞らない
+    //   リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies も設定する（でないと、プロキシの IP で判定される）
+    'admin_allowed_ips' => array_values(array_filter(array_map('trim', explode(',', (string) env('ADMIN_ALLOWED_IPS', ''))))),
 ];

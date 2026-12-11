@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\Camera;
 
 use App\Actions\Checkin\FaceSubmission;
+use App\Http\Requests\Concerns\NormalizesEmbedding;
 use App\Http\Requests\Concerns\ReadsCheckinMeta;
 use App\Models\Camera;
 use App\Models\StudentCard;
@@ -15,6 +16,7 @@ use Illuminate\Validation\Rule;
 // 教室のカメラの顔認証（Camera\MatchController::store）に送られてくる値のチェック
 class CameraCheckinRequest extends FormRequest
 {
+    use NormalizesEmbedding; // unitEmbedding()（特徴量の形は、入力のチェックのあとで確かめる）
     use ReadsCheckinMeta; // requestId()・capturedAt()・challengeNonce()・challengeAction()
 
     public function authorize(): bool
@@ -36,7 +38,7 @@ class CameraCheckinRequest extends FormRequest
     {
         return [
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
-            'embedding' => ['required', 'array'],           // 中身（次元数・数値か）は FaceVector::normalize() で確かめる
+            'embedding' => ['required', 'array'],           // 中身（次元数・数値か）は passedValidation()（NormalizesEmbedding）で確かめる
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             'real' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：本物の顔らしさ（Human の antispoof）
             'live' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：生きた顔らしさ（Human の liveness）
@@ -71,7 +73,7 @@ class CameraCheckinRequest extends FormRequest
     public function faceSubmission(): FaceSubmission
     {
         return new FaceSubmission(
-            embedding: $this->input('embedding'),
+            embedding: $this->unitEmbedding(),
             real: $this->float('real'),
             live: $this->float('live'),
             modelVersion: $this->string('model_version')->toString(),

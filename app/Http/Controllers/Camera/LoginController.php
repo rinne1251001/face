@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Camera;
 
 use App\Http\Controllers\Controller;
+use App\Services\Auth\LoginAttempts;
 use App\Services\CameraUnlock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -13,6 +14,9 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 // カメラのログイン・ログアウト
+//   パスワードの間違いは、ルートの throttle:login（ログインID＋IP ごと）に加えて、ログインIDごとにも数える（LoginAttempts）
+//   カメラのセッションがあれば受付を送れるので、接続元を替えながら試し続けられないようにする
+//   （カメラの画面のパスワード確認で、カメラのパスワードを間違えたときも、同じ数に入る。CameraUnlock）
 class LoginController extends Controller
 {
     public function show(): View
@@ -23,20 +27,25 @@ class LoginController extends Controller
         ]);
     }
 
-    public function login(Request $request): RedirectResponse
+    public function login(Request $request, LoginAttempts $attempts): RedirectResponse
     {
         $credentials = $request->validate([
             'login_id' => ['required', 'string', 'max:50'],
             'password' => ['required', 'string'],
         ]);
 
+        $attempts->ensureCanTry('camera', $credentials['login_id']);
+
         // can_login が false のカメラは、IDとパスワードが合っていてもログインできない
         if (! Auth::guard('camera')->attempt($credentials + ['can_login' => true], $request->boolean('remember'))) {
+            $attempts->failed('camera', $credentials['login_id']);
+
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');
         }
 
+        $attempts->succeeded('camera', $credentials['login_id']);
         $request->session()->regenerate();
 
         // ログイン前に開こうとしていたカメラの画面があればそこへ、なければカメラホームへ

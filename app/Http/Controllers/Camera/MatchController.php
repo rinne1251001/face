@@ -68,10 +68,11 @@ class MatchController extends Controller
         private ClassroomLessons $lessons,
         private CheckinTime $checkinTime,
         private ClassroomLessonCache $roomLessons, // 教室ごとの「その日の授業」のキャッシュ（header() で使う）
+        private int $queuedAfterSeconds,           // これより遅れて届いた受付は「端末にためておいた受付」（config/school.php の checkin.queued_after_seconds）
     ) {}
 
     // 受付の画面
-    public function index(Request $request): View
+    public function index(Request $request, ChallengeIssuer $issuer): View
     {
         $camera = $this->camera($request);
 
@@ -79,6 +80,7 @@ class MatchController extends Controller
             'camera' => $camera,
             'header' => $this->header($camera, now()),
             'state' => $this->state($request),
+            'challengePool' => $issuer->poolSize(), // 使い捨ての値を、端末に何個までためておくか
         ]);
     }
 
@@ -320,10 +322,13 @@ class MatchController extends Controller
     // 受け付けてよいか。受け付けないときは返事、受け付けるときは判定に使う時刻（決め直したもの）
     //   $wrongMode … 画面の受付の方法が、セッションの受付の方法と違う（別のタブで切り替えた、など）
     //   端末の時刻で受付時間の外でも、サーバーに届いた時刻で中なら、届いた時刻で受け付ける（OccurredAt::within()）
+    //   端末にためておいた受付（回線が切れていた間の分）は、かざした・写した時点では受付中だったので、
+    //   あとから一時停止していても断らない（授業の終わりに一時停止したあとで、まとめて届くことがある）
+    //   受付の方法の違いは、ためておいた受付でも断る（入校証のみへのすり替えを防ぐ）。端末は「記録されなかった受付」に残す
     /** @return array{0: JsonResponse|null, 1: OccurredAt} */
     private function gate(Request $request, Camera $camera, bool $wrongMode, OccurredAt $occurred): array
     {
-        if ($this->state($request)['paused']) {
+        if (! $occurred->wasQueued($this->queuedAfterSeconds) && $this->state($request)['paused']) {
             return [CheckinResource::reply(CheckinReply::of(CheckinResult::Paused, '受付を一時停止しています。')), $occurred];
         }
         if ($wrongMode) {

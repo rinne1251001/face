@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Actions\Attendance\ApplyManualChanges;
+use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Controller;
@@ -98,6 +99,8 @@ class AttendanceController extends Controller
             'takes' => $takes, // [生徒ID][時限] => その時限を受けるか（授業変更で受けないクラスの生徒は false）
             'attendances' => $attendances,
             'summaries' => $summaries,
+            // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
+            'reviewCount' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->count(),
             // 出欠を変更できないときの理由（null なら変更できる）
             'lockReason' => match (true) {
                 $date->isFuture() => '未来の日付は表示のみです（出席は登録できません）。',
@@ -109,6 +112,26 @@ class AttendanceController extends Controller
             // 今日なら「出席を取る」の時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
             'checkinPeriod' => collect($periods)->first(fn (int $period) => ! $summaries[$period]['window']->hasClosed(now())) ?? collect($periods)->last(),
         ]);
+    }
+
+    // 遅れて届いた打刻（needs_review）を、まとめて確認済みにする（この授業・この日の分。出欠は変えない）
+    //   出欠が違っていたときは、表で変えて「反映」する（そのときも印は外れる）
+    public function review(Request $request, Subject $subject, ConfirmReviews $confirmReviews): RedirectResponse
+    {
+        // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
+        $teacher = $request->user('teacher');
+        $this->ensureEditable($subject->academicYear); // 読み取り専用の年度は変更させない
+
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']]);
+
+        $count = $confirmReviews->handle(
+            Attendance::query()->where('subject_id', $subject->id)->where('date', $data['date']),
+            $teacher,
+        );
+
+        return redirect()
+            ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $data['date']])
+            ->with('status', $count > 0 ? "要確認の打刻を{$count}件、確認済みにしました。" : '確認済みにする打刻はありませんでした。');
     }
 
     // 表から出欠をまとめて変更する（変更したセルだけが送られてくる）
