@@ -19,7 +19,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *      ただし、別の端末・別の入校証の受付で使われた request_id なら 409（ConflictHttpException）
  *   1. サーバーが発行した使い捨ての値と動作（ChallengeIssuer）
  *   2. なりすまし対策（LivenessCheck）
- *   3. 照合（入校証あり：持ち主と受講者だけ verify ／ 入校証なし：受講者を先に、だめなら全校 identifyPreferring）
+ *   3. 照合（入校証あり：持ち主と、比べる相手 verify ／ 入校証なし：候補の中だけ identifyAmong。どちらも全校では探さない）
+ *      候補・比べる相手は、呼ぶ側が決める（いまの授業の受講者と、そのそっくりさん。FaceLookalikes::withLookalikes()）
  *   4. 特徴量の使い回し（ReplayGuard）
  *   5. 照合ログ（request_id で冪等。同じ受付の再送では行を増やさない）
  * どの授業を記録するか（受講者か・受付時間か・教室はどこか）は、呼ぶ側が決める。
@@ -35,7 +36,7 @@ final readonly class MatchFace
 
     /**
      * @param  Student|null  $cardOwner  入校証の持ち主（入校証を使わない受付なら null）
-     * @param  list<int>  $candidateIds  入校証あり：持ち主と比べる相手（持ち主は含めない）／入校証なし：先に照合する受講者
+     * @param  list<int>  $candidateIds  入校証あり：持ち主と比べる相手（持ち主は含めない）／入校証なし：照合する候補（この中にいなければ unknown）
      * @param  array{teacher_id: int}|array{camera_id: int}  $source  だれの受付か（照合ログに入れる）
      */
     public function handle(FaceSubmission $face, ?Student $cardOwner, array $candidateIds, array $source, OccurredAt $occurred): FaceMatchOutcome
@@ -69,7 +70,7 @@ final readonly class MatchFace
         $query = $face->embedding;
         $result = $cardOwner !== null
             ? $this->index->verify($cardOwner, $query, $candidateIds)
-            : $this->index->identifyPreferring($candidateIds, $query);
+            : $this->index->identifyAmong($candidateIds, $query);
 
         // 4. 使い回し：照合の相手（入校証の持ち主、またはいちばん近かった生徒）の過去の送信と比べる
         $targetId = $cardOwner !== null ? $cardOwner->id : $result->bestStudentId;

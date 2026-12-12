@@ -78,7 +78,7 @@ final class CheckinResponse
         $message = match ($status) {
             FaceMatchStatus::Spoof => '写真や画面ではなく、本人がカメラの前に立ってください。',
             FaceMatchStatus::Mismatch => "入校証の持ち主（{$cardOwner?->name} さん）の顔と一致しませんでした。",
-            FaceMatchStatus::Unknown => '登録されている生徒と一致しませんでした。',
+            FaceMatchStatus::Unknown => 'いまの授業の受講者と一致しませんでした。', // 候補（受講者とそのそっくりさん）の中だけで照合する
             FaceMatchStatus::Replay => '本人を確認できませんでした。カメラの正面に立って、もう一度お願いします。',
             FaceMatchStatus::ChallengeFailed => $match->challengeFailure?->message() ?? '確認できませんでした。もう一度お願いします。',
             FaceMatchStatus::Matched => throw new \LogicException('一致したときは rejected() を使わない'),

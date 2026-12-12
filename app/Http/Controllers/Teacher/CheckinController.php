@@ -28,11 +28,14 @@ use App\Services\Checkin\LessonSlot;
 use App\Services\Checkin\OccurredAt;
 use App\Services\Checkin\SubjectLessonCache;
 use App\Services\CheckinWindow;
+use App\Services\Face\FaceIndex;
+use App\Services\Face\FaceLookalikes;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Throwable;
 
 // 出席受付（記録するのは今日の日付だけ）
 // 流れ：入校証をかざす（card）→ 画面に持ち主の名前を出す → 顔認証で本人か確かめて記録する（store）
@@ -43,12 +46,14 @@ use Illuminate\View\View;
 // 入力のチェックは TeacherCardRequest（card）と TeacherCheckinRequest（store）
 // 担当の授業かは、ルートの ->can('takeAttendance', 'subject')（SubjectPolicy）で確かめる
 // なりすまし対策・使い捨ての値・照合・照合ログは、カメラの受付と共通の MatchFace（App\Actions\Checkin）
+//   照合の相手は、この授業の受講者と、そのそっくりさん（FaceLookalikes）だけ。全校では探さない
 // 今日の時限とクラスは SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まない）
 class CheckinController extends Controller
 {
     public function __construct(
         private readonly CheckinTime $checkinTime,
         private readonly SubjectLessonCache $subjectLessons,
+        private readonly FaceLookalikes $lookalikes, // 顔が似ている生徒どうしの紐づけ（照合の候補に足す）
     ) {}
 
     // 受付の画面（カメラと、入校証リーダー）
@@ -82,10 +87,12 @@ class CheckinController extends Controller
     }
 
     // 顔認証で使う使い捨ての値と、求める動作をまとめて発行する（端末は回線が切れても使えるよう、先にもらっておく）
-    public function challenges(Request $request, Subject $subject, ChallengeIssuer $issuer): JsonResponse
+    // 画面を開いたときに呼ばれるので、返事を返したあとで照合の準備もする（prepareFaces()。画面は待たない）
+    public function challenges(Request $request, Subject $subject, ChallengeIssuer $issuer, FaceIndex $faceIndex): JsonResponse
     {
         /** @var Teacher $teacher ルートの auth:teacher と ->can() で確かめ済み */
         $teacher = $request->user('teacher');
+        defer(fn () => $this->prepareFaces($subject, $faceIndex));
 
         return response()->json([
             'enabled' => $issuer->enabled(),
@@ -196,14 +203,23 @@ class CheckinController extends Controller
             }
         }
 
-        // 2. 使い捨ての値 → なりすまし対策 → 照合 → 使い回しの検知 → 照合ログ（MatchFace）
-        //    入校証あり → 持ち主と「この授業の受講者」だけ ／ 入校証なし → 先に「この授業の受講者」だけで、決まらなければ全校で
+        // 2. 入校証の持ち主が、この授業・この時限の受講者か（照合する前に断る。card で確かめ済みなので、ふつうは来ない）
+        if ($cardStudent !== null) {
+            $notEnrolled = $this->notEnrolled($subject, $cardStudent, $slot->period, $occurred);
+            if ($notEnrolled !== null) {
+                return CheckinResource::reply($notEnrolled);
+            }
+        }
+
+        // 3. 使い捨ての値 → なりすまし対策 → 照合 → 使い回しの検知 → 照合ログ（MatchFace）
+        //    候補は、この授業の受講者と、そのそっくりさん（受講者でないそっくりさんを、受講者のだれかとして記録しないため）
+        //    入校証あり → 持ち主の写真と、ほかの候補の写真を比べる ／ 入校証なし → 候補の中だけで照合する（全校では探さない）
         //    なりすましで断ったときも、だれの入校証で試されたかを残すため、照合ログは書く
-        $roster = $this->rosterIds($subject);
+        $candidates = $this->lookalikes->withLookalikes($this->rosterIds($subject));
         $match = $matchFace->handle(
             $request->faceSubmission(),
             $cardStudent,
-            $cardStudent !== null ? array_values(array_diff($roster, [$cardStudent->id])) : $roster,
+            $cardStudent !== null ? array_values(array_diff($candidates, [$cardStudent->id])) : $candidates,
             ['teacher_id' => $teacher->id],
             $occurred,
         );
@@ -212,13 +228,15 @@ class CheckinController extends Controller
         }
         $student = $match->student;
 
-        // 3. この授業・この時限の受講者か
-        $notEnrolled = $this->notEnrolled($subject, $student, $slot->period, $occurred);
-        if ($notEnrolled !== null) {
-            return CheckinResource::reply($notEnrolled);
+        // 4. 入校証なしで一致した生徒が、この授業・この時限の受講者か（受講者でないそっくりさん・授業変更で受けないクラスの生徒）
+        if ($cardStudent === null) {
+            $notEnrolled = $this->notEnrolled($subject, $student, $slot->period, $occurred);
+            if ($notEnrolled !== null) {
+                return CheckinResource::reply($notEnrolled);
+            }
         }
 
-        // 4. 記録（再送は「記録しました」、別の受付で記録済みなら「記録済み」、境目をまたいだら closed）
+        // 5. 記録（再送は「記録しました」、別の受付で記録済みなら「記録済み」、境目をまたいだら closed）
         $outcome = $record->handle(
             $student,
             [$slot],
@@ -238,7 +256,7 @@ class CheckinController extends Controller
         return new LessonSlot($subject, $period, CheckinWindow::for($at->startOfDay(), $period));
     }
 
-    // この授業の受講者（入校証あり：持ち主と比べる相手 ／ 入校証なし：全校の前に、先に照合する相手）
+    // この授業の受講者（照合の候補は、これにそっくりさんを足したもの）
     /** @return list<int> */
     private function rosterIds(Subject $subject): array
     {
@@ -246,6 +264,20 @@ class CheckinController extends Controller
             ->pluck('students.id')
             ->map(static fn (mixed $id): int => (int) $id)
             ->all());
+    }
+
+    // 照合の準備（challenges() の返事を返したあと）
+    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ）
+    //   2. この授業の候補（受講者とそのそっくりさん）の特徴量を、メモリ（APCu）に置いておく
+    //   失敗しても受付は止めない（記録して、次に呼ばれたときにやり直す）
+    private function prepareFaces(Subject $subject, FaceIndex $faceIndex): void
+    {
+        try {
+            $this->lookalikes->refreshIfStale();
+            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject)));
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     // その日・その時限に記録済みの人数（画面の「◯ / ◯人」）

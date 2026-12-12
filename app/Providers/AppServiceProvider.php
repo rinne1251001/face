@@ -18,6 +18,7 @@ use App\Services\ClassroomLessons;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceIndex;
 use App\Services\Face\FaceIndexVersion;
+use App\Services\Face\FaceLookalikes;
 use App\Services\Face\ReplayGuard;
 use App\Services\Retention\RecordPruner;
 use App\Services\Retention\RecordPruning;
@@ -69,6 +70,24 @@ class AppServiceProvider extends ServiceProvider
             rosterMemoryMaxSamples: config()->integer('face.index.roster_memory_max_samples', 2000),
         ));
 
+        // 照合の索引の版：照合のたびに DB に聞かないように、数秒だけ APCu とプロセスのメモリに置く（config/face.php の index）
+        $this->app->bind(FaceIndexVersion::class, fn (): FaceIndexVersion => new FaceIndexVersion(
+            max(0, config()->integer('face.index.version_cache_seconds', 5)),
+        ));
+
+        // 顔が似ている生徒どうしの紐づけ（config/face.php の lookalike）
+        //   計算し直したときの平均ベクトルの控えは、全校の索引と同じく file キャッシュに暗号化して置く
+        $this->app->bind(FaceLookalikes::class, fn (Application $app): FaceLookalikes => new FaceLookalikes(
+            $app->make(FaceIndex::class),
+            $app->make(FaceIndexVersion::class),
+            Cache::store('file'),
+            $app->make(Encrypter::class),
+            config()->string('face.model_version'),
+            min(config()->float('face.lookalike.similarity', 0.68), config()->float('face.threshold')),
+            config()->float('face.lookalike.full_rebuild_ratio', 0.3),
+            max(60, config()->integer('face.lookalike.lock_seconds', 600)),
+        ));
+
         // 特徴量の使い回しの検知（config/face.php の replay）
         //   fingerprintKey … 特徴量の HMAC の鍵（APP_KEY から作る。特徴量そのものを索引に置かないように）
         $this->app->bind(ReplayGuard::class, fn (): ReplayGuard => new ReplayGuard(
@@ -110,6 +129,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->when(CameraMatchController::class)
             ->needs('$queuedAfterSeconds')
             ->giveConfig('school.checkin.queued_after_seconds', 30);
+        // 教室のカメラ：この秒数のうちに受付が始まる授業の照合の候補も、先に用意しておく（config/face.php の index）
+        $this->app->when(CameraMatchController::class)
+            ->needs('$warmAheadSeconds')
+            ->giveConfig('face.index.warm_ahead_seconds', 600);
 
         // ロック付きの remember（同じキーを同時に作り直すのは1つのリクエストだけ。config/school.php の cache）
         $this->app->bind(LockedCache::class, fn (Application $app): LockedCache => new LockedCache(

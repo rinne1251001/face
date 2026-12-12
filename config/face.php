@@ -19,9 +19,22 @@ return [
     'min_real' => (float) env('FACE_MIN_REAL', 0.6),
     'min_live' => (float) env('FACE_MIN_LIVE', 0.6),
 
+    // 顔が似ている生徒どうしの紐づけ（App\Services\Face\FaceLookalikes。face_lookalikes）
+    //   顔認証の受付では「いまの授業の受講者」に、そのそっくりさんを足した顔ぶれの中だけで照合する（全校では探さない）
+    //   受講者でないそっくりさん（隣のクラスの双子など）がカメラの前に立ったとき、受講者のだれかとして記録しないため
+    //   similarity … 登録した顔写真の平均ベクトルどうしの類似度が、これ以上の2人を紐づける
+    //                本人と認めるしきい値（threshold）より低くする（0.65〜0.7 程度）。
+    //                threshold 以上にすると、紐づかないのに取り違えが起こりうる2人ができる
+    //   full_rebuild_ratio … 写真が変わった生徒がこの割合を超えたら、変わった生徒の分だけでなく全員分を計算し直す
+    'lookalike' => [
+        'similarity' => (float) env('FACE_LOOKALIKE_SIMILARITY', 0.68),
+        'full_rebuild_ratio' => 0.3,
+        'lock_seconds' => 600,
+    ],
+
     // 照合の索引（App\Services\Face\FaceIndex）
     'index' => [
-        // 入校証なしの照合で、平均ベクトルで絞り込む人数（この人たちの写真とだけ比べる）
+        // 平均ベクトルで絞り込む人数（この人たちの写真とだけ比べる。受付の候補の中でも、照合テストの全校でも）
         'identify_candidates' => (int) env('FACE_IDENTIFY_CANDIDATES', 5),
         // 照合テストの画面に出す候補の数
         'display_candidates' => 3,
@@ -36,17 +49,24 @@ return [
         'memory' => env('FACE_INDEX_MEMORY', 'auto'),
         // APCu に置く秒数（版番号がキーに入るので、古い版が残っても使われない）
         'memory_ttl_seconds' => 3600,
-        // 受講者の顔写真の特徴量（入校証ありの verify・入校証なしで先に受講者と比べる identifyWithin で使う）も、
-        // 復号したものを memory と同じ場所に置く（「版番号＋受講者の顔ぶれ」ごと。受付のたびに何百枚も復号しないように）
+        // 受付の候補（受講者とそのそっくりさん）の写真の特徴量と平均ベクトル（verify・identifyAmong で使う）も、
+        // 復号したものを memory と同じ場所に置く（「版番号＋候補の顔ぶれ」ごと。受付のたびに何百枚も復号しないように）
         //   roster_memory_ttl_seconds … 置いておく秒数（授業の受付時間より少し長く）
         //   roster_memory_max_samples … 一度に置く写真の枚数の上限（大人数の授業で APCu を使い切らないように。超えたら置かない）
+        //   warm_ahead_seconds … 教室のカメラが授業の一覧を読み直すとき、この秒数のうちに受付が始まる授業の候補も用意しておく
         'roster_memory_ttl_seconds' => 1800,
         'roster_memory_max_samples' => 2000,
+        'warm_ahead_seconds' => 600,
+        // 照合の索引の版（DB の face_index_state）を、APCu とプロセスのメモリに置く秒数（照合のたびに DB に聞かない）
+        //   写真を消した・生徒を停止した直後の、最大この秒数だけ、前の版で照合することがある。0 なら置かない
+        'version_cache_seconds' => 5,
         // 写真や生徒の有効・停止が変わったあと、索引をいつ作り直すか（App\Services\Face\FaceIndexVersion::bump()）
         //   after_response … 変更したリクエストの返事を返したあと、同じ PHP のプロセスで作り直す（キューのワーカーはいらない）
         //                    PHP-FPM なら、管理者は作り直しを待たない（Apache の mod_php などでは、返事がその分遅れる）
         //   queue          … キューのジョブにする（queue:work を常に動かせる環境向け）
-        //   lazy           … 前もって作らない（次に全校で照合したリクエストが作る。そのとき、ほかのリクエストは直前の版を使う）
+        //   lazy           … 前もって作らない。そっくりさんの紐づけは、教室のカメラが授業の一覧を読み直すときや、
+        //                    先生が受付の画面を開いたときに計算し直す。全校の索引は、照合テストの画面で使うときに作る
+        //   どれでも、作り直すのは全校の索引（平均ベクトル）と、そっくりさんの紐づけ（写真が変わった生徒の分だけ）
         'rebuild' => env('FACE_INDEX_REBUILD', 'after_response'),
     ],
 

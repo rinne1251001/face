@@ -1,0 +1,312 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Face;
+
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * 顔が似ている生徒どうしの紐づけ（face_lookalikes。config/face.php の lookalike）
+ *   登録した顔写真の平均ベクトルどうしの類似度が similarity 以上の2人を紐づける（両方向に1行ずつ）。
+ *   受付では「いまの授業の受講者」に、そのそっくりさんを足した顔ぶれの中で照合する（withLookalikes()）。
+ *   受講者でないそっくりさん（隣のクラスの双子など）がカメラの前に立ったときに、受講者のだれかとして記録しないため。
+ *   similarity は、照合で本人と認めるしきい値（face.threshold）より低くする（似ていても紐づかない2人を作らないように）
+ *
+ * いつ作り直すか
+ *   照合の索引の版（FaceIndexVersion）が上がったら、版が変わってから最初の refreshIfStale() で、
+ *   平均ベクトルが変わった生徒（写真の追加・削除、有効・停止の変更）の分だけ計算し直す。
+ *   どの生徒が変わったかは、前回計算したときの平均ベクトル（暗号化してキャッシュに置いた控え）と比べて見つける。
+ *   控えがない（はじめて・キャッシュを消した）か、変わった生徒が多いときは、全員の組み合わせを計算し直す。
+ *   refreshIfStale() を呼ぶのは、RebuildFaceIndex（版を上げたあと）・教室のカメラの授業の一覧の読み直し・
+ *   先生の受付の画面と、php artisan faces:lookalikes（全員分）
+ *   控えと「計算済みの版」は、全校の索引と同じキャッシュに置く。Web サーバーが2台以上なら、共有のキャッシュ（redis など）にする
+ *
+ * 計算の重さ（PHP で内積1回 約13マイクロ秒。1024次元）
+ *   1人分の計算し直し：全校1,000人なら内積 1,000回（約0.02秒）
+ *   全員分：1,000人なら約50万回（約7秒）、2,000人なら約200万回（約30秒）。ジョブかコマンドで動かす
+ */
+final readonly class FaceLookalikes
+{
+    private const TABLE = 'face_lookalikes';
+    private const INSERT_CHUNK = 500;
+
+    public function __construct(
+        private FaceIndex $index,
+        private FaceIndexVersion $version,
+        private CacheRepository $cache,   // 控え（前回の平均ベクトル）と、計算済みの版を置く場所
+        private Encrypter $encrypter,     // 控えは暗号化してから置く（平文の特徴量をディスクに置かない）
+        private string $modelVersion,
+        private float $similarity,        // これ以上似ている2人を紐づける
+        private float $fullRebuildRatio = 0.3, // 変わった生徒がこの割合を超えたら、全員分を計算し直す
+        private int $lockSeconds = 600,   // 作り直しにかかる時間の上限（これを過ぎるとロックが外れる）
+    ) {}
+
+    /**
+     * 生徒たちと、そのそっくりさん（重複なし・小さい順）
+     *
+     * @param list<int> $studentIds
+     * @return list<int>
+     */
+    public function withLookalikes(array $studentIds): array
+    {
+        if ($studentIds === []) {
+            return [];
+        }
+
+        $ids = $studentIds;
+        foreach (array_chunk(array_values(array_unique($studentIds)), 1000) as $chunk) {
+            foreach (DB::table(self::TABLE)->whereIn('student_id', $chunk)->pluck('lookalike_id') as $id) {
+                $ids[] = (int) $id;
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * 照合の索引の版が、前回計算したときから変わっていれば、変わった生徒の分を計算し直す
+     * ほかのリクエストが計算しているときは、何もしない（次の機会にまわす）
+     *
+     * @return bool 計算し直したら true
+     */
+    public function refreshIfStale(): bool
+    {
+        // ふだんは、数秒だけ置いておいた版で比べる（授業の一覧の読み直しのたびに DB に聞かない）
+        if ($this->builtVersion() === $this->version->current()) {
+            return false;
+        }
+
+        return $this->withLock(function (): bool {
+            $current = $this->version->current(fresh: true);
+            if ($this->builtVersion() === $current) {
+                return false; // ほかのリクエストが、先に計算した
+            }
+
+            $centroids = $this->index->currentCentroids();
+            $previous = $this->snapshot();
+            $changed = $previous === null ? null : $this->changedIds($previous, $centroids);
+
+            if ($changed === null || count($changed) > max(50, (int) (count($centroids) * $this->fullRebuildRatio))) {
+                $this->rebuildFrom($centroids);
+            } elseif ($changed !== []) {
+                $this->refreshFor($changed, $centroids);
+            }
+
+            $this->remember($current, $centroids);
+
+            return true;
+        }) ?? false;
+    }
+
+    /**
+     * 全員の組み合わせを計算し直す（php artisan faces:lookalikes）
+     *
+     * @return int 紐づけた組の数
+     */
+    public function rebuildAll(): int
+    {
+        return $this->withLock(function (): int {
+            $current = $this->version->current(fresh: true);
+            $centroids = $this->index->currentCentroids();
+            $pairs = $this->rebuildFrom($centroids);
+            $this->remember($current, $centroids);
+
+            return $pairs;
+        }) ?? 0;
+    }
+
+    /**
+     * 全員の組み合わせを計算して、表を入れ替える
+     *
+     * @param array<int, string> $centroids
+     * @return int 紐づけた組の数
+     */
+    private function rebuildFrom(array $centroids): int
+    {
+        // 全員分は時間がかかる（1,000人で数秒、2,000人で30秒ほど）。PHP の実行時間の上限で止まらないように延ばす
+        if (function_exists('set_time_limit')) {
+            set_time_limit($this->lockSeconds);
+        }
+
+        $vectors = $this->unpackAll($centroids);
+        $ids = array_keys($vectors);
+        $rows = [];
+        $count = count($ids);
+        for ($i = 0; $i < $count; $i++) {
+            $a = $vectors[$ids[$i]];
+            for ($j = $i + 1; $j < $count; $j++) {
+                $score = FaceVector::dot($a, $vectors[$ids[$j]]);
+                if ($score >= $this->similarity) {
+                    array_push($rows, ...$this->pairRows($ids[$i], $ids[$j], $score));
+                }
+            }
+        }
+
+        DB::transaction(function () use ($rows): void {
+            DB::table(self::TABLE)->delete();
+            foreach (array_chunk($rows, self::INSERT_CHUNK) as $chunk) {
+                DB::table(self::TABLE)->insert($chunk);
+            }
+        });
+
+        return intdiv(count($rows), 2);
+    }
+
+    /**
+     * 変わった生徒の分だけ計算し直す（その生徒が入っている組を消して、いまの平均ベクトルで組み直す）
+     *
+     * @param list<int> $changed
+     * @param array<int, string> $centroids
+     */
+    private function refreshFor(array $changed, array $centroids): void
+    {
+        $vectors = $this->unpackAll($centroids);
+        $changedSet = array_fill_keys($changed, true);
+        $rows = [];
+        foreach ($changed as $id) {
+            if (! isset($vectors[$id])) {
+                continue; // 写真がなくなった・停止した生徒は、組を消すだけ
+            }
+            foreach ($vectors as $otherId => $vector) {
+                // 変わった生徒どうしは、片方からだけ計算する（同じ組を2回入れない）
+                if ($otherId === $id || (isset($changedSet[$otherId]) && $otherId < $id)) {
+                    continue;
+                }
+                $score = FaceVector::dot($vectors[$id], $vector);
+                if ($score >= $this->similarity) {
+                    array_push($rows, ...$this->pairRows($id, $otherId, $score));
+                }
+            }
+        }
+
+        DB::transaction(function () use ($changed, $rows): void {
+            foreach (array_chunk($changed, 1000) as $chunk) {
+                DB::table(self::TABLE)->whereIn('student_id', $chunk)->orWhereIn('lookalike_id', $chunk)->delete();
+            }
+            foreach (array_chunk($rows, self::INSERT_CHUNK) as $chunk) {
+                DB::table(self::TABLE)->insert($chunk);
+            }
+        });
+    }
+
+    /**
+     * 前回の控えと比べて、平均ベクトルが変わった・増えた・いなくなった生徒
+     *
+     * @param array<int, string> $previous
+     * @param array<int, string> $current
+     * @return list<int>
+     */
+    private function changedIds(array $previous, array $current): array
+    {
+        $changed = [];
+        foreach ($current as $id => $packed) {
+            if (($previous[$id] ?? null) !== $packed) {
+                $changed[] = $id;
+            }
+        }
+        foreach (array_keys(array_diff_key($previous, $current)) as $id) {
+            $changed[] = $id;
+        }
+
+        return $changed;
+    }
+
+    /**
+     * @param array<int, string> $centroids
+     * @return array<int, list<float>>
+     */
+    private function unpackAll(array $centroids): array
+    {
+        $vectors = [];
+        foreach ($centroids as $id => $packed) {
+            $vector = unpack('g*', $packed);
+            if ($vector !== false) {
+                $vectors[$id] = array_values($vector);
+            }
+        }
+
+        return $vectors;
+    }
+
+    /** @return list<array{student_id: int, lookalike_id: int, similarity: float}> 両方向の2行 */
+    private function pairRows(int $a, int $b, float $score): array
+    {
+        $similarity = round($score, 4);
+
+        return [
+            ['student_id' => $a, 'lookalike_id' => $b, 'similarity' => $similarity],
+            ['student_id' => $b, 'lookalike_id' => $a, 'similarity' => $similarity],
+        ];
+    }
+
+    private function builtVersion(): ?int
+    {
+        $value = $this->cache->get($this->versionKey());
+
+        return is_int($value) ? $value : null;
+    }
+
+    /** @param array<int, string> $centroids */
+    private function remember(int $version, array $centroids): void
+    {
+        $this->cache->forever($this->snapshotKey(), $this->encrypter->encryptString(serialize($centroids)));
+        $this->cache->forever($this->versionKey(), $version);
+    }
+
+    /** @return array<int, string>|null 前回計算したときの平均ベクトル（ない・読めないときは null） */
+    private function snapshot(): ?array
+    {
+        $payload = $this->cache->get($this->snapshotKey());
+        if (! is_string($payload)) {
+            return null;
+        }
+        try {
+            $value = unserialize($this->encrypter->decryptString($payload), ['allowed_classes' => false]);
+        } catch (DecryptException) {
+            return null;
+        }
+
+        return is_array($value) ? $value : null;
+    }
+
+    /**
+     * @template T
+     *
+     * @param callable(): T $callback
+     * @return T|null ロックを取れなかったら null
+     */
+    private function withLock(callable $callback): mixed
+    {
+        $store = $this->cache->getStore();
+        if (! $store instanceof LockProvider) {
+            return $callback();
+        }
+
+        $lock = $store->lock("face_lookalikes:{$this->modelVersion}:build", $this->lockSeconds);
+        if (! $lock->get()) {
+            return null;
+        }
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function snapshotKey(): string
+    {
+        return "face_lookalikes:{$this->modelVersion}:snapshot";
+    }
+
+    private function versionKey(): string
+    {
+        return "face_lookalikes:{$this->modelVersion}:version";
+    }
+}

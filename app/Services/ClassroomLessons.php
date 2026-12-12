@@ -22,11 +22,18 @@ use Illuminate\Support\Collection;
 //   4. それもなければ、クラスのホームルームの教室
 //
 // 授業1コマ分は LessonSlot で表す（授業・時限・受付時間・教室）
+// 教室のカメラは、この結果を ClassroomLessonCache に入れて使う。受付のたびに生徒の授業を全部読み直すことはしない
+//   クラス未定の受講生がどの教室で受けるか（unassignedHere）も、ここで決めておく
 class ClassroomLessons
 {
     // ある日に、ある教室で行う授業（時限の順）
     //   roomIds … その時限の教室（クラスごとに違う教室をすべて）
     //   roomClassIds … そのうち、この教室で受けるクラス（クラスの受講生がいない授業は [null]）
+    //   unassignedHere … クラスのある授業で、クラス未定の受講生（その年度の在籍がない生徒）がこの教室で受けるか
+    //                    クラス未定の生徒の教室は「クラスを選ばない行」、なければ授業のどれかの行の教室（roomIds() の $classId が null）
+    //                    クラスの授業変更で、この時限にこの授業を受けないクラスがあっても、クラス未定の生徒は止めない
+    //                    クラス未定の受講生がいる授業だけ調べる（いなければ false）
+    //   roomClassIds が空で unassignedHere だけの授業も入れる（クラス未定の受講生が、この教室で受けるため。画面の「いまの授業」にも出す）
     /** @return list<LessonSlot> */
     public function in(int $classroomId, CarbonInterface $date): array
     {
@@ -51,69 +58,33 @@ class ClassroomLessons
                 // この時限に受けるクラスの教室を、ぜんぶ集める（クラスの受講生がいない授業は「クラスなし」で探す）
                 $roomIds = [];
                 $roomClassIds = []; // この教室で受けるクラス
-                foreach ($subject->classIdsOn($date, $period) ?: [null] as $classId) {
+                $classIds = $subject->classIdsOn($date, $period);
+                foreach ($classIds ?: [null] as $classId) {
                     $rooms = $this->roomIds($subject, $date, $period, $classId, $homerooms);
                     $roomIds = array_merge($roomIds, $rooms);
                     if (in_array($classroomId, $rooms, true)) {
                         $roomClassIds[] = $classId;
                     }
                 }
-                if ($roomClassIds !== []) {
+
+                // クラスのある授業の、クラス未定の受講生の教室（クラスの受講生がいない授業は、上の [null] で調べ済み）
+                $unassignedHere = false;
+                if ($classIds !== [] && $this->hasUnassigned($subject)) {
+                    $rooms = $this->roomIds($subject, $date, $period, null, $homerooms);
+                    $roomIds = array_merge($roomIds, $rooms);
+                    $unassignedHere = in_array($classroomId, $rooms, true);
+                }
+
+                if ($roomClassIds !== [] || $unassignedHere) {
                     $lessons[] = new LessonSlot(
                         $subject,
                         $period,
                         CheckinWindow::for($date, $period),
                         array_values(array_unique($roomIds)),
                         $roomClassIds,
+                        $unassignedHere,
                     );
                 }
-            }
-        }
-
-        usort($lessons, static fn (LessonSlot $a, LessonSlot $b): int => $a->period <=> $b->period);
-
-        return $lessons;
-    }
-
-    // ある日の、ある生徒の授業と、その教室（時限の順）
-    //   クラスの授業変更で、この時限にこの授業を受けないクラスの生徒なら、その時限は入れない
-    //   生徒の授業の受講生と在籍をすべて読み込むので重い。教室のカメラは、ClassroomLessonCache で決められないときだけ呼ぶ
-    /** @return list<LessonSlot> */
-    public function forStudent(Student $student, CarbonInterface $date): array
-    {
-        $year = AcademicYear::containing($date);
-        if ($year === null) {
-            return [];
-        }
-
-        $classId = $student->enrollments()->where('academic_year_id', $year->id)->value('school_class_id');
-        $classId = $classId === null ? null : (int) $classId;
-
-        $subjects = $student->subjects()
-            ->where('academic_year_id', $year->id)
-            ->with(['schedules.rooms', 'academicYear'])
-            ->get()
-            ->filter(fn (Subject $subject) => $subject->plannedPeriodsOn($date) !== []
-                || $subject->lessonChangesOn($date)->contains('to_subject_id', $subject->id))
-            ->load('students.enrollments');
-
-        $homerooms = $this->homerooms($year);
-        $lessons = [];
-        foreach ($subjects as $subject) {
-            foreach ($subject->periodsOn($date) as $period) {
-                // 先生の受付（Teacher\CheckinController の notEnrolled()）と同じ判定：授業変更で、この時限にこの授業を受けないクラスの生徒は除く
-                // クラスが未定の生徒は止めない
-                $classIds = $subject->classIdsOn($date, $period);
-                if ($classIds !== [] && $classId !== null && ! in_array($classId, $classIds, true)) {
-                    continue;
-                }
-
-                $lessons[] = new LessonSlot(
-                    $subject,
-                    $period,
-                    CheckinWindow::for($date, $period),
-                    $this->roomIds($subject, $date, $period, $classId, $homerooms),
-                );
             }
         }
 
@@ -156,6 +127,14 @@ class ClassroomLessons
         $homeroom = $classId === null ? null : $homerooms->get($classId);
 
         return $homeroom === null ? [] : [(int) $homeroom];
+    }
+
+    // クラス未定の受講生（その授業の年度に在籍がない生徒）がいるか（受講生と在籍は読み込み済み）
+    private function hasUnassigned(Subject $subject): bool
+    {
+        return $subject->students->contains(
+            fn (Student $student): bool => $student->enrollments->firstWhere('academic_year_id', $subject->academic_year_id) === null,
+        );
     }
 
     // その年度のクラスの、ホームルームの教室（クラスID => 教室ID。未設定なら null）
