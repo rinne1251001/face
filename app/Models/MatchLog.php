@@ -28,6 +28,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $model_version
  * @property int|null $teacher_id
  * @property int|null $camera_id
+ * @property string|null $fingerprint 送られた特徴量の HMAC（同じ request_id の再送が、最初の送信と同じ中身かを確かめる。MatchFace）
+ * @property string|null $challenge_nonce その受付で使った使い捨ての値（再送の確認に使う。使わない設定なら null）
+ * @property \Illuminate\Support\Carbon|null $created_at 照合した（最初の送信が届いた）時刻
  */
 class MatchLog extends Model
 {
@@ -35,7 +38,10 @@ class MatchLog extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id', 'fingerprint', 'challenge_nonce'];
+
+    // 特徴量の指紋は、画面や JSON に出さない（再送の確認にだけ使う）
+    protected $hidden = ['fingerprint'];
 
     protected function casts(): array
     {

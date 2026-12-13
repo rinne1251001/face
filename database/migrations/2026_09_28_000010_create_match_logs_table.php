@@ -31,6 +31,14 @@ return new class extends Migration
             $table->foreignId('teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
             // 教室のカメラの受付なら、そのカメラ（先生の受付・管理者の照合テストなら null）
             $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
+            // どの送信の結果か（App\Actions\Checkin\MatchFace）
+            //   同じ request_id の再送として前の結果を返すのは、特徴量と使い捨ての値が最初の送信と同じときだけにする
+            //   （古い request_id に別の特徴量を付けて送り直し、照合を飛ばして出席にするのを防ぐ）
+            //   fingerprint     … 正規化した特徴量の HMAC（App\Services\Face\ReplayGuard::fingerprint()。特徴量そのものは残さない）
+            //                     管理者の照合テスト（request_id が null）では null
+            //   challenge_nonce … その受付で使った使い捨ての値（使わない設定なら null）
+            $table->char('fingerprint', 64)->nullable();
+            $table->string('challenge_nonce', 64)->nullable();
             $table->timestamp('created_at')->useCurrent();
 
             // 照合ログの一覧（新しい順）。同じ時刻なら id の大きいほうが先
@@ -57,6 +65,11 @@ return new class extends Migration
             $table->uuid('request_id')->nullable(); // 使った受付（null ならまだ使っていない）
             $table->timestamp('used_at', 3)->nullable();
             $table->index('expires_at'); // 期限切れを消すとき
+            // 端末ごとの「まだ使われていない値」を数えるとき（ChallengeIssuer::issue()）
+            //   where camera_id = ? and teacher_id is null and request_id is null and expires_at > ?
+            //   外部キーの索引（camera_id だけ）では、使い終わった値（保持期間の7日分）まで読んでしまう
+            $table->index(['camera_id', 'request_id', 'expires_at'], 'checkin_challenges_camera_unused_index');
+            $table->index(['teacher_id', 'request_id', 'expires_at'], 'checkin_challenges_teacher_unused_index');
         });
 
         // 受付で送られた特徴量（使い回しの検知だけに使う。App\Services\Face\ReplayGuard）
@@ -68,7 +81,8 @@ return new class extends Migration
             $table->foreignId('match_log_id')->nullable()->constrained('match_logs')->nullOnDelete();
             $table->uuid('request_id');
             $table->text('embedding');
-            // 正規化した特徴量の HMAC（鍵は APP_KEY から作る）。まったく同じ値の送り直しを、復号せずに索引で見つける
+            // 正規化した特徴量の HMAC（鍵は生体データ用の鍵 FACE_DATA_KEY から作る。空なら APP_KEY。App\Services\Face\FaceDataEncrypter）
+            // まったく同じ値の送り直しを、復号せずに索引で見つける
             $table->char('fingerprint', 64);
             $table->string('model_version', 50);
             $table->timestamp('created_at')->useCurrent();

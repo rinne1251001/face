@@ -24,7 +24,7 @@ final readonly class ReplayGuard
         private int $windowDays,
         private int $maxCompare,
         private string $modelVersion,
-        #[\SensitiveParameter] private string $fingerprintKey, // HMAC の鍵（AppServiceProvider が APP_KEY から作る）
+        #[\SensitiveParameter] private string $fingerprintKey, // HMAC の鍵（AppServiceProvider が生体データ用の鍵から作る。FaceDataEncrypter::hmac()）
     ) {}
 
     /**
@@ -92,10 +92,12 @@ final readonly class ReplayGuard
     /**
      * 正規化した特徴量の HMAC（float32 にそろえてから求める。保存する特徴量と同じ精度）
      *   同じ値が送られれば、いつも同じ値になる。特徴量そのものは索引に置かない
+     *   照合ログにも残し、同じ request_id の再送が最初の送信と同じ特徴量かを確かめるのに使う（MatchFace）
+     *   使い回しの検知を使わない設定（enabled が false）でも求められる
      *
      * @param  list<float>  $unitQuery
      */
-    private function fingerprint(array $unitQuery): string
+    public function fingerprint(array $unitQuery): string
     {
         return hash_hmac('sha256', $this->modelVersion.'|'.pack('g*', ...$unitQuery), $this->fingerprintKey);
     }

@@ -16,6 +16,7 @@ use App\Models\MatchLog;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -116,14 +117,14 @@ class MatchController extends Controller
             ->when($studentId > 0, fn ($w) => $w->where("{$table}.student_id", $studentId))
             // キーワード：その生徒の名前・フリガナ・学籍番号、その年度の出席番号・クラス名
             ->when($q !== '', fn ($w) => $w->whereHas('student', fn ($s) => $s->where(fn ($s) => $s
-                ->where('name', 'like', "%{$q}%")
-                ->orWhere('furigana', 'like', "%{$q}%")
-                ->orWhere('student_number', 'like', "%{$q}%")
+                ->whereRaw(Like::sql('name'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])
                 ->orWhereHas('enrollments', fn ($e) => $e
                     ->where('academic_year_id', $year->id)
                     ->where(fn ($e) => $e
-                        ->where('attend_number', 'like', "%{$q}%")
-                        ->orWhereHas('schoolClass', fn ($c) => $c->where('name', 'like', "%{$q}%")))))));
+                        ->whereRaw(Like::sql('attend_number'), [Like::contains($q)])
+                        ->orWhereHas('schoolClass', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)])))))));
 
         if ($isCard) {
             $query

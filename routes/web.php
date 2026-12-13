@@ -208,7 +208,9 @@ Route::prefix('camera')->name('camera.')->group(function () {
     Route::middleware(['auth:camera', 'auth.session', EnsureCameraCanLogin::class])->group(function () {
         // 出席受付（どの授業の受付かは、時刻と教室で自動で決まる）
         Route::get('/', [Camera\MatchController::class, 'index'])->name('match');
-        Route::get('lessons', [Camera\MatchController::class, 'lessons'])->name('lessons'); // 画面の上の「いまの授業」
+        Route::get('lessons', [Camera\MatchController::class, 'lessons']) // 画面の上の「いまの授業」
+            ->name('lessons')
+            ->middleware('throttle:camera-lessons'); // 読み直しのたびに照合の準備の後処理が動くので、回数を絞る
         // 顔認証で使う使い捨ての値（端末がまとめてもらっておく）
         Route::post('checkin/challenges', [Camera\MatchController::class, 'challenges'])
             ->name('checkin.challenges')

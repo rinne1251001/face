@@ -15,6 +15,8 @@
 //   ・出席を記録する送信（顔認証・入校証のみ）は、送る前に端末（IndexedDB）に保存し、届くまで間隔を延ばしながら送り直す
 //     送り直しても同じ request_id・同じ captured_at なので、サーバーで二重に記録されない。画面には「未送信 n 件」を出す
 //   ・返事がない・408・429・5xx は送り直す。それ以外の返事（入力の誤りなど）は送り直さない
+//     429・503 に Retry-After（何秒後に送ればよいか）が付いていれば、それより早くは送り直さない
+//   ・端末にためておいた受付の送り直しには X-Checkin-Queued: 1 を付ける（サーバーは受付の場の送信と別に回数を数える）
 //   ・入校証＋顔認証で、持ち主を調べる通信ができないときは、顔を撮って「入校証の IDm ＋ 特徴量」として保存し、あとで送る
 //   ・あとから送れた受付が、記録にならなかったとき（受付の方法が変わっていた・本人と確認できなかった など）や、
 //     送り直しても届かないエラーで断られたときは「記録されなかった受付 n 件」として残し、先生が一覧で確かめられるようにする
@@ -76,6 +78,7 @@ const FLUSH_INTERVAL = 5000;    // 端末に保存した送信を、送れるか
 // 端末に保存した送信は、その日のうちだけ送る（サーバーも同じ日の分だけ受け付ける。日付が変わったら「記録されなかった受付」にする）
 const FAILED_KEEP = 3 * 24 * 3600 * 1000; // 「記録されなかった受付」を残しておく時間（ミリ秒。先生が一覧を消さなくても、これで消える）
 const RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 504]; // 返事があっても送り直す HTTP ステータス
+const QUEUED_HEADER = 'X-Checkin-Queued'; // 端末にためておいた受付の送り直しに付ける（App\Providers\AppServiceProvider::QUEUED_HEADER と同じ）
 const DELIVERED = ['recorded', 'already']; // あとから送れた受付のうち、出席の記録になったもの（これ以外は「記録されなかった受付」に残す）
 
 // 使い捨ての値と動作の確認
@@ -154,7 +157,7 @@ function showNotice(notice) {
 // このブラウザ・このアドレスで入校証リーダーを使えないときは、その理由（使えるなら null）
 const readerUnsupported = CardWatcher.unsupportedReason();
 
-// カメラの画面では、受付の状態をサーバーのセッションに入れておくので、はじめの状態は data-mode・data-paused から読む
+// カメラの画面では、受付の状態をサーバー（カメラの行。cameras.checkin_mode・paused_at）に置いておくので、はじめの状態は data-mode・data-paused から読む
 let running = root.dataset.paused !== '1'; // 受付中か（一時停止中は照合しない）
 let mode = root.dataset.mode ?? 'card_face'; // 受付の方法（card_face／face／card。いちばん上の説明を参照）
 let serverOffsetMs = initialServerOffsetMs(); // サーバーの時計 − 端末の時計（ミリ秒）。カメラの画面は lessons を聞くたびに更新する
@@ -356,7 +359,9 @@ async function captureFace(name) {
 // サーバーに送る（ログイン切れを見分けられるように、HTTPステータスもエラーに付ける）
 //   REQUEST_TIMEOUT を過ぎても返事がなければ打ち切る
 //   返事がなかった（通信が切れた・時間切れ）ときのエラーには status を付けない
-async function post(url, body) {
+//   queued … 端末にためておいた受付の送り直し（QUEUED_HEADER を付ける）
+//   エラーの返事に Retry-After があれば、エラーの retryAfterMs に入れる（送り直すまでの最短の時間）
+async function post(url, body, { queued = false } = {}) {
     let res;
     try {
         res = await fetch(url, {
@@ -365,6 +370,7 @@ async function post(url, body) {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                ...(queued ? { [QUEUED_HEADER]: '1' } : {}),
             },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT),
@@ -385,10 +391,24 @@ async function post(url, body) {
     if (!res.ok) {
         const error = new Error(data.message ?? `通信エラー（${res.status}）`);
         error.status = res.status;
+        error.retryAfterMs = retryAfterMs(res);
         throw error;
     }
     return data;
 }
+
+// 返事の Retry-After（秒数か日時）を、ミリ秒にする（なければ null）
+function retryAfterMs(res) {
+    const value = res.headers.get('Retry-After');
+    if (!value) return null;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+    const at = Date.parse(value);
+    return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
+}
+
+// 次に送るまでの時間（間隔を延ばした時間と、サーバーの Retry-After の長いほう）
+const retryDelay = (attempt, error) => Math.max(backoff(attempt), error?.retryAfterMs ?? 0);
 
 // 送り直せば届くかもしれない失敗か（返事がなかった・408・429・5xx）
 const retriable = (e) => !e.status || RETRY_STATUSES.includes(e.status) || e.status >= 500;
@@ -434,9 +454,11 @@ async function postWithRetry(url, body, { queue = false } = {}) {
                 if (queue && !needsLogin(e)) await removeItem(item.request_id);
                 throw e;
             }
+            // サーバーが Retry-After で、受付の場で待てるより長く待つように言ってきたら、ここでは送り直さない
+            if ((e.retryAfterMs ?? 0) > RETRY_MAX_INLINE) break;
             if (attempt < INLINE_ATTEMPTS - 1) {
                 setStatus('通信が不安定です。もう一度送っています…');
-                await sleep(Math.min(RETRY_MAX_INLINE, backoff(attempt)));
+                await sleep(Math.min(RETRY_MAX_INLINE, retryDelay(attempt, e)));
             }
         }
     }
@@ -444,7 +466,7 @@ async function postWithRetry(url, body, { queue = false } = {}) {
     if (!queue) throw lastError;
 
     item.attempts = INLINE_ATTEMPTS;
-    item.next_at = Date.now() + backoff(INLINE_ATTEMPTS);
+    item.next_at = Date.now() + retryDelay(INLINE_ATTEMPTS, lastError);
     await saveItem(item);
     scheduleFlush();
     return {
@@ -530,7 +552,7 @@ async function flushOutbox() {
             }
             if (item.next_at > Date.now()) break;
             try {
-                const r = await post(item.url, { ...item.body, request_id: item.request_id });
+                const r = await post(item.url, { ...item.body, request_id: item.request_id }, { queued: true });
                 if (!DELIVERED.includes(r.result)) await keepFailed(item, r.result, r.message);
                 await outbox.remove(item.request_id);
                 reportDelayed(r);
@@ -543,7 +565,7 @@ async function flushOutbox() {
                     continue;
                 }
                 item.attempts += 1;
-                item.next_at = Date.now() + backoff(item.attempts);
+                item.next_at = Date.now() + retryDelay(item.attempts, e);
                 await outbox.put(item);
                 break;
             }

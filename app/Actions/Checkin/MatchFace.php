@@ -7,22 +7,29 @@ namespace App\Actions\Checkin;
 use App\Models\MatchLog;
 use App\Models\Student;
 use App\Services\Checkin\ChallengeIssuer;
+use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\OccurredAt;
 use App\Services\Face\FaceIndex;
 use App\Services\Face\LivenessCheck;
 use App\Services\Face\ReplayGuard;
+use Carbon\CarbonImmutable;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * 顔認証の受付で、先生の画面と教室のカメラに共通の部分。
  *   0. 同じ request_id の照合ログがあれば、照合し直さずにその結果を使う（再送）。
- *      ただし、別の端末・別の入校証の受付で使われた request_id なら 409（ConflictHttpException）
+ *      ただし、次のどれかに当てはまれば 409（ConflictHttpException。端末は「記録されなかった受付」に残す）
+ *        ・別の端末（カメラ・先生）や、別の入校証の受付で使われた request_id
+ *        ・最初の送信と、特徴量（fingerprint）か使い捨ての値（challenge_nonce）が違う
+ *        ・最初の送信と日付が違う・最初の送信から max_delayed_seconds より後に届いた
+ *      （古い request_id に別の特徴量を付けて送り直し、照合・使い捨ての値・なりすまし対策を飛ばして出席にするのを防ぐ。
+ *        端末の送信ボックスは、送り直しのときに同じ中身をそのまま送るので、正規の再送はすべての条件を満たす）
  *   1. サーバーが発行した使い捨ての値と動作（ChallengeIssuer）
  *   2. なりすまし対策（LivenessCheck）
  *   3. 照合（入校証あり：持ち主と、比べる相手 verify ／ 入校証なし：候補の中だけ identifyAmong。どちらも全校では探さない）
  *      候補・比べる相手は、呼ぶ側が決める（いまの授業の受講者と、そのそっくりさん。FaceLookalikes::withLookalikes()）
  *   4. 特徴量の使い回し（ReplayGuard）
- *   5. 照合ログ（request_id で冪等。同じ受付の再送では行を増やさない）
+ *   5. 照合ログ（request_id で冪等。同じ受付の再送では行を増やさない。特徴量の指紋と使い捨ての値も残す）
  * どの授業を記録するか（受講者か・受付時間か・教室はどこか）は、呼ぶ側が決める。
  */
 final readonly class MatchFace
@@ -32,6 +39,7 @@ final readonly class MatchFace
         private LivenessCheck $liveness,
         private ReplayGuard $replay,
         private ChallengeIssuer $challenges,
+        private CheckinTime $time,
     ) {}
 
     /**
@@ -41,10 +49,13 @@ final readonly class MatchFace
      */
     public function handle(FaceSubmission $face, ?Student $cardOwner, array $candidateIds, array $source, OccurredAt $occurred): FaceMatchOutcome
     {
+        $submission = new SubmissionBinding($this->replay->fingerprint($face->embedding), $face->challengeNonce, $occurred);
+
         // 0. 再送：照合し直さない（照合し直すと、索引が変わったときなどに、最初の返事と違う結果になりうる）
+        //    最初の送信と同じ中身・同じ日・期限内の再送だけを通す（fromExistingLog()）
         $existing = MatchLog::query()->where('request_id', $face->requestId)->first();
         if ($existing !== null) {
-            return $this->fromExistingLog($existing, $cardOwner, $source);
+            return $this->fromExistingLog($existing, $cardOwner, $source, $submission);
         }
 
         // 1. 使い捨ての値と動作（照合する前に断る。照合ログは書かない）
@@ -54,15 +65,17 @@ final readonly class MatchFace
         }
 
         $scores = ['real_score' => $face->real, 'live_score' => $face->live, 'model_version' => $face->modelVersion];
+        $binding = $submission->toLogAttributes();
 
         // 2. なりすまし対策（だれの入校証で試されたかを残すため、照合ログは書く）
         if (! $this->liveness->passes($face->real, $face->live)) {
             return $this->log(
                 $face,
-                ['student_id' => $cardOwner?->id, 'accepted' => false, 'spoof' => true] + $scores + $source,
+                ['student_id' => $cardOwner?->id, 'accepted' => false, 'spoof' => true] + $scores + $binding + $source,
                 FaceMatchStatus::Spoof,
                 $cardOwner,
                 $source,
+                $submission,
             );
         }
 
@@ -77,18 +90,22 @@ final readonly class MatchFace
         if ($targetId !== null && $this->replay->isReplay($targetId, $query, $face->requestId)) {
             return $this->log(
                 $face,
-                ['accepted' => false, 'replay' => true] + $result->toLogAttributes() + $scores + $source,
+                ['accepted' => false, 'replay' => true] + $result->toLogAttributes() + $scores + $binding + $source,
                 FaceMatchStatus::Replay,
                 $cardOwner,
                 $source,
+                $submission,
             );
         }
 
         // 5. 照合ログ
-        $log = MatchLog::query()->createOrFirst(['request_id' => $face->requestId], $result->toLogAttributes() + $scores + $source);
+        $log = MatchLog::query()->createOrFirst(
+            ['request_id' => $face->requestId],
+            $result->toLogAttributes() + $scores + $binding + $source,
+        );
         if (! $log->wasRecentlyCreated) {
             // 同じ request_id の受付が、同時に先に書いた（再送が重なった）
-            return $this->fromExistingLog($log, $cardOwner, $source);
+            return $this->fromExistingLog($log, $cardOwner, $source, $submission);
         }
 
         // 次からの使い回しの検知に使う（本人と認めた送信だけ残す。一致しなかった撮り直しどうしを、使い回しと取り違えないように）
@@ -105,32 +122,59 @@ final readonly class MatchFace
      * @param  array<string, mixed>  $attributes
      * @param  array{teacher_id: int}|array{camera_id: int}  $source
      */
-    private function log(FaceSubmission $face, array $attributes, FaceMatchStatus $status, ?Student $cardOwner, array $source): FaceMatchOutcome
-    {
+    private function log(
+        FaceSubmission $face,
+        array $attributes,
+        FaceMatchStatus $status,
+        ?Student $cardOwner,
+        array $source,
+        SubmissionBinding $submission,
+    ): FaceMatchOutcome {
         $log = MatchLog::query()->createOrFirst(['request_id' => $face->requestId], $attributes);
 
         return $log->wasRecentlyCreated
             ? new FaceMatchOutcome($status, null, $log)
-            : $this->fromExistingLog($log, $cardOwner, $source);
+            : $this->fromExistingLog($log, $cardOwner, $source, $submission);
     }
 
     /**
      * 同じ request_id の照合ログから、最初の受付と同じ結果を返す
-     * 別の端末（カメラ・先生）や、別の入校証の受付で使われた request_id なら 409
+     * 別の端末（カメラ・先生）・別の入校証の受付で使われた request_id や、最初の送信と同じ受付の送り直しでなければ 409
      *
      * @param  array{teacher_id: int}|array{camera_id: int}  $source
      */
-    private function fromExistingLog(MatchLog $log, ?Student $cardOwner, array $source): FaceMatchOutcome
+    private function fromExistingLog(MatchLog $log, ?Student $cardOwner, array $source, SubmissionBinding $submission): FaceMatchOutcome
     {
         $sameSource = isset($source['camera_id'])
             ? $log->camera_id === $source['camera_id'] && $log->teacher_id === null
-            : $log->teacher_id === $source['teacher_id'] && $log->camera_id === null;
+            : $log->teacher_id === ($source['teacher_id'] ?? null) && $log->camera_id === null;
         $sameOwner = $cardOwner === null || $log->student_id === $cardOwner->id;
-        if (! $sameSource || ! $sameOwner) {
+        if (! $sameSource || ! $sameOwner || ! $this->isResendOf($log, $submission)) {
             throw new ConflictHttpException('この受付のキー（request_id）は、別の受付で使われています。ページを再読み込みしてください。');
         }
 
         return $this->outcomeOf($log, $cardOwner);
+    }
+
+    /**
+     * 最初の送信の送り直しか
+     *   ・最初の送信（照合ログ）と同じ日に起きた受付で、最初の送信が届いてから max_delayed_seconds 以内に届いた
+     *   ・特徴量の指紋（HMAC）と、使い捨ての値が同じ
+     *   この列を足す前の照合ログ（fingerprint が null）は、送り直しとはみなさない
+     */
+    private function isResendOf(MatchLog $log, SubmissionBinding $submission): bool
+    {
+        if ($log->created_at === null || $log->fingerprint === null) {
+            return false;
+        }
+
+        $loggedAt = CarbonImmutable::instance($log->created_at);
+        $fresh = $loggedAt->gte($submission->occurred->receivedAt->subSeconds($this->time->maxDelayedSeconds()))
+            && $loggedAt->isSameDay($submission->occurred->at);
+
+        return $fresh
+            && hash_equals($log->fingerprint, $submission->fingerprint)
+            && $log->challenge_nonce === $submission->challengeNonce;
     }
 
     // 照合ログの内容から、結果を決める

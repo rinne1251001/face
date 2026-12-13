@@ -199,7 +199,7 @@
         <div class="content-wrapper">
 
             {{-- data-kiosk … 教室に置いたカメラの画面（face-checkin.js が、先生の画面と動きを変える） --}}
-            {{-- data-mode・data-paused … いまの受付の方法と、一時停止中か（セッションに入っている） --}}
+            {{-- data-mode・data-paused … いまの受付の方法と、一時停止中か（カメラの行に入っている。Camera::checkinState()） --}}
             {{-- data-owner … 端末に保存する分を、だれの分か（このカメラ）ごとに分ける ／ data-timezone … 「その日」を数えるタイムゾーン --}}
             {{-- data-challenge-pool … 使い捨ての値を、何個まで先にもらっておくか（回線が切れている間に顔認証できる人数） --}}
             <div id="face-checkin"

@@ -16,6 +16,7 @@ use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
+use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -89,15 +90,15 @@ class StudentController extends Controller
                 ->when(is_int($classId) && $classId > 0, fn ($e) => $e->where('school_class_id', $classId)))
             // キーワード（空なら絞り込まない：名前・フリガナ・学籍番号・出席番号・クラス名）
             ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
-                ->where('name', 'like', "%{$q}%")
-                ->orWhere('furigana', 'like', "%{$q}%")
-                ->orWhere('student_number', 'like', "%{$q}%")
+                ->whereRaw(Like::sql('name'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])
                 // 出席番号とクラス名は、その年度の在籍で探す
                 ->orWhereHas('enrollments', fn ($e) => $e
                     ->where('academic_year_id', $year->id)
                     ->where(fn ($e) => $e
-                        ->where('attend_number', 'like', "%{$q}%")
-                        ->orWhereHas('schoolClass', fn ($c) => $c->where('name', 'like', "%{$q}%"))))))
+                        ->whereRaw(Like::sql('attend_number'), [Like::contains($q)])
+                        ->orWhereHas('schoolClass', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)]))))))
             // 顔写真（登録済・未登録）
             ->when($faces === 'registered', fn ($query) => $query->has('faceSamples'))
             ->when($faces === 'unregistered', fn ($query) => $query->doesntHave('faceSamples'));
@@ -395,7 +396,8 @@ class StudentController extends Controller
         return redirect()->route('admin.students.edit', [$student, 'year' => $year->year])->with('status', '保存しました。');
     }
 
-    public function destroy(Request $request, Student $student): RedirectResponse
+    // 顔写真のファイルを消す FaceImageStore は、メソッドの引数で受け取る（コンテナから直接取り出さない）
+    public function destroy(Request $request, Student $student, FaceImageStore $images): RedirectResponse
     {
         $year = $this->yearOfStudent($request, $student); // 削除したあとに戻る一覧の年度
 
@@ -412,8 +414,7 @@ class StudentController extends Controller
         // 生徒を消してから（顔データ・在籍・受講授業・出席記録は外部キー制約で一緒に削除される）、
         // 確定したあとで顔写真のファイルとフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
         // （照合の索引（FaceIndex）は、Student の observer が版を上げる）
-        // 写真は、行に入っているパスで消す（APP_KEY を変えて、フォルダ名の求め方が変わっていても消せるように。FaceImageStore）
-        $images = app(FaceImageStore::class);
+        // 写真は、行に入っているパスで消す（生体データ用の鍵（FACE_DATA_KEY）を変えて、フォルダ名の求め方が変わっていても消せるように。FaceImageStore）
         $paths = array_values(array_filter(
             $student->faceSamples()->pluck('image_path')->all(),
             static fn (mixed $path): bool => is_string($path) && $path !== '',

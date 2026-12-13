@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
 use App\Models\Camera;
 use App\Models\Classroom;
+use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -47,8 +48,8 @@ class CameraController extends Controller
             ->with('classroom') // 教室名も一緒に読み込む（1台ごとに SQL が増えないように）
             // キーワード：教室名・ログインID
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
-                ->whereHas('classroom', fn ($c) => $c->where('name', 'like', "%{$q}%"))
-                ->orWhere('login_id', 'like', "%{$q}%")))
+                ->whereHas('classroom', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)]))
+                ->orWhereRaw(Like::sql('login_id'), [Like::contains($q)])))
             ->when($floor !== null, fn ($w) => $w->whereHas('classroom', fn ($c) => $c->where('floor', $floor)))
             ->when($login !== '', fn ($w) => $w->where('can_login', $login === 'yes'));
 

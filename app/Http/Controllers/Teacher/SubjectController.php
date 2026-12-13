@@ -17,6 +17,7 @@ use App\Models\Teacher;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
+use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -69,8 +70,8 @@ class SubjectController extends Controller
             ->withCount('students') // 受講生徒数（$subject->students_count で使える。並び替えにも使う）
             // キーワード：授業名・クラス名
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
-                ->where('subjects.name', 'like', "%{$q}%")
-                ->orWhereHas('schoolClasses', fn ($c) => $c->where('name', 'like', "%{$q}%"))))
+                ->whereRaw(Like::sql('subjects.name'), [Like::contains($q)])
+                ->orWhereHas('schoolClasses', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)]))))
             ->when($term !== '', fn ($w) => $this->whereTerm($w, $term))
             ->when($period > 0, fn ($w) => $this->wherePeriod($w, $period))
             ->when($classroomId > 0, fn ($w) => $w->whereHas('schedules.rooms', fn ($r) => $r->where('classroom_id', $classroomId)))

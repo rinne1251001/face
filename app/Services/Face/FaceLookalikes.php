@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Face;
 
+use App\Jobs\RebuildFaceIndex;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * 顔が似ている生徒どうしの紐づけ（face_lookalikes。config/face.php の lookalike）
@@ -23,7 +25,12 @@ use Illuminate\Support\Facades\DB;
  *   どの生徒が変わったかは、前回計算したときの平均ベクトル（暗号化してキャッシュに置いた控え）と比べて見つける。
  *   控えがない（はじめて・キャッシュを消した）か、変わった生徒が多いときは、全員の組み合わせを計算し直す。
  *   refreshIfStale() を呼ぶのは、RebuildFaceIndex（版を上げたあと）・教室のカメラの授業の一覧の読み直し・
- *   先生の受付の画面と、php artisan faces:lookalikes（全員分）
+ *   先生の受付の画面と、php artisan faces:lookalikes（全員分。--if-stale なら必要なときだけ）
+ *
+ * 受付の通信のあと（教室のカメラの授業の一覧の読み直し・先生の受付の画面）からは、変わった生徒の分だけを計算する
+ *   （refreshIfStale(allowFullRebuild: false)）。全員分（2,000人で約30秒）が必要なときは、そこでは計算せず、
+ *   キューのジョブ（index.rebuild が queue のとき）か、faces:lookalikes --if-stale（10分ごと。routes/console.php）にまわす。
+ *   全員分を計算し終えるまでは、表に残っている前回の紐づけで照合する
  *   控えと「計算済みの版」は、全校の索引と同じキャッシュに置く。Web サーバーが2台以上なら、共有のキャッシュ（redis など）にする
  *
  * 計算の重さ（PHP で内積1回 約13マイクロ秒。1024次元）
@@ -39,11 +46,12 @@ final readonly class FaceLookalikes
         private FaceIndex $index,
         private FaceIndexVersion $version,
         private CacheRepository $cache,   // 控え（前回の平均ベクトル）と、計算済みの版を置く場所
-        private Encrypter $encrypter,     // 控えは暗号化してから置く（平文の特徴量をディスクに置かない）
+        private Encrypter $encrypter,     // 控えは生体データ用の鍵で暗号化してから置く（FaceDataEncrypter。平文の特徴量をディスクに置かない）
         private string $modelVersion,
         private float $similarity,        // これ以上似ている2人を紐づける
         private float $fullRebuildRatio = 0.3, // 変わった生徒がこの割合を超えたら、全員分を計算し直す
         private int $lockSeconds = 600,   // 作り直しにかかる時間の上限（これを過ぎるとロックが外れる）
+        private string $rebuild = 'after_response', // config/face.php の index.rebuild（全員分をキューのジョブにまわせるか）
     ) {}
 
     /**
@@ -74,16 +82,18 @@ final readonly class FaceLookalikes
      * 照合の索引の版が、前回計算したときから変わっていれば、変わった生徒の分を計算し直す
      * ほかのリクエストが計算しているときは、何もしない（次の機会にまわす）
      *
+     * @param  bool  $allowFullRebuild  全員分の計算までしてよいか。受付の通信のあとからは false にする
+     *                                  （false で全員分が必要なときは、requestFullRebuild() にまわして、ここでは計算しない）
      * @return bool 計算し直したら true
      */
-    public function refreshIfStale(): bool
+    public function refreshIfStale(bool $allowFullRebuild = true): bool
     {
         // ふだんは、数秒だけ置いておいた版で比べる（授業の一覧の読み直しのたびに DB に聞かない）
         if ($this->builtVersion() === $this->version->current()) {
             return false;
         }
 
-        return $this->withLock(function (): bool {
+        return $this->withLock(function () use ($allowFullRebuild): bool {
             $current = $this->version->current(fresh: true);
             if ($this->builtVersion() === $current) {
                 return false; // ほかのリクエストが、先に計算した
@@ -92,8 +102,15 @@ final readonly class FaceLookalikes
             $centroids = $this->index->currentCentroids();
             $previous = $this->snapshot();
             $changed = $previous === null ? null : $this->changedIds($previous, $centroids);
+            $needsFull = $changed === null || count($changed) > max(50, (int) (count($centroids) * $this->fullRebuildRatio));
 
-            if ($changed === null || count($changed) > max(50, (int) (count($centroids) * $this->fullRebuildRatio))) {
+            if ($needsFull && ! $allowFullRebuild) {
+                $this->requestFullRebuild($current);
+
+                return false; // 計算済みの版は進めない（全員分を計算するまで、ここでは毎回確かめるだけ）
+            }
+
+            if ($needsFull) {
                 $this->rebuildFrom($centroids);
             } elseif ($changed !== []) {
                 $this->refreshFor($changed, $centroids);
@@ -103,6 +120,27 @@ final readonly class FaceLookalikes
 
             return true;
         }) ?? false;
+    }
+
+    /**
+     * 全員分の計算を、受付の通信の外にまわす
+     *   index.rebuild が queue … RebuildFaceIndex をキューに入れる（ShouldBeUnique なので、何回呼んでも1つだけ）
+     *   それ以外 … faces:lookalikes --if-stale（routes/console.php の10分ごと）か、次に写真を変えたときの RebuildFaceIndex にまかせる。
+     *             cron もキューもない環境で気づけるように、版ごとに1回だけログに残す
+     */
+    private function requestFullRebuild(int $version): void
+    {
+        if ($this->rebuild === 'queue') {
+            RebuildFaceIndex::dispatch();
+
+            return;
+        }
+
+        if ($this->cache->add("face_lookalikes:{$this->modelVersion}:full_rebuild_pending:v{$version}", true, now()->addDay())) {
+            Log::warning('顔が似ている生徒どうしの紐づけを、全員分計算し直す必要があります。php artisan faces:lookalikes を実行してください（cron があれば10分以内に自動で計算されます）。', [
+                'face_index_version' => $version,
+            ]);
+        }
     }
 
     /**

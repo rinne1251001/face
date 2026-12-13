@@ -5,25 +5,23 @@ declare(strict_types=1);
 namespace App\Http\Requests\Concerns;
 
 use App\Services\Checkin\CheckinTime;
-use Illuminate\Support\Str;
 
 /**
  * 受付の FormRequest に共通の値（CameraCheckinRequest・TeacherCardRequest・TeacherCheckinRequest）
- *   request_id   … 再送を見分けるキー（端末が作る UUID。送り直しでも同じ値）
+ *   request_id   … 再送を見分けるキー（端末が作る UUID。送り直しでも同じ値）。必須
+ *                  サーバーで作ると送り直しのたびに別の値になり、再送が同じ使い捨ての値で「使用済み」と断られたり、
+ *                  タッチの記録が重なったりするため、送られてこない古い画面には「再読み込み」を返す
  *   captured_at  … かざした・写した時刻（端末の時計をサーバーに合わせたもの）
  *   challenge_*  … サーバーが発行した使い捨ての値と、端末が終えたと言う動作（顔認証のときだけ）
  */
 trait ReadsCheckinMeta
 {
-    // request_id が送られてこなかったときに、サーバーで作った値（1回のリクエストの中では同じ値を返す）
-    private ?string $resolvedRequestId = null;
-
     /** @return array<string, list<mixed>> */
     protected function checkinMetaRules(): array
     {
         return [
             'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT],
-            'request_id' => ['nullable', 'uuid'], // 送られてこなければ requestId() で作る
+            'request_id' => ['required', 'uuid'],
         ];
     }
 
@@ -41,6 +39,8 @@ trait ReadsCheckinMeta
     {
         return [
             'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
+            'request_id.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
+            'request_id.uuid' => '受付のキーが正しくありません。ページを再読み込みしてください。',
         ];
     }
 
@@ -50,12 +50,10 @@ trait ReadsCheckinMeta
         return $this->filled('captured_at') ? $this->string('captured_at')->toString() : null;
     }
 
-    // 再送を見分けるキー。端末が送ってこなければ、このリクエストだけの値を作る（その場合、再送は見分けられない）
+    // 再送を見分けるキー（入力のチェックで必須・UUID の形を確かめてある）
     public function requestId(): string
     {
-        return $this->resolvedRequestId ??= $this->filled('request_id')
-            ? $this->string('request_id')->toString()
-            : (string) Str::uuid();
+        return $this->string('request_id')->toString();
     }
 
     public function challengeNonce(): ?string

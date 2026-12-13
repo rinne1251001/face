@@ -6,11 +6,13 @@ namespace App\Services\Checkin;
 
 use App\Models\CheckinChallenge;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 受付ごとにサーバーが発行する使い捨ての値（nonce）と、顔認証のときに求める動作（config/school.php の checkin.challenge）
  *   ・端末は回線が切れても受付を続けられるよう、pool_size 個までためておき（batch 個ずつもらう）、顔認証1回につき1つ使う
  *   ・端末ごとに、まだ使われていない値は max_unused 個までしか発行しない（セッションを盗まれても、表をふくらませられないように）
+ *     同じ端末の補充が同時に来ても上限を超えないように、端末（カメラ・先生）の行をロックしてから数えて発行する
  *   ・発行したカメラ（または先生）だけが使える。顔を撮った時刻が、発行から ttl_seconds 秒のうちでなければ断る
  *   ・使ったら request_id を入れる。同じ request_id の再送は通し、別の受付での使い回しは断る
  *   ・求める動作（首を左右に向ける・うなずく）ができたかは、端末（face-checkin.js）が確かめる。
@@ -52,37 +54,60 @@ final readonly class ChallengeIssuer
             return [];
         }
 
-        // まだ使われていない（期限も切れていない）値が多すぎるときは、発行する数を減らす（0 個のこともある）
-        $unused = CheckinChallenge::query()
-            ->where('camera_id', $owner['camera_id'] ?? null)
-            ->where('teacher_id', $owner['teacher_id'] ?? null)
-            ->whereNull('request_id')
-            ->where('expires_at', '>', $now)
-            ->count();
-        $count = min($this->batch, max(0, $this->maxUnused - $unused));
-        if ($count === 0) {
-            return [];
+        // 数えてから発行するまでの間に、同じ端末のほかの補充が発行しないように、端末の行をロックする
+        //   （ロックするのはその端末の1行だけ。ログインの確認などの読み取りは待たされない）
+        return DB::transaction(function () use ($owner, $now): array {
+            $this->lockOwner($owner);
+
+            // まだ使われていない（期限も切れていない）値が多すぎるときは、発行する数を減らす（0 個のこともある）
+            //   索引 checkin_challenges_camera_unused_index・checkin_challenges_teacher_unused_index で数える
+            $unused = CheckinChallenge::query()
+                ->where('camera_id', $owner['camera_id'] ?? null)
+                ->where('teacher_id', $owner['teacher_id'] ?? null)
+                ->whereNull('request_id')
+                ->where('expires_at', '>', $now)
+                ->count();
+            $count = min($this->batch, max(0, $this->maxUnused - $unused));
+            if ($count === 0) {
+                return [];
+            }
+
+            $expiresAt = $now->addSeconds($this->ttlSeconds);
+            $rows = [];
+            for ($i = 0; $i < $count; $i++) {
+                $rows[] = [
+                    'nonce' => bin2hex(random_bytes(32)),
+                    'action' => $this->actions[random_int(0, count($this->actions) - 1)],
+                    'camera_id' => $owner['camera_id'] ?? null,
+                    'teacher_id' => $owner['teacher_id'] ?? null,
+                    'issued_at' => $now,
+                    'expires_at' => $expiresAt,
+                ];
+            }
+            CheckinChallenge::query()->insert($rows);
+
+            return array_map(static fn (array $row): array => [
+                'nonce' => $row['nonce'],
+                'action' => $row['action'],
+                'expires_at' => $expiresAt->toIso8601ZuluString('millisecond'),
+            ], $rows);
+        });
+    }
+
+    /**
+     * 値を発行する端末（カメラ・先生）の行をロックする（トランザクションが終わるまで）
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $owner
+     */
+    private function lockOwner(array $owner): void
+    {
+        if (isset($owner['camera_id'])) {
+            DB::table('cameras')->where('id', $owner['camera_id'])->lockForUpdate()->value('id');
+
+            return;
         }
 
-        $expiresAt = $now->addSeconds($this->ttlSeconds);
-        $rows = [];
-        for ($i = 0; $i < $count; $i++) {
-            $rows[] = [
-                'nonce' => bin2hex(random_bytes(32)),
-                'action' => $this->actions[random_int(0, count($this->actions) - 1)],
-                'camera_id' => $owner['camera_id'] ?? null,
-                'teacher_id' => $owner['teacher_id'] ?? null,
-                'issued_at' => $now,
-                'expires_at' => $expiresAt,
-            ];
-        }
-        CheckinChallenge::query()->insert($rows);
-
-        return array_map(static fn (array $row): array => [
-            'nonce' => $row['nonce'],
-            'action' => $row['action'],
-            'expires_at' => $expiresAt->toIso8601ZuluString('millisecond'),
-        ], $rows);
+        DB::table('teachers')->where('id', $owner['teacher_id'] ?? 0)->lockForUpdate()->value('id');
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -77,21 +78,30 @@ class StudentLeave extends Model
 
     // [$from, $to] のどこかにかかっている期間だけに絞る（使い方：StudentLeave::query()->overlapping($from, $to)）
     //   $to が null なら、$from から先ずっと
+    //   日付の列の比べ方は whereCovers() と同じ（列を関数で包まない）
     /** @param  Builder<StudentLeave>  $query */
     public function scopeOverlapping(Builder $query, CarbonInterface $from, ?CarbonInterface $to): void
     {
-        $query->where(fn (Builder $q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $from))
-            ->when($to !== null, fn (Builder $q) => $q->whereDate('start_date', '<=', $to));
+        $query->where(fn (Builder $q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $from->toDateString()))
+            ->when($to, fn (Builder $q, CarbonInterface $to) => $q->where('start_date', '<', self::nextDay($to->toDateString())));
     }
 
     // 素の SQL（DB::table()）で「その日にかかっている」を書くとき（教室のカメラの受講者の SQL など）
     //   $table … student_leaves の別名（join していなければ 'student_leaves'）
-    //   日付の列は whereDate で比べる（SQLite では、日付に時刻が付いて入ることがあるため。ほかの表と同じ）
+    //   日付の列は、列をそのまま比べる（whereDate は列を date() で包むので、索引 (student_id, start_date) で範囲を絞れない）
+    //   SQLite では日付に時刻（00:00:00）が付いて入ることがあるので、「その日まで」は「次の日より前」で比べる
+    //   （start_date < 次の日 ／ end_date >= その日。'2026-12-14' でも '2026-12-14 00:00:00' でも正しく比べられる）
     public static function whereCovers(QueryBuilder $query, string $day, string $table = 'student_leaves'): QueryBuilder
     {
         return $query
-            ->whereDate("{$table}.start_date", '<=', $day)
-            ->where(fn (QueryBuilder $q) => $q->whereNull("{$table}.end_date")->orWhereDate("{$table}.end_date", '>=', $day));
+            ->where("{$table}.start_date", '<', self::nextDay($day))
+            ->where(fn (QueryBuilder $q) => $q->whereNull("{$table}.end_date")->orWhere("{$table}.end_date", '>=', $day));
+    }
+
+    // 次の日（'Y-m-d'）。日付の列を「その日まで」と比べるときに使う（whereCovers()）
+    private static function nextDay(string $day): string
+    {
+        return CarbonImmutable::parse($day)->addDay()->toDateString();
     }
 
     // その日に、休学中・退学済みの生徒の ID（$studentIds を渡すと、その中だけ調べる）
@@ -137,8 +147,8 @@ class StudentLeave extends Model
         foreach (array_chunk(array_values(array_unique($studentIds)), 1000) as $chunk) {
             DB::table('student_leaves')
                 ->whereIn('student_id', $chunk)
-                ->whereDate('start_date', '<=', $to->toDateString())
-                ->where(fn (QueryBuilder $q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $from->toDateString()))
+                ->where('start_date', '<', self::nextDay($to->toDateString())) // 比べ方は whereCovers() と同じ
+                ->where(fn (QueryBuilder $q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $from->toDateString()))
                 ->get(['student_id', 'start_date', 'end_date'])
                 ->each(static function (object $row) use (&$periods): void {
                     $periods[(int) $row->student_id][] = [

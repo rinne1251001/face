@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Face;
 
 use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -13,10 +12,12 @@ use Illuminate\Validation\ValidationException;
 /**
  * 顔写真のファイル（storage/app/private の下。config/face.php の images）
  *   ・JPEG かを確かめてから、GD で読み直して書き出す（EXIF の撮影場所・機種などのメタデータは、ここで落ちる）
- *   ・中身は APP_KEY で暗号化してから置く（特徴量と同じく、ディスクやバックアップだけが漏れても見られない）
- *   ・フォルダ名は、生徒ID を APP_KEY で鍵をかけたハッシュにする（パスから、だれの写真かが分からない）
- *     APP_KEY を変えたあとも、保存済みの写真は face_samples.image_path のパスで読める
+ *   ・中身は生体データ用の鍵（FACE_DATA_KEY。FaceDataEncrypter）で暗号化してから置く
+ *     （ディスクやバックアップだけが漏れても見られない。APP_KEY が漏れても見られない）
+ *   ・フォルダ名は、生徒ID を生体データ用の鍵で HMAC にした値にする（パスから、だれの写真かが分からない）
+ *     鍵を替えたあとも、保存済みの写真は face_samples.image_path のパスで読める（前の鍵は FACE_PREVIOUS_DATA_KEYS）
  *   ・暗号化する前に置いた写真（.jpg）も、そのまま読める（faces:encrypt-images で暗号化し直せる）
+ *   ・鍵を替えたあとは、faces:reencrypt で今の鍵で暗号化し直す（reencrypt()）
  */
 final readonly class FaceImageStore
 {
@@ -24,9 +25,8 @@ final readonly class FaceImageStore
 
     public function __construct(
         private Filesystem $disk,
-        private Encrypter $encrypter,
+        private FaceDataEncrypter $encrypter,
         private string $directory,
-        private string $dirKey,
         private int $maxPixels,
         private int $jpegQuality,
     ) {}
@@ -34,7 +34,7 @@ final readonly class FaceImageStore
     // 生徒ごとのフォルダ（例：faces/3f9a…（32文字））
     public function directoryFor(int $studentId): string
     {
-        return $this->directory.'/'.substr(hash_hmac('sha256', "face-dir:{$studentId}", $this->dirKey), 0, 32);
+        return $this->directory.'/'.substr($this->encrypter->hmac("face-dir:{$studentId}"), 0, 32);
     }
 
     // 暗号化する前の、生徒ID のままのフォルダ（古い写真を消すときに使う）
@@ -92,7 +92,7 @@ final readonly class FaceImageStore
         return $path;
     }
 
-    // 保存した写真（JPEG）を読む。ない・復号できないときは null
+    // 保存した写真（JPEG）を読む。ない・復号できないときは null（前の鍵で暗号化した写真も読める）
     public function get(string $path): ?string
     {
         $stored = $this->disk->get($path);
@@ -107,6 +107,53 @@ final readonly class FaceImageStore
         } catch (DecryptException) {
             return null;
         }
+    }
+
+    /**
+     * 前の鍵で暗号化した写真か（faces:reencrypt --dry-run で数えるとき）
+     *
+     * @throws DecryptException 今の鍵でも前の鍵でも読めない
+     */
+    public function needsReencrypt(string $path): bool
+    {
+        if (! $this->isEncrypted($path)) {
+            return false;
+        }
+        $stored = $this->disk->get($path);
+
+        return $stored !== null && $this->encrypter->reencryptString($stored) !== null;
+    }
+
+    /**
+     * 暗号化した写真を、今の鍵で暗号化し直す（faces:reencrypt）。同じパスのまま置き換える
+     *   別の名前に書いてから入れ替えるので、途中で止まっても、元のファイルが半分だけ書き換わることはない
+     *
+     * @return bool 書き直したら true（今の鍵で暗号化済み・暗号化していない写真・ファイルがないときは false）
+     *
+     * @throws DecryptException 今の鍵でも前の鍵でも読めない
+     */
+    public function reencrypt(string $path): bool
+    {
+        if (! $this->isEncrypted($path)) {
+            return false;
+        }
+        $stored = $this->disk->get($path);
+        if ($stored === null) {
+            return false;
+        }
+
+        $reencrypted = $this->encrypter->reencryptString($stored);
+        if ($reencrypted === null) {
+            return false;
+        }
+
+        $temporary = $path.'.tmp';
+        if (! $this->disk->put($temporary, $reencrypted) || ! $this->disk->move($temporary, $path)) {
+            $this->disk->delete($temporary);
+            throw new \RuntimeException("顔写真を暗号化し直せませんでした：{$path}");
+        }
+
+        return true;
     }
 
     public function exists(string $path): bool

@@ -41,7 +41,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Vite;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Throwable;
@@ -52,7 +51,9 @@ use Throwable;
 //     ・どの授業の出席を取るかは、時刻と教室で自動で決まる（ClassroomLessons）
 //       受付時間が重なるとき（例：9:30〜9:50 は1限の遅刻と2限の出席）は、生徒が受けている授業をまとめて記録する
 //     ・受付の一時停止・受付の方法の切り替えは、パスワードを入れないとできない（mode）
-//       今の状態はセッションに入れておき、サーバーでも確かめる（画面を書き換えて送られても受け付けない）
+//       今の状態はカメラの行（cameras.checkin_mode・paused_at）に入れておき、サーバーでも確かめる（画面を書き換えて送られても受け付けない）
+//       セッションには入れない（セッションはリクエストの最後にまるごと書き戻されるので、同時に動いていたリクエストが
+//       切り替える前の状態で上書きしてしまう）。変えるときは Camera::updateCheckinState() で、その列だけを UPDATE する
 //   出席・遅刻の判定に使う時刻は、1回の受付で1つだけ（CheckinTime が決める $occurred->at）
 //     端末から captured_at（かざした・写した時刻）が届き、到着時刻との差が許容範囲なら、その時刻を使う
 //     回線が切れていて、あとから届いた送信も、同じ日の受付時間の中なら記録する（先生の確認が必要の印を付ける）
@@ -62,6 +63,8 @@ use Throwable;
 //   返事は、先生の受付と同じ形（App\Http\Resources\CheckinResource）
 //   受付のたびに読むのは、教室の授業のキャッシュ（ClassroomLessonCache）と、受講者を調べる SQL 1回だけ
 //   （生徒の今日の授業を全部読み直すことはしない。クラス未定の生徒の教室も、キャッシュに入れてある）
+//   request_id は必須（再送を見分けるキー。サーバーで作ると、送り直しのたびに別の受付になってしまう）
+//   記録した出席・タッチの記録には、このカメラ（camera_id）も残す（監査のため）
 class MatchController extends Controller
 {
     // バリデーションで出すメッセージ
@@ -69,6 +72,8 @@ class MatchController extends Controller
         'idm.required' => '入校証を読み取れませんでした。もう一度かざしてください。',
         'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
         'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
+        'request_id.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
+        'request_id.uuid' => '受付のキーが正しくありません。ページを再読み込みしてください。',
     ];
 
     public function __construct(
@@ -83,14 +88,14 @@ class MatchController extends Controller
     // 受付の画面（返事を返したあとで、照合の準備をする。prepareFaces()）
     public function index(Request $request, ChallengeIssuer $issuer): View
     {
-        $now = CarbonImmutable::now();
+        $now = $this->checkinTime->now();
         $camera = $this->camera($request);
         defer(fn () => $this->prepareFaces($camera, $now));
 
         return view('camera.match', [
             'camera' => $camera,
             'header' => $this->header($camera, $now),
-            'state' => $this->state($request),
+            'state' => $camera->checkinState(),
             'challengePool' => $issuer->poolSize(), // 使い捨ての値を、端末に何個までためておくか
         ]);
     }
@@ -100,13 +105,13 @@ class MatchController extends Controller
     // 返事を返したあとで、照合の準備をする（prepareFaces()。カメラは待たない）
     public function lessons(Request $request): JsonResponse
     {
-        $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
+        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
         $camera = $this->camera($request);
         defer(fn () => $this->prepareFaces($camera, $receivedAt));
 
         return response()->json(
             $this->header($camera, $receivedAt)
-            + $this->state($request)
+            + $camera->checkinState()
             + [
                 'server_time_ms' => $receivedAt->getTimestampMs(),
                 'asset_version' => Vite::manifestHash(), // 画面のファイル（JS・CSS）の版。デプロイで変わる
@@ -119,38 +124,43 @@ class MatchController extends Controller
     {
         return response()->json([
             'enabled' => $issuer->enabled(),
-            'challenges' => $issuer->issue(['camera_id' => $this->camera($request)->id], CarbonImmutable::now()),
+            'challenges' => $issuer->issue(['camera_id' => $this->camera($request)->id], $this->checkinTime->now()),
         ]);
     }
 
     // 受付の一時停止・再開と、受付の方法の切り替え（パスワードがいる）
+    //   カメラの行の、その列だけを書き換える（同時に動いているほかのリクエストに上書きされない。Camera::updateCheckinState()）
     public function mode(Request $request, CameraUnlock $unlock): JsonResponse
     {
         $request->validate(['action' => ['required', Rule::in(['pause', 'resume', ...CheckinMode::values()])]]);
-        $unlock->check($request, $this->camera($request));
+        $camera = $this->camera($request);
+        $unlock->check($request, $camera);
 
+        // [受付の方法, 一時停止するか]（null は変えない）
         $action = $request->string('action')->toString();
-        match ($action) {
-            'pause' => $request->session()->put('camera_checkin.paused', true),
-            'resume' => $request->session()->put('camera_checkin.paused', false),
-            default => $request->session()->put('camera_checkin.mode', CheckinMode::from($action)->value),
+        [$mode, $paused] = match ($action) {
+            'pause' => [null, true],
+            'resume' => [null, false],
+            default => [CheckinMode::from($action), null],
         };
+        $camera->updateCheckinState($mode, $paused);
 
-        return response()->json($this->state($request));
+        return response()->json($camera->checkinState());
     }
 
     // 入校証がかざされたとき：持ち主を調べて、顔認証に進めるかを返す
     // 入校証のみの受付のときは、顔認証をしないで、ここで出席を記録する
     public function card(Request $request, RecordAttendance $record): JsonResponse
     {
-        $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
+        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
         $camera = $this->camera($request);
+        $source = ['camera_id' => $camera->id]; // 記録した端末（出席・タッチの記録に残す）
         $validated = $request->validate([
             'idm' => ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT], // 入校証をかざした時刻（端末の時計をサーバーに合わせたもの）
-            'request_id' => ['nullable', 'uuid'],   // 再送を見分けるキー（送られてこなければサーバーで作る）
+            'request_id' => ['required', 'uuid'],   // 再送を見分けるキー（送られてこない古い画面には、再読み込みを求める）
         ], self::MESSAGES);
-        $requestId = $request->filled('request_id') ? $request->string('request_id')->toString() : null;
+        $requestId = $request->string('request_id')->toString();
 
         // 出席・遅刻の判定に使う時刻（この受付の中では、ずっとこの時刻を使う）
         $occurred = $this->checkinTime->resolve(
@@ -159,8 +169,8 @@ class MatchController extends Controller
         );
 
         // 0. 受け付けてよいか（一時停止中・顔認証のみの受付中・この教室の受付時間の外なら、ここで止める）
-        $mode = $this->state($request)['mode'];
-        [$stopped, $occurred] = $this->gate($request, $camera, $mode === CheckinMode::Face->value, $occurred);
+        $mode = $camera->checkinMode();
+        [$stopped, $occurred] = $this->gate($camera, $mode === CheckinMode::Face, $occurred);
         if ($stopped !== null) {
             return $stopped;
         }
@@ -178,8 +188,8 @@ class MatchController extends Controller
             ));
         }
 
-        // タッチの記録を残す（だれの入校証が、いつかざされたか。同じ request_id の再送では行を増やさない）
-        CardRead::recordTouch($card, $student->id, $requestId);
+        // タッチの記録を残す（だれの入校証が、いつ、どのカメラでかざされたか。同じ request_id の再送では行を増やさない）
+        CardRead::recordTouch($card, $student->id, $requestId, $source);
 
         if (! $card->is_active || ! $student->is_active) {
             return CheckinResource::reply(CheckinReply::of(
@@ -197,8 +207,8 @@ class MatchController extends Controller
         // 3. 入校証のみの受付なら、ここで記録する（記録の方法は card）
         //    「記録済みか」の確認より先に置く。同じ request_id の再送は RecordAttendance が
         //    「今回の記録」として返すので、送り直しても返事は「記録しました」のまま
-        if ($mode === CheckinMode::Card->value) {
-            $outcome = $record->handle($student, $slots, AttendanceMethod::Card, $occurred, $requestId ?? (string) Str::uuid());
+        if ($mode === CheckinMode::Card) {
+            $outcome = $record->handle($student, $slots, AttendanceMethod::Card, $occurred, $requestId, $source);
 
             return CheckinResource::reply(CheckinResponse::from($outcome));
         }
@@ -223,15 +233,15 @@ class MatchController extends Controller
     // なりすまし対策・使い捨ての値・照合・照合ログは、先生の受付と同じ MatchFace がする。ここでは「どの授業を記録するか」だけを決める
     public function store(CameraCheckinRequest $request, MatchFace $matchFace, RecordAttendance $record): JsonResponse
     {
-        $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
+        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
         $occurred = $this->checkinTime->resolve($request->capturedAt(), $receivedAt);
         $camera = $this->camera($request);
+        $source = ['camera_id' => $camera->id]; // だれの受付か（照合ログ・出席の記録に残す）
 
         // 0. 受け付けてよいか（照合する前に止める。照合ログを残さないため）
         //    入校証あり → 入校証＋顔認証の受付中だけ ／ 入校証なし → 顔認証のみの受付中だけ
-        $mode = $this->state($request)['mode'];
         $expected = $request->filled('idm') ? CheckinMode::CardFace : CheckinMode::Face;
-        [$stopped, $occurred] = $this->gate($request, $camera, $mode !== $expected->value, $occurred);
+        [$stopped, $occurred] = $this->gate($camera, $camera->checkinMode() !== $expected, $occurred);
         if ($stopped !== null) {
             return $stopped;
         }
@@ -268,7 +278,7 @@ class MatchController extends Controller
             $request->faceSubmission(),
             $cardStudent,
             $cardStudent !== null ? array_values(array_diff($candidates, [$cardStudent->id])) : $candidates,
-            ['camera_id' => $camera->id], // カメラの受付（先生の受付なら teacher_id が入る）
+            $source, // カメラの受付（先生の受付なら teacher_id が入る）
             $occurred,
         );
         // なりすまし・使い回し・入校証の持ち主と不一致（別の生徒の名前は出さない）・候補のだれとも不一致
@@ -290,6 +300,7 @@ class MatchController extends Controller
             $cardStudent !== null ? AttendanceMethod::CardFace : AttendanceMethod::Face,
             $occurred,
             $request->requestId(),
+            $source,
             $match->log?->id,
         );
 
@@ -297,14 +308,15 @@ class MatchController extends Controller
     }
 
     // 照合の準備（lessons() の返事を返したあと。画面が授業の一覧を読み直すたび＝最大60秒ごと）
-    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ）
+    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。全員分が必要なときは、
+    //      ここでは計算せずにジョブ・コマンドにまわす。FaceLookalikes::refreshIfStale(allowFullRebuild: false)）
     //   2. いま受付中の授業と、warmAheadSeconds 秒のうちに受付が始まる授業の候補（受講者とそのそっくりさん）の
     //      特徴量を、メモリ（APCu）に置いておく。最初に受付する生徒も、写真の読み込み・復号を待たない
     //   失敗しても受付は止めない（記録して、次の読み直しでやり直す）
     private function prepareFaces(Camera $camera, CarbonImmutable $now): void
     {
         try {
-            $this->lookalikes->refreshIfStale();
+            $this->lookalikes->refreshIfStale(allowFullRebuild: false);
 
             $warmed = [];
             foreach ([$now, $now->addSeconds($this->warmAheadSeconds)] as $at) {
@@ -428,28 +440,17 @@ class MatchController extends Controller
         return $camera->loadMissing('classroom');
     }
 
-    // 受付の状態（セッションに入れておく。ログアウトすると消えて、ふだんの受付に戻る）
-    //   mode   … 受付の方法（CheckinMode の値：card_face／face／card）
-    //   paused … 一時停止中か
-    /** @return array{mode: string, paused: bool} */
-    private function state(Request $request): array
-    {
-        return [
-            'mode' => CheckinMode::fromSession($request->session()->get('camera_checkin.mode'))->value,
-            'paused' => (bool) $request->session()->get('camera_checkin.paused', false),
-        ];
-    }
-
     // 受け付けてよいか。受け付けないときは返事、受け付けるときは判定に使う時刻（決め直したもの）
-    //   $wrongMode … 画面の受付の方法が、セッションの受付の方法と違う（別のタブで切り替えた、など）
+    //   $wrongMode … 画面の受付の方法が、カメラの行の受付の方法と違う（別のタブ・別の端末で切り替えた、など）
     //   端末の時刻で受付時間の外でも、サーバーに届いた時刻で中なら、届いた時刻で受け付ける（OccurredAt::within()）
     //   端末にためておいた受付（回線が切れていた間の分）は、かざした・写した時点では受付中だったので、
     //   あとから一時停止していても断らない（授業の終わりに一時停止したあとで、まとめて届くことがある）
     //   受付の方法の違いは、ためておいた受付でも断る（入校証のみへのすり替えを防ぐ）。端末は「記録されなかった受付」に残す
+    //   受付の状態（一時停止・受付の方法）は、このリクエストでログインの確認のときに読んだカメラの行の値（Camera::checkinState()）
     /** @return array{0: JsonResponse|null, 1: OccurredAt} */
-    private function gate(Request $request, Camera $camera, bool $wrongMode, OccurredAt $occurred): array
+    private function gate(Camera $camera, bool $wrongMode, OccurredAt $occurred): array
     {
-        if (! $occurred->wasQueued($this->queuedAfterSeconds) && $this->state($request)['paused']) {
+        if (! $occurred->wasQueued($this->queuedAfterSeconds) && $camera->isPaused()) {
             return [CheckinResource::reply(CheckinReply::of(CheckinResult::Paused, '受付を一時停止しています。')), $occurred];
         }
         if ($wrongMode) {

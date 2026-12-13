@@ -15,6 +15,7 @@ use App\Models\Student;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
 use App\Services\Face\FaceVector;
+use App\Support\Like;
 use Closure;
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Eloquent\Builder;
@@ -101,9 +102,9 @@ class FaceSampleController extends Controller
             ->withCount(['faceSamples as usable_count' => $usable]) // 照合に使える写真の枚数（「特徴量」の並び替えに使う）
             // キーワード：名前・フリガナ・学籍番号
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
-                ->where('name', 'like', "%{$q}%")
-                ->orWhere('furigana', 'like', "%{$q}%")
-                ->orWhere('student_number', 'like', "%{$q}%")))
+                ->whereRaw(Like::sql('name'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])))
             ->when($this->hasEnrollmentFilter($filters), fn ($w) => $w->whereHas('enrollments', $this->enrollmentCondition($year, $filters)))
             // 登録品質のうち、写真の枚数だけで決まるもの（未登録 … 今のモデルの写真がない／1枚だけ）
             ->when($quality === 'none', fn ($w) => $w->whereDoesntHave('faceSamples', $usable))
@@ -305,9 +306,9 @@ class FaceSampleController extends Controller
             ->with(['teacher', 'camera.classroom', 'student.faceSamples' => $faces, 'secondStudent.faceSamples' => $faces])
             // キーワード：①か②の名前・フリガナ・学籍番号
             ->when($q !== '', fn ($w) => $eitherStudent($w, fn ($s) => $s->where(fn ($s) => $s
-                ->where('name', 'like', "%{$q}%")
-                ->orWhere('furigana', 'like', "%{$q}%")
-                ->orWhere('student_number', 'like', "%{$q}%"))))
+                ->whereRaw(Like::sql('name'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)]))))
             // 学科・学年・クラス：①か②の、その年度の在籍で絞り込む
             ->when($this->hasEnrollmentFilter($filters), fn ($w) => $eitherStudent($w, fn ($s) => $s
                 ->whereHas('enrollments', $this->enrollmentCondition($year, $filters))))

@@ -15,6 +15,7 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Services\WeekTimetable;
+use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -89,10 +90,10 @@ class SchoolClassController extends Controller
 
         // キーワードが、クラス名・受け持ちの教師の名前のどちらかに含まれるクラス
         foreach ($keywords as $keyword) {
-            $like = "%{$keyword}%";
+            $like = Like::contains($keyword); // 入力の % と _ は、その文字として探す
             $query->where(fn ($w) => $w
-                ->where('name', 'like', $like)
-                ->orWhereHas('teachers', fn ($t) => $t->where('name', 'like', $like)));
+                ->whereRaw(Like::sql('name'), [$like])
+                ->orWhereHas('teachers', fn ($t) => $t->whereRaw(Like::sql('name'), [$like])));
         }
 
         // 並び替え（何も指定がなければクラス名の順）

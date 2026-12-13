@@ -28,6 +28,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $client_captured_at 端末が送ってきた時刻そのもの（使わなかったときも残す）
  * @property bool $needs_review 先生の確認が必要か（回線が切れていて、あとから届いた打刻など）
  * @property string|null $request_id 端末が送る冪等キー（同じ受付の再送を見分ける）
+ * @property int|null $camera_id 教室のカメラで記録した（先生の受付の画面・手動の記録なら null）
+ * @property int|null $recorded_by_teacher_id 先生の受付の画面で記録した（カメラ・手動の記録なら null。手動の記録の先生は teacher_id）
  */
 class Attendance extends Model
 {
@@ -46,6 +48,8 @@ class Attendance extends Model
         'client_captured_at',
         'needs_review',
         'request_id',
+        'camera_id',
+        'recorded_by_teacher_id',
     ];
 
     /** @return array<string, string> */
@@ -79,6 +83,20 @@ class Attendance extends Model
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
+    }
+
+    // 記録した教室のカメラ（先生の受付の画面・手動の記録は null）
+    /** @return BelongsTo<Camera, $this> */
+    public function camera(): BelongsTo
+    {
+        return $this->belongsTo(Camera::class);
+    }
+
+    // 受付の画面で記録した先生（カメラ・手動の記録は null。手動で登録・変更した先生は teacher()）
+    /** @return BelongsTo<Teacher, $this> */
+    public function recordedByTeacher(): BelongsTo
+    {
+        return $this->belongsTo(Teacher::class, 'recorded_by_teacher_id');
     }
 
     // 顔認証の照合ログ（手動・入校証のみの記録は null）

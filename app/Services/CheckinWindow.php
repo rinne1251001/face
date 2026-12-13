@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\AttendanceStatus;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
-use Illuminate\Support\Carbon;
+use Illuminate\Container\Container;
 
-// ある日・ある時限の、顔認証の受付時間と、出席・遅刻の判定（時刻は config/school.php）
+// ある日・ある時限の、顔認証の受付時間と、出席・遅刻の判定（時刻は config/school.php。SchoolPeriods）
 //   授業開始の30分前 〜 開始時刻   … 出席（例：1限なら 8:30 〜 9:00）
 //   開始時刻を過ぎてから 〜 終了時刻 … 遅刻（例：9:01 〜 9:50）
 //   それより前・後                 … 受け付けない
@@ -16,28 +17,31 @@ use Illuminate\Support\Carbon;
 // 顔認証をしなかった生徒は、受付が終わった（hasClosed）時点で欠席として扱う
 // 公欠と、受付時間の外の出欠は、教師が出席一覧から手動で登録する
 //
+// 時刻は CarbonImmutable で持つ（readonly でも、Carbon（変更できる日時）だと ->addMinute() で中身が書き換わり、
+// 同じ受付時間を使うほかの判定まで変わってしまうため）
+//
 // 使い方：$window = CheckinWindow::for(today(), 1); $window->statusAt(now()); // AttendanceStatus::Present / Late / null
+//   時限の時刻（SchoolPeriods）を渡さなければ、コンテナから取る（テストでは渡すか、コンテナに結びつけ直す）
 final class CheckinWindow
 {
     private function __construct(
-        public readonly Carbon $opensAt,  // 受付開始（この分から出席）
-        public readonly Carbon $startsAt, // 授業開始（この分までは出席、次の分から遅刻）
-        public readonly Carbon $closesAt, // 授業終了（この分まで遅刻として受け付ける）
+        public readonly CarbonImmutable $opensAt,  // 受付開始（この分から出席）
+        public readonly CarbonImmutable $startsAt, // 授業開始（この分までは出席、次の分から遅刻）
+        public readonly CarbonImmutable $closesAt, // 授業終了（この分まで遅刻として受け付ける）
     ) {}
 
-    public static function for(CarbonInterface $date, int $period): self
+    public static function for(CarbonInterface $date, int $period, ?SchoolPeriods $periods = null): self
     {
-        $times = config("school.periods.{$period}");
-        if (! is_array($times) || ! is_string($times['start'] ?? null) || ! is_string($times['end'] ?? null)) {
-            throw new \LogicException("{$period}限の時刻が config/school.php にありません。");
-        }
+        $periods ??= Container::getInstance()->make(SchoolPeriods::class);
+        $times = $periods->times($period);
+        $day = $date->toDateString();
 
-        $startsAt = Carbon::parse($date->toDateString().' '.$times['start']);
+        $startsAt = CarbonImmutable::parse("{$day} {$times['start']}");
 
         return new self(
-            $startsAt->copy()->subMinutes(config()->integer('school.checkin.opens_before', 30)),
+            $startsAt->subMinutes($periods->opensBeforeMinutes),
             $startsAt,
-            Carbon::parse($date->toDateString().' '.$times['end']),
+            CarbonImmutable::parse("{$day} {$times['end']}"),
         );
     }
 
@@ -76,12 +80,12 @@ final class CheckinWindow
     public function label(): string
     {
         return $this->opensAt->format('G:i').'〜'.$this->startsAt->format('G:i').' は出席、'
-            .$this->startsAt->copy()->addMinute()->format('G:i').'〜'.$this->closesAt->format('G:i').' は遅刻';
+            .$this->startsAt->addMinute()->format('G:i').'〜'.$this->closesAt->format('G:i').' は遅刻';
     }
 
     // 秒を切り捨てた時刻（元の時刻は変えない）
-    private function minute(CarbonInterface $time): Carbon
+    private function minute(CarbonInterface $time): CarbonImmutable
     {
-        return Carbon::instance($time)->copy()->startOfMinute();
+        return CarbonImmutable::instance($time)->startOfMinute();
     }
 }

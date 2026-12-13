@@ -31,7 +31,13 @@ return new class extends Migration
             $table->foreignId('match_log_id')->nullable()->constrained()->nullOnDelete();
             // 端末が送る冪等キー（同じ受付の再送を見分ける）。1回の受付で複数の授業を記録することがあるので一意にはしない
             $table->uuid('request_id')->nullable();
-            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
+            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete(); // 手動で登録・変更した先生
+            // どの端末で記録したか（監査のため。入校証のみの受付には照合ログがないので、ここに残す）
+            //   camera_id              … 教室のカメラで記録した（先生の端末・手動の記録なら null）
+            //   recorded_by_teacher_id … 先生の受付の画面で記録した（カメラ・手動の記録なら null）
+            //   カメラ・先生を削除しても、記録は残す（null に戻す）
+            $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
+            $table->foreignId('recorded_by_teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
             $table->timestamps();
 
             // 二重登録の防止（クラス別の一覧のように「生徒」から探すときもこれが使われる）

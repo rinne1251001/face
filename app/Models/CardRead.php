@@ -16,6 +16,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $student_card_id
  * @property int|null $student_id
  * @property string|null $request_id 端末が送る冪等キー（同じタッチの再送で行を増やさない。管理者のタッチは null）
+ * @property int|null $camera_id 教室のカメラでタッチした（先生の受付の画面・管理者のタッチなら null）
+ * @property int|null $recorded_by_teacher_id 先生の受付の画面でタッチした（カメラ・管理者のタッチなら null）
  */
 class CardRead extends Model
 {
@@ -23,7 +25,7 @@ class CardRead extends Model
 
     public const UPDATED_AT = null; // タッチした時刻（created_at）だけ使う
 
-    protected $fillable = ['student_card_id', 'student_id', 'request_id'];
+    protected $fillable = ['student_card_id', 'student_id', 'request_id', 'camera_id', 'recorded_by_teacher_id'];
 
     // タッチしたカード
     /** @return BelongsTo<StudentCard, $this> */
@@ -49,16 +51,36 @@ class CardRead extends Model
         return $card->reads()->create(['student_id' => $card->student_id]);
     }
 
-    // 受付の画面のタッチを記録する（同じ request_id の再送なら、先に記録した行を返す）
-    public static function recordTouch(StudentCard $card, int $studentId, ?string $requestId): self
+    // タッチした教室のカメラ（先生の受付の画面・管理者のタッチなら null）
+    /** @return BelongsTo<Camera, $this> */
+    public function camera(): BelongsTo
     {
-        if ($requestId === null) {
-            return $card->reads()->create(['student_id' => $studentId]);
-        }
+        return $this->belongsTo(Camera::class);
+    }
 
+    // 先生の受付の画面でタッチしたときの、その先生（カメラ・管理者のタッチなら null）
+    /** @return BelongsTo<Teacher, $this> */
+    public function recordedByTeacher(): BelongsTo
+    {
+        return $this->belongsTo(Teacher::class, 'recorded_by_teacher_id');
+    }
+
+    /**
+     * 受付の画面のタッチを記録する（同じ request_id の再送なら、先に記録した行を返す）
+     *   request_id は受付の画面から必ず送られてくる（ReadsCheckinMeta・Camera\MatchController::card() で必須にしている）
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $source  タッチした端末（教室のカメラ、または先生の受付の画面）
+     */
+    public static function recordTouch(StudentCard $card, int $studentId, string $requestId, array $source): self
+    {
         return self::query()->createOrFirst(
             ['request_id' => $requestId],
-            ['student_card_id' => $card->id, 'student_id' => $studentId],
+            [
+                'student_card_id' => $card->id,
+                'student_id' => $studentId,
+                'camera_id' => $source['camera_id'] ?? null,
+                'recorded_by_teacher_id' => $source['teacher_id'] ?? null,
+            ],
         );
     }
 

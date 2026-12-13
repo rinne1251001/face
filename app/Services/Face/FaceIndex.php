@@ -23,32 +23,26 @@ use Illuminate\Database\Eloquent\Builder;
  *   受講者80人・1人5枚なら、内積は約400回から約105回に減る（写真をほどく unpack の回数も同じだけ減る）
  *   上位に絞った中で1位と2位の差（margin）を見る。2位以下にいる人は、平均ベクトルの段階で十分に遠い
  *
- * 候補の特徴量（平均ベクトルと写真）は、復号したものを「版番号＋候補の顔ぶれ」ごとにメモリに置いて使い回す
+ * 候補の特徴量（平均ベクトルと写真）は、復号したものを「版番号＋候補の顔ぶれ」ごとにメモリに置いて使い回す（FaceMemory）
  *   1. このプロセスのメモリ（Octane・キューのワーカーのように、リクエストをまたいで動き続けるとき）
  *   2. APCu（PHP-FPM のワーカーどうしで共有。復号済みの値を置くので、ディスクには書かれない）
+ *   置き場所は FaceMemory（コンテナの singleton）。以前の static プロパティと違い、テストのたびに空になる
  *   写真の追加・削除や、生徒の有効・停止が変わると版が上がるので、古い写真や停止した生徒は使われない。
  *   受講者の入れ替えは顔ぶれが変わるので、別のキーになる。
  *   授業が始まる前に warmCandidates() で用意しておけば、最初の生徒も待たされない（教室のカメラの授業の一覧の読み直し）
  *
  * 全校の平均ベクトル（identify()・そっくりさんの紐づけ FaceLookalikes が使う）の置き場所
- *   上の 1・2 と、3. キャッシュ（暗号化してから置く。storage/framework/cache に平文の特徴量を残さない）
+ *   上の 1・2 と、3. キャッシュ（生体データ用の鍵で暗号化してから置く。FaceDataEncrypter。storage/framework/cache に平文の特徴量を残さない）
  *   どれもキーに版番号（FaceIndexVersion）が入るので、古い索引は使われない。
  *   版が上がったら、RebuildFaceIndex（ジョブ）が先に作り直しておく。
  */
 final class FaceIndex
 {
-    /** @var array<string, array<int, string>> このプロセスのメモリに置いた全校の平均ベクトル（いちばん新しい版の1つだけ） */
-    private static array $local = [];
-
-    /** @var array<string, array{centroids: array<int, string>, samples: array<int, list<string>>}> このプロセスのメモリに置いた候補の特徴量（新しいものから CANDIDATE_SLOTS 組まで） */
-    private static array $localCandidates = [];
-
-    private const CANDIDATE_SLOTS = 8;
-
     public function __construct(
         private readonly CacheRepository $cache, // 全校の索引の置き場所（キーに版番号が入るので、サーバーごとでもよい）
-        private readonly Encrypter $encrypter,   // 全校の平均ベクトルは、暗号化してからキャッシュに置く（DB の特徴量と同じく、平文でディスクに置かない）
+        private readonly Encrypter $encrypter,   // 全校の平均ベクトルは、暗号化してからキャッシュに置く（生体データ用の鍵。FaceDataEncrypter）
         private readonly FaceIndexVersion $version,
+        private readonly FaceMemory $memory,     // 復号済みの平均ベクトルと候補の特徴量の置き場所（プロセスのメモリ・APCu）
         private readonly string $modelVersion,
         private readonly float $threshold,
         private readonly float $margin,
@@ -56,7 +50,6 @@ final class FaceIndex
         private readonly int $displayCandidates = 3,  // identify() が返す候補の数（照合テストの画面に出す）
         private readonly int $buildLockSeconds = 60,  // 全校の索引の作り直しにかかる時間の上限（これを過ぎるとロックが外れる）
         private readonly int $buildWaitSeconds = 15,  // 最初の1回だけ、でき上がりを待つ時間
-        private readonly string $memory = 'auto',     // auto / apcu / process / none（config/face.php の index.memory）
         private readonly int $memoryTtlSeconds = 3600,
         private readonly int $rosterMemoryTtlSeconds = 1800, // 候補の特徴量を APCu に置く秒数
         private readonly int $rosterMemoryMaxSamples = 2000, // これより写真の多い顔ぶれは、メモリに置かない
@@ -143,7 +136,7 @@ final class FaceIndex
      */
     public function warmCandidates(array $candidateIds): void
     {
-        if ($candidateIds !== [] && ($this->usesApcu() || $this->memory === 'process')) {
+        if ($candidateIds !== [] && $this->memory->keepsAcrossRequests()) {
             $this->candidateSet($candidateIds);
         }
     }
@@ -160,7 +153,7 @@ final class FaceIndex
         $key = $this->centroidKey($current);
         $latestKey = "face_centroids_enc:{$this->modelVersion}:latest";
 
-        $found = $this->fromMemory($key) ?? $this->decrypt($this->cache->get($key));
+        $found = $this->memory->centroids($key) ?? $this->decrypt($this->cache->get($key));
         if ($found !== null) {
             return $this->toMemory($key, $found);
         }
@@ -314,7 +307,7 @@ final class FaceIndex
     private function candidateSet(array $studentIds): array
     {
         $ids = array_values(array_unique($studentIds));
-        $useMemory = $this->usesProcessMemory() || $this->usesApcu();
+        $useMemory = $this->memory->usesProcessMemory() || $this->memory->usesApcu();
 
         $key = null;
         if ($useMemory) {
@@ -322,16 +315,9 @@ final class FaceIndex
             sort($sorted);
             $key = "face_candidates:{$this->modelVersion}:v{$this->version->current()}:".hash('sha256', implode(',', $sorted));
 
-            if ($this->usesProcessMemory() && isset(self::$localCandidates[$key])) {
-                return self::$localCandidates[$key];
-            }
-            if ($this->usesApcu()) {
-                $success = false;
-                $value = apcu_fetch($key, $success);
-                if ($success && is_array($value) && isset($value['centroids'], $value['samples'])) {
-                    /** @var array{centroids: array<int, string>, samples: array<int, list<string>>} $value */
-                    return $value;
-                }
+            $found = $this->memory->candidates($key);
+            if ($found !== null) {
+                return $found;
             }
         }
 
@@ -341,13 +327,7 @@ final class FaceIndex
         if ($key === null || array_sum(array_map('count', $samples)) > $this->rosterMemoryMaxSamples) {
             return $set;
         }
-        if ($this->usesProcessMemory()) {
-            // 新しい顔ぶれを先頭に入れ、CANDIDATE_SLOTS 組を超えた古いものは手放す
-            self::$localCandidates = array_slice([$key => $set] + self::$localCandidates, 0, self::CANDIDATE_SLOTS, true);
-        }
-        if ($this->usesApcu()) {
-            apcu_store($key, $set, $this->rosterMemoryTtlSeconds); // 入りきらないときは置かれないだけ
-        }
+        $this->memory->putCandidates($key, $set, $this->rosterMemoryTtlSeconds);
 
         return $set;
     }
@@ -393,7 +373,7 @@ final class FaceIndex
         $key = $this->centroidKey($this->version->current());
         $latestKey = "face_centroids_enc:{$this->modelVersion}:latest";
 
-        $inMemory = $this->fromMemory($key);
+        $inMemory = $this->memory->centroids($key);
         if ($inMemory !== null) {
             return $inMemory;
         }
@@ -451,56 +431,16 @@ final class FaceIndex
     }
 
     /**
-     * プロセスのメモリか APCu に置いた全校の平均ベクトル（なければ null）
+     * 全校の平均ベクトルを、プロセスのメモリか APCu に置いて、そのまま返す（FaceMemory）
      *
-     * @return array<int, string>|null
-     */
-    private function fromMemory(string $key): ?array
-    {
-        if ($this->usesProcessMemory() && isset(self::$local[$key])) {
-            return self::$local[$key];
-        }
-        if ($this->usesApcu()) {
-            $success = false;
-            $value = apcu_fetch($key, $success);
-            if ($success && is_array($value)) {
-                /** @var array<int, string> $value */
-                if ($this->usesProcessMemory()) {
-                    self::$local = [$key => $value];
-                }
-
-                return $value;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * @param array<int, string> $centroids
      * @return array<int, string>
      */
     private function toMemory(string $key, array $centroids): array
     {
-        if ($this->usesProcessMemory()) {
-            self::$local = [$key => $centroids]; // いちばん新しい版だけを持つ（古い版の分のメモリは手放す）
-        }
-        if ($this->usesApcu()) {
-            apcu_store($key, $centroids, $this->memoryTtlSeconds); // 入りきらないときは置かれないだけ
-        }
+        $this->memory->putCentroids($key, $centroids, $this->memoryTtlSeconds);
 
         return $centroids;
-    }
-
-    private function usesApcu(): bool
-    {
-        return in_array($this->memory, ['auto', 'apcu'], true)
-            && function_exists('apcu_enabled') && apcu_enabled();
-    }
-
-    private function usesProcessMemory(): bool
-    {
-        return $this->memory === 'process' || ($this->memory === 'auto' && ! $this->usesApcu());
     }
 
     /**

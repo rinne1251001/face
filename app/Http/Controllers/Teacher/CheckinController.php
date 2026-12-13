@@ -49,6 +49,7 @@ use Throwable;
 // なりすまし対策・使い捨ての値・照合・照合ログは、カメラの受付と共通の MatchFace（App\Actions\Checkin）
 //   照合の相手は、この授業の受講者と、そのそっくりさん（FaceLookalikes）だけ。全校では探さない
 // 今日の時限とクラスは SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まない）
+// request_id は必須（ReadsCheckinMeta）。記録した出席・タッチの記録には、受付をした先生（recorded_by_teacher_id）も残す（監査のため）
 class CheckinController extends Controller
 {
     public function __construct(
@@ -98,7 +99,7 @@ class CheckinController extends Controller
 
         return response()->json([
             'enabled' => $issuer->enabled(),
-            'challenges' => $issuer->issue(['teacher_id' => $teacher->id], CarbonImmutable::now()),
+            'challenges' => $issuer->issue(['teacher_id' => $teacher->id], $this->checkinTime->now()),
         ]);
     }
 
@@ -106,7 +107,12 @@ class CheckinController extends Controller
     // 入校証のみの受付（card_only が true）のときは、顔認証をしないで、ここで出席を記録する
     public function card(TeacherCardRequest $request, Subject $subject, RecordAttendance $record): JsonResponse
     {
-        $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
+        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
+
+        /** @var Teacher $teacher ルートの auth:teacher と ->can() で確かめ済み */
+        $teacher = $request->user('teacher');
+        $source = ['teacher_id' => $teacher->id]; // 記録した端末（出席・タッチの記録に残す）
+
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
 
         // 0. 受付時間か（受付時間の外は、顔認証に進ませない。入校証のみのときも記録しない）
@@ -130,8 +136,8 @@ class CheckinController extends Controller
             ));
         }
 
-        // タッチの記録を残す（だれの入校証が、いつかざされたか。同じ request_id の再送では行を増やさない）
-        CardRead::recordTouch($card, $student->id, $request->filled('request_id') ? $request->requestId() : null);
+        // タッチの記録を残す（だれの入校証が、いつ、どの先生の受付でかざされたか。同じ request_id の再送では行を増やさない）
+        CardRead::recordTouch($card, $student->id, $request->requestId(), $source);
 
         if (! $card->is_active || ! $student->is_active) {
             return CheckinResource::reply(CheckinReply::of(
@@ -149,7 +155,7 @@ class CheckinController extends Controller
         // 3. 入校証のみの受付なら、顔認証をしないで、ここで記録する（記録の方法は card）
         //    「記録済みか」の確認より先に置く。同じ request_id の再送は「記録しました」のまま返る
         if ($request->cardOnly()) {
-            $outcome = $record->handle($student, [$slot], AttendanceMethod::Card, $occurred, $request->requestId());
+            $outcome = $record->handle($student, [$slot], AttendanceMethod::Card, $occurred, $request->requestId(), $source);
 
             return CheckinResource::reply(CheckinResponse::from($outcome)->with([
                 'recorded_count' => $this->recordedCount($subject, $slot->period, $occurred->at),
@@ -181,10 +187,11 @@ class CheckinController extends Controller
     // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
     public function store(TeacherCheckinRequest $request, Subject $subject, MatchFace $matchFace, RecordAttendance $record): JsonResponse
     {
-        $receivedAt = CarbonImmutable::now(); // このリクエストの「今」は1回だけ取る
+        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
 
         /** @var Teacher $teacher ルートの auth:teacher と ->can() で確かめ済み */
         $teacher = $request->user('teacher');
+        $source = ['teacher_id' => $teacher->id]; // だれの受付か（照合ログ・出席の記録に残す）
 
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
 
@@ -222,7 +229,7 @@ class CheckinController extends Controller
             $request->faceSubmission(),
             $cardStudent,
             $cardStudent !== null ? array_values(array_diff($candidates, [$cardStudent->id])) : $candidates,
-            ['teacher_id' => $teacher->id],
+            $source,
             $occurred,
         );
         if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
@@ -245,6 +252,7 @@ class CheckinController extends Controller
             $cardStudent !== null ? AttendanceMethod::CardFace : AttendanceMethod::Face,
             $occurred,
             $request->requestId(),
+            $source,
             $match->log?->id,
         );
 
@@ -270,14 +278,15 @@ class CheckinController extends Controller
     }
 
     // 照合の準備（challenges() の返事を返したあと）
-    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ）
+    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。全員分が必要なときは、
+    //      ここでは計算せずにジョブ・コマンドにまわす。FaceLookalikes::refreshIfStale(allowFullRebuild: false)）
     //   2. この授業の候補（受講者とそのそっくりさん）の特徴量を、メモリ（APCu）に置いておく
     //   失敗しても受付は止めない（記録して、次に呼ばれたときにやり直す）
     private function prepareFaces(Subject $subject, FaceIndex $faceIndex): void
     {
         try {
-            $this->lookalikes->refreshIfStale();
-            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject, CarbonImmutable::now())));
+            $this->lookalikes->refreshIfStale(allowFullRebuild: false);
+            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject, $this->checkinTime->now())));
         } catch (Throwable $e) {
             report($e);
         }

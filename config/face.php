@@ -67,6 +67,9 @@ return [
         //   lazy           … 前もって作らない。そっくりさんの紐づけは、教室のカメラが授業の一覧を読み直すときや、
         //                    先生が受付の画面を開いたときに計算し直す。全校の索引は、照合テストの画面で使うときに作る
         //   どれでも、作り直すのは全校の索引（平均ベクトル）と、そっくりさんの紐づけ（写真が変わった生徒の分だけ）
+        //   受付の通信のあと（授業の一覧の読み直し・受付の画面）では、そっくりさんの紐づけの全員分は計算しない。
+        //   全員分が必要なとき（キャッシュを消した直後など）は、queue ならジョブ、それ以外は faces:lookalikes --if-stale
+        //   （routes/console.php の10分ごと）で計算する
         'rebuild' => env('FACE_INDEX_REBUILD', 'after_response'),
     ],
 
@@ -80,6 +83,18 @@ return [
         'similarity' => (float) env('FACE_REPLAY_SIMILARITY', 0.995), // これより近ければ使い回しとみなす
         'window_days' => 30,   // 何日前までの送信と比べるか（これより古い記録は 1日1回消す。config/school.php の retention.prune）
         'max_compare' => 20,   // 1人あたり、新しい順に何件まで復号して比べるか（同じ値の送り直しは、件数にかかわらず HMAC で見つける）
+    ],
+
+    // 生体データ専用の暗号化の鍵（App\Services\Face\FaceDataEncrypter）
+    //   顔の特徴量・顔写真・照合の索引とそっくりさんの紐づけの控えを、APP_KEY（セッション・クッキーの鍵）とは別の鍵で暗号化する
+    //   key             … 今の鍵（php artisan faces:key で作る。APP_KEY と同じ base64:… の形）。空なら APP_KEY を使う（開発環境）
+    //   previous_keys   … 前の鍵（カンマ区切り）。読むときだけ使う。鍵を替えたら faces:reencrypt で暗号化し直し、終わったら空にする
+    //   accept_app_key  … key を入れたあとも、APP_KEY（と APP_PREVIOUS_KEYS）で暗号化したものを読むか
+    //                     （APP_KEY から移るとき。faces:reencrypt が終わったら false にする）
+    'encryption' => [
+        'key' => env('FACE_DATA_KEY', ''),
+        'previous_keys' => array_values(array_filter(array_map('trim', explode(',', (string) env('FACE_PREVIOUS_DATA_KEYS', ''))))),
+        'accept_app_key' => (bool) env('FACE_ACCEPT_APP_KEY', true),
     ],
 
     // 顔写真の保存（App\Services\Face\FaceImageStore）

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
+use App\Support\Like;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -86,10 +87,10 @@ class CardMatchController extends Controller
             ->withExists(['cards as has_card' => fn ($card) => $card->where('is_active', true)])
             ->where('is_active', true) // 卒業・退学などで停止中の生徒は選べない
             ->where(fn ($query) => $query
-                ->where('name', 'like', "%{$keyword}%")
-                ->orWhere('furigana', 'like', "%{$hiragana}%")
-                ->orWhere('furigana', 'like', "%{$katakana}%")
-                ->orWhere('student_number', 'like', "{$keyword}%"))
+                ->whereRaw(Like::sql('name'), [Like::contains($keyword)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($hiragana)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($katakana)])
+                ->orWhereRaw(Like::sql('student_number'), [Like::startsWith($keyword)]))
             ->orderBy('student_number')
             ->limit(20)
             ->get();

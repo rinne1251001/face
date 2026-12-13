@@ -29,6 +29,9 @@ return [
         //   max_delayed_seconds     … max_client_lag_seconds を超えて届いた送信（回線が切れていて、端末にためておいた分）を、
         //                             何秒前の分まで受け付けるか。受け付けた記録は time_source=client_delayed・needs_review=true になる
         //                             （同じ日の分だけ。日付をまたいだ送信は、サーバーに届いた時刻で判定する）
+        //                             同じ request_id の顔認証の再送を受け付ける期間にも使う（最初の送信から。App\Actions\Checkin\MatchFace）
+        //   端末の時刻（max_client_lag_seconds 以内）で判定して、サーバーに届いた時刻で判定すると出席・遅刻が変わる境目の打刻は、
+        //   needs_review=true にする（App\Services\Checkin\OccurredAt::needsReviewFor()）
         'max_client_lag_seconds' => 120,
         'max_client_lead_seconds' => 5,
         'max_delayed_seconds' => 6 * 3600,
@@ -113,25 +116,41 @@ return [
     ],
 
     // 回数制限：1分あたりの回数（App\Providers\AppServiceProvider の RateLimiter::for() で使う）
+    //   *_queued … 端末にためておいた受付の送り直し（X-Checkin-Queued: 1 が付いた送信）。受付の場の送信とは別に数える
+    //              （回線が戻った直後に、たまった分の送り直しで、受付の場の回数を使い切らないように）
     'rate_limits' => [
-        'login' => 5,            // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
-        'password' => 5,         // パスワード変更：教師ごと
-        'checkin' => 120,        // 先生の受付：教師ごと
-        'camera_checkin' => 120, // 教室のカメラの受付：カメラごと
-        'face_match' => 60,      // 照合テスト：管理者ごと
-        'card_match' => 120,     // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
+        'login' => 5,                   // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
+        'password' => 5,                // パスワード変更：教師ごと
+        'checkin' => 120,               // 先生の受付：教師ごと
+        'checkin_queued' => 120,        // 先生の受付の、端末にためておいた分の送り直し：教師ごと
+        'camera_checkin' => 120,        // 教室のカメラの受付：カメラごと
+        'camera_checkin_queued' => 120, // 教室のカメラの受付の、端末にためておいた分の送り直し：カメラごと
+        'camera_lessons' => 60,         // 教室のカメラの「いまの授業」の読み直し：カメラごと（ふだんは1分に1回ほど）
+        'face_match' => 60,             // 照合テスト：管理者ごと
+        'card_match' => 120,            // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
     ],
 
     // パスワードの間違い（ログインIDごと。App\Services\Auth\LoginAttempts）
     //   どのパソコン・どの接続元から試しても、合わせて max 回を超えたら、decay_seconds 秒たつまで受け付けない
     //   （ほかの人がわざと間違えて止めることもできるので、回数は少なすぎないようにする）
-    //   teacher … 教師のログイン画面と、カメラの画面のパスワード確認（先生のログインIDで入れたとき）
+    //   teacher … 教師のログイン画面
     //   admin   … 管理者のログイン画面（すべての顔写真を見られるので、止める時間を長くする）
-    //   camera  … カメラのログイン画面と、カメラの画面のパスワード確認（カメラのパスワードで入れたとき）
+    //   camera  … カメラのログイン画面
+    //   kiosk   … 教室のカメラの画面のパスワード確認（先生のログインID・カメラのパスワードのどちらも。App\Services\CameraUnlock）
+    //             教室の端末は生徒も触れるので、ログイン画面とは別に数える（ここでわざと間違えても、先生やカメラのログインは止まらない）
+    //             ログイン画面で止まっているログインIDは、教室の端末でも受け付けない
     'password_attempts' => [
         'teacher' => ['max' => 10, 'decay_seconds' => 15 * 60],
         'admin' => ['max' => 10, 'decay_seconds' => 30 * 60],
         'camera' => ['max' => 10, 'decay_seconds' => 15 * 60],
+        'kiosk' => ['max' => 10, 'decay_seconds' => 15 * 60],
+    ],
+
+    // 教室のカメラの画面のパスワード確認：カメラごと・IP アドレスごとの間違い（App\Services\CameraUnlock）
+    //   decay_seconds 秒の間に max_attempts 回まで（合っていたら数え直す）
+    'camera_unlock' => [
+        'max_attempts' => 5,
+        'decay_seconds' => 60,
     ],
 
     // 管理者の画面（ログイン画面を含む）を開ける接続元（App\Http\Middleware\RestrictAdminIps）

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Teacher;
 
+use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
@@ -52,7 +53,7 @@ class DashboardController extends Controller
         $presentCounts = Attendance::query()
             ->where('date', $today->toDateString())
             ->whereIn('subject_id', $todaySubjectIds)
-            ->whereIn('status', ['present', 'late'])
+            ->whereIn('status', [AttendanceStatus::Present->value, AttendanceStatus::Late->value])
             ->selectRaw('subject_id, period, count(*) as total')
             ->groupBy('subject_id', 'period')
             ->toBase() // 集計した行は Attendance のモデルではないので、素の行（stdClass）として受け取る
