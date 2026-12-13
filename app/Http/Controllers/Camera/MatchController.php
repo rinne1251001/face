@@ -18,6 +18,7 @@ use App\Models\Camera;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\CameraUnlock;
 use App\Services\Checkin\ChallengeIssuer;
@@ -34,6 +35,7 @@ use App\Services\Face\FaceIndex;
 use App\Services\Face\FaceLookalikes;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -328,6 +330,7 @@ class MatchController extends Controller
     // この教室で $at に受付時間の授業（ClassroomLessonCache）と、それをこの教室で受ける生徒
     //   受講しているか・その授業の年度のクラスを、SQL 1回で調べる
     //   そのクラスがこの教室でその時限を受けるクラスなら、この教室の受講者（クラス未定の生徒は unassigned_here で決める）
+    //   その日に休学中・退学済みの生徒は入れない（入校証をかざしても「受講者ではありません」になる）
     //   ClassroomLessonCache::attendsHere()
     //   $studentId を渡すと、その生徒の分だけを調べる（入校証がかざされたとき）
     /**
@@ -351,13 +354,18 @@ class MatchController extends Controller
             $bySubject[$lesson['subject_id']][] = $i;
         }
 
-        // 受講生と、その授業の年度のクラス（クラス未定なら null）
+        // 受講生と、その授業の年度のクラス（クラス未定なら null）。その日に休学中・退学済みの生徒は入れない（StudentLeave）
+        $day = $today->toDateString();
         $query = DB::table('student_subject')
             ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
             ->leftJoin('enrollments', static fn (JoinClause $join): JoinClause => $join
                 ->on('enrollments.student_id', '=', 'student_subject.student_id')
                 ->on('enrollments.academic_year_id', '=', 'subjects.academic_year_id'))
             ->whereIn('student_subject.subject_id', array_keys($bySubject))
+            ->whereNotExists(static fn (QueryBuilder $leave): QueryBuilder => StudentLeave::whereCovers(
+                $leave->selectRaw('1')->from('student_leaves')->whereColumn('student_leaves.student_id', 'student_subject.student_id'),
+                $day,
+            ))
             ->select(['student_subject.student_id', 'student_subject.subject_id', 'enrollments.school_class_id']);
         if ($studentId !== null) {
             $query->where('student_subject.student_id', $studentId);

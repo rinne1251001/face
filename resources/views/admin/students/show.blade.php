@@ -71,6 +71,17 @@
                         <th>出席番号</th>
                         <td>{{ $enrollment?->attend_number ? $enrollment->attend_number . '番' : '未定' }}</td>
                     </tr>
+                    {{-- 休学・退学（年度の途中）。登録・取り消しは編集画面の下から --}}
+                    <tr>
+                        <th>休学・退学</th>
+                        <td>
+                            @forelse ($student->leaves as $leave)
+                                {{ $leave->typeLabel() }}：{{ $leave->periodLabel() }}@if ($leave->note)（{{ $leave->note }}）@endif<br>
+                            @empty
+                                なし
+                            @endforelse
+                        </td>
+                    </tr>
                 </table>
             </div>
 

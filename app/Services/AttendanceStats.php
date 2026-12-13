@@ -8,6 +8,7 @@ use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\JoinClause;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\DB;
 //     ただし、受付がまだ終わっていないコマ（今日のこれからの授業）は、記録がある生徒だけを数える
 //     （受付の時間は CheckinWindow。顔認証の受付では、来た生徒の分しか記録が作られないため）
 //     受けるはずの生徒 ＝ 授業の受講生（クラスの授業変更で、そのコマを受けないクラスの生徒は除く。クラス未定の生徒は含める）
+//                        その日に休学中・退学済みの生徒も除く（StudentLeave。記録があれば、その記録は数える）
 //   ・出席率 ＝（出席 ＋ 遅刻）÷（コマ数 − 公欠）。公欠は、出席にも欠席にも数えない
 //
 // メモリを使いすぎないように（年度の後半ほど記録が増えるので）
@@ -124,6 +126,8 @@ class AttendanceStats
         // 受講生と、そのクラス（この授業の年度の在籍）。classIdsOn() もこれを使う（受講生と在籍のモデルは読み込まない）
         $classOf = $this->studentClasses($subject);
         $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
+        // 受講生の休学・退学の期間（1年分をまとめて読む。生徒ID => [[初日, 最終日], ...]）
+        $away = StudentLeave::periodsFor(array_keys($classOf), $year->start_date, $to);
 
         $today = today()->toDateString();
         $now = now();
@@ -132,14 +136,14 @@ class AttendanceStats
         $lessons = 0;
 
         // 1コマ分の記録（生徒ID => 状態）を数える。受付が終わったコマなら、記録がない受講生を欠席に数える
-        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessons, $subject, $classOf, $today, $now): void {
+        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessons, $subject, $classOf, $away, $today, $now): void {
             $date = Carbon::parse($day);
             $month = $date->format('Y-m');
             $weekday = $date->dayOfWeekIso;
             $todayDate = $day === $today ? $day : null;
 
             if (CheckinWindow::for($date, $period)->hasClosed($now)) {
-                foreach ($this->expectedStudentIds($subject, $date, $period, $classOf) as $studentId) {
+                foreach ($this->expectedStudentIds($subject, $date, $period, $classOf, $away) as $studentId) {
                     $statuses[$studentId] ??= 'absent'; // 記録がなければ欠席
                 }
             }
@@ -237,16 +241,22 @@ class AttendanceStats
     //   ・クラスの授業変更で、そのコマを受けないクラスの生徒は除く
     //   ・その日に予定の授業がない（手動で記録しただけの）コマは、受講生全員
     //   ・クラス未定の生徒は、どのコマでも受けるものとする
+    //   ・その日に休学中・退学済みの生徒は除く
     /**
      * @param  array<int, int|null>  $classOf  生徒ID => クラスID（studentClasses()）
+     * @param  array<int, list<array{0: string, 1: string|null}>>  $away  生徒ID => 休学・退学の期間（StudentLeave::periodsFor()）
      * @return list<int>
      */
-    private function expectedStudentIds(Subject $subject, CarbonInterface $date, int $period, array $classOf): array
+    private function expectedStudentIds(Subject $subject, CarbonInterface $date, int $period, array $classOf, array $away = []): array
     {
         $classIds = $subject->periodsOn($date) !== [] ? $subject->classIdsOn($date, $period) : [];
+        $day = $date->toDateString();
 
         $ids = [];
         foreach ($classOf as $studentId => $classId) {
+            if (isset($away[$studentId]) && StudentLeave::covers($away[$studentId], $day)) {
+                continue;
+            }
             if ($classIds === [] || $classId === null || in_array($classId, $classIds, true)) {
                 $ids[] = $studentId;
             }

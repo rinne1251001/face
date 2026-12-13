@@ -12,6 +12,7 @@ use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
@@ -75,6 +76,8 @@ class StudentController extends Controller
         $query = Student::query()
             // その年度の在籍（クラス・出席番号）も一緒に読み込む。ビューでは $student->enrollmentFor($year) で使う
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
+            // 今日にかかっている休学・退学（状態の列に「休学中」「退学」と出す）
+            ->with(['leaves' => fn ($leave) => $leave->covering(today())])
             ->withCount('faceSamples')
             // その年度に在籍している生徒だけ
             // 学科・学年・クラスは年度ごとの在籍に記録しているので、その年度の在籍で絞り込む
@@ -210,6 +213,8 @@ class StudentController extends Controller
                 'department', // 学科は年度ごと（転科した生徒は、年度によって違う）
                 'schoolClass.teachers' => fn ($query) => $query->orderBy('name'), // クラス担任（名前順）
             ]),
+            // 休学・退学（初日の順）
+            'leaves' => fn ($query) => $query->orderBy('start_date')->orderBy('id'),
             // 顔写真（画像があるものだけ）。特徴量（embedding）は大きいので読み込まない
             'faceSamples' => fn ($query) => $query
                 ->select(['id', 'student_id', 'image_path', 'model_version', 'created_at'])
@@ -483,6 +488,16 @@ class StudentController extends Controller
         // 入力エラーで戻ってきたときは、さっき選んでいたチェック状態を使う
         $hasOld = session()->hasOldInput();
 
+        // 休学・退学の記録（初日の順）。取り消せるのは、初日を含む年度が読み取り専用でないものだけ
+        $leaves = $student->exists ? $student->leaves()->orderBy('start_date')->orderBy('id')->get() : collect();
+        $years = $leaves->isEmpty() ? collect() : AcademicYear::query()->get();
+        $removableLeaveIds = $leaves
+            ->filter(fn (StudentLeave $leave): bool => $years
+                ->first(fn (AcademicYear $y): bool => $leave->start_date->between($y->start_date, $y->end_date))
+                ?->isEditable() ?? true)
+            ->pluck('id')
+            ->all();
+
         return [
             'year'               => $year,
             'student'            => $student,
@@ -491,6 +506,8 @@ class StudentController extends Controller
             'maxGrade'           => Department::maxYears(),
             'classes'            => $this->classesOf($year),
             'subjects'           => $this->subjectsOf($year),
+            'leaves'             => $leaves,
+            'removableLeaveIds'  => $removableLeaveIds,
             'selectedSubjectIds' => array_map('intval', $hasOld
                 ? (array) old('subject_ids', []) // 前回の入力は文字列や null のこともあるので、必ず配列にする
                 : ($student->exists ? $student->subjects->where('academic_year_id', $year->id)->pluck('id')->all() : [])),

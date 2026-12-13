@@ -46,6 +46,20 @@
                     @enderror
                 </div>
 
+                {{-- 打ち間違えると、カメラにログインできず、受付の一時停止や切り替えもできなくなるので、2回入れてもらう --}}
+                <div>
+                    <div class="input">
+                        <label>パスワード（確認のためもう一度）</label>
+                        <input type="password" name="password_confirmation" autocomplete="new-password" @required(! $camera->exists)>
+                    </div>
+                    @error('password_confirmation')
+                        <p class="input-error">{{ $message }}</p>
+                    @enderror
+                    @if ($camera->exists)
+                        <span class="muted">パスワードを変えないときは、2つとも空欄のままにしてください。</span>
+                    @endif
+                </div>
+
                 <div>
                     <label class="checkbox">
                         <input type="checkbox" name="can_login" value="1" @checked(session()->hasOldInput() ? old('can_login') : $camera->can_login)>

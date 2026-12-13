@@ -13,11 +13,13 @@ use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Subject;
+use App\Models\Teacher;
 use App\Services\WeekTimetable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -128,7 +130,14 @@ class SchoolClassController extends Controller
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
 
-        $schoolClass = $year->schoolClasses()->create($this->validated($request, $year));
+        [$data, $teacherIds] = $this->validated($request, $year);
+
+        $schoolClass = DB::transaction(function () use ($year, $data, $teacherIds): SchoolClass {
+            $schoolClass = $year->schoolClasses()->create($data);
+            $schoolClass->teachers()->sync($teacherIds); // 担任
+
+            return $schoolClass;
+        });
 
         return redirect()->route('admin.classes.index', ['year' => $year->year])
             ->with('status', "「{$schoolClass->name}」を追加しました。");
@@ -217,7 +226,13 @@ class SchoolClassController extends Controller
         $year = $schoolClass->academicYear;
         $this->ensureEditable($year);
 
-        $schoolClass->update($this->validated($request, $year, $schoolClass));
+        [$data, $teacherIds] = $this->validated($request, $year, $schoolClass);
+
+        DB::transaction(function () use ($schoolClass, $data, $teacherIds): void {
+            $schoolClass->update($data);
+            // 担任（チェックを外した教師は外れる。クラスは1つの年度にしかないので、ほかの年度の受け持ちには影響しない）
+            $schoolClass->teachers()->sync($teacherIds);
+        });
 
         return redirect()->route('admin.classes.index', ['year' => $year->year])->with('status', '保存しました。');
     }
@@ -237,37 +252,60 @@ class SchoolClassController extends Controller
         return redirect()->route('admin.classes.index', ['year' => $year->year])->with('status', '削除しました。');
     }
 
-    // フォーム画面に渡すデータ（年度・クラスと、教室・学年の選択肢）
+    // フォーム画面に渡すデータ（年度・クラスと、教室・学年・担任の選択肢）
     /** @return array<string, mixed> */
     private function formData(AcademicYear $year, SchoolClass $schoolClass): array
     {
+        // いまの担任（入力エラーで戻ってきたときは、さっきチェックしていた教師）
+        $selectedTeacherIds = session()->hasOldInput()
+            ? array_map('intval', array_filter((array) old('teacher_ids', []), 'is_numeric'))
+            : ($schoolClass->exists ? $schoolClass->teachers()->pluck('teachers.id')->map(fn ($id) => (int) $id)->all() : []);
+
         return [
             'year' => $year,
             'schoolClass' => $schoolClass,
             'classrooms' => Classroom::orderBy('floor')->orderBy('name')->get(), // 階 → 教室名の順
             'maxGrade' => Department::maxYears(),
+            // 担任の選択肢：ログインできる教師と、いま担任になっている教師（ログインできなくても、外せるように出す）
+            'teachers' => Teacher::query()
+                ->where(fn ($query) => $query->where('can_login', true)->orWhereIn('id', $selectedTeacherIds))
+                ->orderBy('name')
+                ->orderBy('id')
+                ->get(['id', 'name', 'login_id', 'can_login']),
+            'selectedTeacherIds' => $selectedTeacherIds,
         ];
     }
 
-    /** @return array<string, mixed> */
+    // [クラスの項目, 担任の教師IDの配列] を返す
+    /** @return array{array<string, mixed>, list<int>} */
     private function validated(Request $request, AcademicYear $year, ?SchoolClass $schoolClass = null): array
     {
         $maxGrade = Department::maxYears();
 
-        return $request->validate([
+        $data = $request->validate([
             // 同じ年度の中で、クラス名が重複しないように（年度が違えば同じ名前でもよい）
             'name' => ['required', 'string', 'max:50',
                 Rule::unique('school_classes')->where('academic_year_id', $year->id)->ignore($schoolClass)],
             'grade' => ['required', 'integer', "between:1,{$maxGrade}"],
             // ホームルームの教室（「未設定」を選ぶと空 → null で保存される）
             'classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'],
+            // 担任（0人でもよい。何人でも）。1つもチェックしなければ送られてこない
+            'teacher_ids' => ['nullable', 'array'],
+            'teacher_ids.*' => ['integer', 'distinct', 'exists:teachers,id'],
         ], [
             'name.unique' => "{$year->label}には、「:input」というクラスが既にあります。",
         ], [
             'name' => 'クラス名',
             'grade' => '学年',
             'classroom_id' => 'ホームルームの教室',
+            'teacher_ids' => '担任',
+            'teacher_ids.*' => '担任',
         ]);
+
+        $teacherIds = array_values(array_map('intval', $data['teacher_ids'] ?? []));
+        unset($data['teacher_ids']);
+
+        return [$data, $teacherIds];
     }
 
     // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）

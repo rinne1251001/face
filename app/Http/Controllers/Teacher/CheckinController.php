@@ -16,6 +16,7 @@ use App\Models\Attendance;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Services\Checkin\ChallengeIssuer;
@@ -73,14 +74,15 @@ class CheckinController extends Controller
             'periods' => $subject->periodsFor($today), // 切り替えられる時限
             'wrongDay' => $periodsToday === [], // 今日はこの授業がない（祝日・休校・曜日違い）
             'dayNote' => $calendar->dayNote($today),            // 例：祝日（文化の日）
-            // 受講者の人数（クラスの授業変更で、この時限に受けないクラスの生徒は数えない。クラスが未定の生徒は数える）
+            // 受講者の人数（クラスの授業変更で、この時限に受けないクラスの生徒と、休学中・退学済みの生徒は数えない。クラスが未定の生徒は数える）
             'studentCount' => $classIds !== []
                 ? $subject->students()
                     ->whereHas('enrollments', fn ($e) => $e
                         ->where('academic_year_id', $subject->academic_year_id)
                         ->where(fn ($e) => $e->whereIn('school_class_id', $classIds)->orWhereNull('school_class_id')))
+                    ->attendingOn($today)
                     ->count()
-                : $subject->students()->count(),
+                : $subject->students()->attendingOn($today)->count(),
             'recordedCount' => $this->recordedCount($subject, $period, CarbonImmutable::instance($today)),
             'challengePool' => $issuer->poolSize(), // 使い捨ての値を、端末に何個までためておくか
         ]);
@@ -215,7 +217,7 @@ class CheckinController extends Controller
         //    候補は、この授業の受講者と、そのそっくりさん（受講者でないそっくりさんを、受講者のだれかとして記録しないため）
         //    入校証あり → 持ち主の写真と、ほかの候補の写真を比べる ／ 入校証なし → 候補の中だけで照合する（全校では探さない）
         //    なりすましで断ったときも、だれの入校証で試されたかを残すため、照合ログは書く
-        $candidates = $this->lookalikes->withLookalikes($this->rosterIds($subject));
+        $candidates = $this->lookalikes->withLookalikes($this->rosterIds($subject, $occurred->at));
         $match = $matchFace->handle(
             $request->faceSubmission(),
             $cardStudent,
@@ -256,11 +258,12 @@ class CheckinController extends Controller
         return new LessonSlot($subject, $period, CheckinWindow::for($at->startOfDay(), $period));
     }
 
-    // この授業の受講者（照合の候補は、これにそっくりさんを足したもの）
+    // この授業の受講者（照合の候補は、これにそっくりさんを足したもの）。その日に休学中・退学済みの生徒は入れない
     /** @return list<int> */
-    private function rosterIds(Subject $subject): array
+    private function rosterIds(Subject $subject, CarbonImmutable $at): array
     {
         return array_values($subject->students()
+            ->attendingOn($at)
             ->pluck('students.id')
             ->map(static fn (mixed $id): int => (int) $id)
             ->all());
@@ -274,7 +277,7 @@ class CheckinController extends Controller
     {
         try {
             $this->lookalikes->refreshIfStale();
-            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject)));
+            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject, CarbonImmutable::now())));
         } catch (Throwable $e) {
             report($e);
         }
@@ -312,6 +315,11 @@ class CheckinController extends Controller
 
         // この授業の受講者ではない
         if (! $subject->students()->whereKey($student->id)->exists()) {
+            return $reply;
+        }
+
+        // その日に休学中・退学済み（受講者でないときと同じ返事にする）
+        if (StudentLeave::isAway($student->id, $occurred->at)) {
             return $reply;
         }
 

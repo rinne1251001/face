@@ -314,7 +314,7 @@
             // 入力エラーで戻ってきたときは、さっき入力していた行。そうでなければ、コピー元の年度のクラス・授業
             $rowsFor = fn (string $field, $source) => session()->hasOldInput()
                 ? collect((array) old($field, []))->filter(fn ($row) => is_array($row) && ! empty($row['added']))->values()->all()
-                : $source->map(fn ($item) => ['copy' => 1, 'name' => $item->name, 'grade' => $item->grade])->all();
+                : $source->map(fn ($item) => ['copy' => 1, 'name' => $item->name, 'grade' => $item->grade, 'classroom_id' => $item->classroom_id ?? null])->all();
         @endphp
 
         {{-- novalidate：隠れているステップの入力欄でブラウザのチェックが止まらないように、チェックはサーバーに任せる --}}
@@ -465,12 +465,13 @@
                     </div>
                 </div>
 
-                {{-- 4. クラスコピー（名前と学年だけ。教室と担任は、あとでクラスの画面から設定する） --}}
+                {{-- 4. クラスコピー（名前・学年・ホームルームの教室。教室は前の年度と同じものを選んでおく。担任は、あとでクラスの画面から設定する） --}}
                 <div class="form">
                     <div>クラスコピー</div>
                     @include('admin.years.partials.copy-table', [
                         'field' => 'classes', 'label' => 'クラス名', 'maxLength' => 50,
                         'rows' => $rowsFor('classes', $classes),
+                        'classrooms' => $classrooms,
                     ])
                     <div class="btn-container">
                         <label class="prev" for="step3">前へ</label>
@@ -484,6 +485,7 @@
                     @include('admin.years.partials.copy-table', [
                         'field' => 'subjects', 'label' => '授業名', 'maxLength' => 100,
                         'rows' => $rowsFor('subjects', $subjects),
+                        'classrooms' => null, // 授業には「ホームルームの教室」の列を出さない（@include は外側の変数も見えるので、はっきり null にする）
                     ])
                     <div class="btn-container">
                         <label class="prev" for="step4">前へ</label>

@@ -255,6 +255,9 @@
             @if (collect($takes)->flatten()->contains(false))
                 <p class="muted">「－」は、クラスの授業変更で、その時限にこの授業を受けないクラスの生徒です。</p>
             @endif
+            @if ($away->isNotEmpty())
+                <p class="muted">休学中・退学のため、表に出していない生徒：{{ $away->pluck('name')->join('、') }}（欠席には数えません）</p>
+            @endif
 
             <p><a class="btn-action" href="{{ route('teacher.dashboard') }}">ホームへ戻る</a></p>
         @endif

@@ -851,7 +851,10 @@ button {
     align-items: center;
     transition: .2s;
 }
-.pagination { gap: 10px; }
+.pagination {
+    gap: 10px;
+    margin-top: 15px;
+}
 .pagination a,
 .pagination .cur {
     width: 2.5em;
@@ -967,7 +970,7 @@ button {
     padding: 10px 14px;
     border-radius: 6px;
     font-size: 14px;
-    background: color-mix(in srgb, var(--color-font-light), transparent 80%);
+    background: var(--color-sub);
 }
 
 

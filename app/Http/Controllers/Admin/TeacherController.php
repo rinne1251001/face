@@ -264,7 +264,8 @@ class TeacherController extends Controller
                 Rule::unique('teachers')->ignore($teacher),
             ],
             // 新規登録では必須。編集では空欄なら今のパスワードのまま
-            'password' => [$teacher ? 'nullable' : 'required', 'string', 'min:8', 'max:100'],
+            // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
+            'password' => [$teacher ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
             'class_ids' => ['nullable', 'array'],             // 受け持ちクラスは0個でもよい
             // その年度のクラス・授業だけ
             'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $yearId)],
@@ -272,6 +273,7 @@ class TeacherController extends Controller
             'subject_ids.*' => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $yearId)],
         ], [
             'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください（空白や全角文字は使えません）。',
+            'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
         ], [
             'class_ids.*' => '受け持ちクラス',
             'subject_ids.*' => '担当授業',

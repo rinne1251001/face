@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Observers\FaceIndexObserver;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -66,6 +68,20 @@ class Student extends Model
     public function cardReads(): HasMany
     {
         return $this->hasMany(CardRead::class);
+    }
+
+    // 年度の途中の休学・退学（並べるときは、読み込むときに start_date の順にする）
+    /** @return HasMany<StudentLeave, $this> */
+    public function leaves(): HasMany
+    {
+        return $this->hasMany(StudentLeave::class);
+    }
+
+    // その日に、休学中でも退学済みでもない生徒だけに絞る（使い方：$subject->students()->attendingOn($date)）
+    /** @param  Builder<Student>  $query */
+    public function scopeAttendingOn(Builder $query, CarbonInterface $date): void
+    {
+        $query->whereDoesntHave('leaves', fn (Builder $leave) => $leave->covering($date));
     }
 
     // 在籍（年度ごとに1件。過去の年度の分も残る）

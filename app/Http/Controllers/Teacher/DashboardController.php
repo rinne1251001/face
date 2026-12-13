@@ -35,7 +35,8 @@ class DashboardController extends Controller
         $subjects = $classMap->apply($teacher->subjects()
             ->where('subjects.academic_year_id', $yearId)
             ->with(['academicYear', 'schedules'])
-            ->withCount('students')
+            // 今日の授業の「出席 / 受講生」の受講生（今日、休学中・退学済みの生徒は数えない）
+            ->withCount(['students' => fn ($students) => $students->attendingOn($today)])
             ->orderBySchedule()
             ->get());
 

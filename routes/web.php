@@ -11,7 +11,7 @@ use App\Http\Middleware\RestrictAdminIps;
 use Illuminate\Support\Facades\Route;
 
 
-// 実験用ページは開発環境だけ（H1）
+// 実験用ページは開発環境だけ
 if (app()->environment('local')) {
     require __DIR__.'/dev.php';
 }
@@ -41,6 +41,10 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
         Route::get('students/bulk', [Admin\StudentController::class, 'bulkCreate'])->name('students.bulk.create');
         Route::post('students/bulk', [Admin\StudentController::class, 'bulkStore'])->name('students.bulk.store');
         Route::resource('students', Admin\StudentController::class);
+        // 年度の途中の休学・退学（生徒の編集画面の下から登録・取り消し）
+        Route::post('students/{student}/leaves', [Admin\StudentLeaveController::class, 'store'])->name('students.leaves.store');
+        Route::patch('student-leaves/{studentLeave}', [Admin\StudentLeaveController::class, 'update'])->name('students.leaves.update');
+        Route::delete('student-leaves/{studentLeave}', [Admin\StudentLeaveController::class, 'destroy'])->name('students.leaves.destroy');
 
         // 顔写真
         Route::get('faces', [Admin\FaceSampleController::class, 'index'])->name('faces.index');

@@ -12,6 +12,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Models\Attendance;
 use App\Models\Student;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
@@ -57,7 +58,7 @@ class AttendanceController extends Controller
             return view('teacher.subjects.attendance', $view + ['hasLesson' => false]);
         }
 
-        ['students' => $students, 'periods' => $periods, 'takes' => $takes] = $this->rosterFor($subject, $date);
+        ['students' => $students, 'periods' => $periods, 'takes' => $takes, 'away' => $away] = $this->rosterFor($subject, $date);
 
         // 「生徒ID-時限」 => 出席記録
         $attendances = $subject->attendances()
@@ -97,6 +98,7 @@ class AttendanceController extends Controller
             'periods' => $periods,
             'students' => $students,
             'takes' => $takes, // [生徒ID][時限] => その時限を受けるか（授業変更で受けないクラスの生徒は false）
+            'away' => $away,   // その日に休学中・退学済みで、表に出していない受講生
             'attendances' => $attendances,
             'summaries' => $summaries,
             // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
@@ -215,7 +217,8 @@ class AttendanceController extends Controller
     //   students … 受講生（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）。その日の時限を1つも受けない生徒は出さない
     //   periods  … その日のこの授業の時限（授業がなければ空）
     //   takes    … [生徒ID][時限] => その時限を受けるか（授業変更で、その時限にこの授業を受けないクラスの生徒は false）
-    /** @return array{students: Collection<int, Student>, periods: array<int, int>, takes: array<int, array<int, bool>>} */
+    //   away     … その日に休学中・退学済みの受講生（students と takes には入れない＝表に出さず、出欠も変えられない）
+    /** @return array{students: Collection<int, Student>, periods: array<int, int>, takes: array<int, array<int, bool>>, away: Collection<int, Student>} */
     private function rosterFor(Subject $subject, Carbon $date): array
     {
         $year = $subject->academicYear;
@@ -245,6 +248,13 @@ class AttendanceController extends Controller
         }
         $students = $students->filter(fn (Student $student) => in_array(true, $takes[$student->id] ?? [], true))->values();
 
-        return ['students' => $students, 'periods' => $periods, 'takes' => $takes];
+        // その日に休学中・退学済みの生徒は、表から外す
+        $awayIds = StudentLeave::awayOn($date, $students->pluck('id')->all());
+        [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
+        foreach ($awayIds as $id) {
+            unset($takes[$id]);
+        }
+
+        return ['students' => $students->values(), 'periods' => $periods, 'takes' => $takes, 'away' => $away->values()];
     }
 }

@@ -42,6 +42,15 @@
 /* 読み取り専用の年度では、入力欄をまとめて押せなくする（fieldset の disabled）。欄と欄のあいだは 20px */
 .form-fieldset { display: grid; gap: 20px; border: none; margin: 0; padding: 0; min-width: 0; }
 .optional-note { color: var(--color-font-light); font-size: 12px; margin-left: 4px; font-weight: normal; }
+
+/* 休学・退学 */
+.leave-card { margin-top: 24px; }
+.leave-card h2 { font-size: 18px; margin: 0 0 8px; }
+.leave-card table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+.leave-card th, .leave-card td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-font-light); font-size: 14px; }
+.leave-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+.leave-form .input { margin: 0; }
+@media (max-width: 800px) { .leave-form { grid-template-columns: 1fr 1fr; } }
 </style>
 @endpush
 
@@ -243,6 +252,120 @@
             @endif
 
         </div>
+
+        {{-- 休学・退学（年度の途中）。生徒の項目とは別に、ここだけで登録・取り消しをする（StudentLeaveController）
+             入力エラーは、エラーの袋 leave と、入力した値 leave_input で戻ってくる（上の生徒のフォームの入力とは混ぜない） --}}
+        @if ($student->exists)
+            @php
+                $leaveErrors = $errors->getBag('leave');
+                $leaveInput = (array) session('leave_input', []);
+                $leaveType = $leaveInput['type'] ?? 'leave';
+            @endphp
+            <div class="form-card leave-card" id="leaves">
+                <h2>休学・退学</h2>
+                <p class="muted">
+                    期間中は、授業を受けるはずの生徒に入れません（欠席に数えない・受付しない・出席一覧に出さない）。<br>
+                    退学を登録すると、その年度の在籍を「退学」にし、照合の対象から外して、入校証を使用停止にします（年度更新の進級の対象にも入りません）。
+                </p>
+
+                @if ($leaves->isEmpty())
+                    <p>記録はありません。</p>
+                @else
+                    <table>
+                        <thead>
+                            <tr><th>種類</th><th>期間</th><th>メモ</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($leaves as $leave)
+                                <tr>
+                                    <td>{{ $leave->typeLabel() }}</td>
+                                    <td>{{ $leave->periodLabel() }}</td>
+                                    <td>{{ $leave->note }}</td>
+                                    <td>
+                                        {{-- 休学の最終日（復学の日が決まったら入れる。空にすると「未定」） --}}
+                                        @unless ($leave->isWithdrawal())
+                                            <form method="POST" action="{{ route('admin.students.leaves.update', $leave) }}" style="display:inline-flex; gap:6px; align-items:center">
+                                                @csrf
+                                                @method('PATCH')
+                                                <input type="hidden" name="year" value="{{ $year->year }}">
+                                                <input type="date" name="end_date" value="{{ $leave->end_date?->toDateString() }}"
+                                                    min="{{ $leave->start_date->toDateString() }}" aria-label="休学の最終日">
+                                                <button type="submit" class="btn-secondary">最終日を保存</button>
+                                            </form>
+                                        @endunless
+                                        @if (in_array($leave->id, $removableLeaveIds, true))
+                                            <form method="POST" action="{{ route('admin.students.leaves.destroy', $leave) }}" style="display:inline"
+                                                onsubmit="return confirm('{{ $leave->isWithdrawal() ? 'この退学を取り消して、照合の対象に戻しますか？（入校証は使用停止のままです）' : 'この休学を取り消しますか？' }}')">
+                                                @csrf
+                                                @method('DELETE')
+                                                <input type="hidden" name="year" value="{{ $year->year }}">
+                                                <button type="submit" class="delete">取り消す</button>
+                                            </form>
+                                        @else
+                                            <span class="muted">読み取り専用の年度</span>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                @endif
+
+                <form method="POST" action="{{ route('admin.students.leaves.store', $student) }}" class="leave-form" id="leave-form">
+                    @csrf
+                    {{-- 登録したあとに戻る画面の年度 --}}
+                    <input type="hidden" name="year" value="{{ $year->year }}">
+                    <div class="input">
+                        <label for="leave-type">種類</label>
+                        <select id="leave-type" name="type">
+                            @foreach (\App\Models\StudentLeave::TYPES as $value => $label)
+                                <option value="{{ $value }}" @selected($leaveType === $value)>{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="input">
+                        <label for="leave-start" id="leave-start-label">{{ $leaveType === 'withdrawal' ? '退学日' : '休学の初日' }}</label>
+                        <input type="date" id="leave-start" name="start_date" value="{{ $leaveInput['start_date'] ?? '' }}" required>
+                    </div>
+                    <div class="input">
+                        <label for="leave-end">休学の最終日<span class="optional-note">（未定なら空欄）</span></label>
+                        <input type="date" id="leave-end" name="end_date" value="{{ $leaveInput['end_date'] ?? '' }}" @disabled($leaveType === 'withdrawal')>
+                    </div>
+                    <div class="input">
+                        <label for="leave-note">メモ<span class="optional-note">（任意）</span></label>
+                        <input id="leave-note" name="note" maxlength="100" value="{{ $leaveInput['note'] ?? '' }}">
+                    </div>
+                    <button type="submit" class="btn-primary">登録する</button>
+                </form>
+                @foreach ($leaveErrors->all() as $message)
+                    <p class="input-error">{{ $message }}</p>
+                @endforeach
+            </div>
+        @endif
     </div>
 </main>
 @endsection
+
+@push('scripts')
+    <script>
+        // 休学・退学の欄：退学のときは「最終日」を使わない（退学日から先ずっと）
+        document.addEventListener('DOMContentLoaded', () => {
+            const type = document.getElementById('leave-type');
+            if (!type) return;
+            const end = document.getElementById('leave-end');
+            const startLabel = document.getElementById('leave-start-label');
+            const sync = () => {
+                const withdrawal = type.value === 'withdrawal';
+                end.disabled = withdrawal;
+                if (withdrawal) end.value = '';
+                startLabel.textContent = withdrawal ? '退学日' : '休学の初日';
+            };
+            type.addEventListener('change', sync);
+            document.getElementById('leave-form').addEventListener('submit', (e) => {
+                if (type.value === 'withdrawal' && !confirm('退学を登録すると、照合の対象から外し、入校証を使用停止にします。登録しますか？')) {
+                    e.preventDefault();
+                }
+            });
+        });
+    </script>
+@endpush

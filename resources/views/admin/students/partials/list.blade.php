@@ -29,7 +29,13 @@
                     <td>{{ $enrollment->grade }}年</td>
                     <td>{{ $enrollment->schoolClass?->name ?? '未定' }}</td>
                     <td>{{ $enrollment->attend_number ?? '未定' }}</td>
-                    <td><span class="badge-status {{ $student->is_active ? 'active' : 'inactive' }}">{{ $student->is_active ? '有効' : '停止中' }}</span></td>
+                    <td>
+                        <span class="badge-status {{ $student->is_active ? 'active' : 'inactive' }}">{{ $student->is_active ? '有効' : '停止中' }}</span>
+                        {{-- 今日、休学中・退学済みなら、その印も出す --}}
+                        @foreach ($student->leaves as $leave)
+                            <span class="badge-status inactive">{{ $leave->isWithdrawal() ? '退学' : '休学中' }}</span>
+                        @endforeach
+                    </td>
                     <td>
                         @if ($student->face_samples_count > 0)
                             {{ $student->face_samples_count }}枚

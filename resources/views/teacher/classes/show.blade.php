@@ -197,6 +197,9 @@
                 </form>
                 <p>「－」はその授業を受講していない生徒です。「選択授業」は、生徒ごとに選んで受ける授業です（どの授業かは、それぞれのセルの上に出ます）。「反映」を押すと、変更したところだけが記録されます（記録方法は「手動」）。</p>
             @endif
+            @if ($away->isNotEmpty())
+                <p class="muted">休学中・退学のため、表に出していない生徒：{{ $away->pluck('name')->join('、') }}（欠席には数えません）</p>
+            @endif
 
             <p><a class="btn-action" href="{{ route('teacher.dashboard') }}">ホームへ戻る</a></p>
         </div>

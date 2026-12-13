@@ -15,6 +15,7 @@ use App\Models\Attendance;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
@@ -60,7 +61,7 @@ class ClassController extends Controller
         $dayOfWeek = $date->dayOfWeekIso;
 
         // 表の行（クラスの生徒）・授業・列（授業 × 時限）
-        [$students, $subjects, $columns] = $this->tableFor($schoolClass, $date);
+        [$students, $subjects, $columns, $away] = $this->tableFor($schoolClass, $date);
 
         // 「生徒ID-授業ID-時限」 => 出席記録
         $attendances = Attendance::query()
@@ -101,6 +102,7 @@ class ClassController extends Controller
             'dayLabel' => Subject::DAYS[$dayOfWeek],
             'dayNote' => $calendar->dayNote($date),
             'students' => $students,
+            'away' => $away, // その日に休学中・退学済みで、表に出していない生徒
             'subjects' => $subjects,
             'columns' => $columns, // ← これがなかったので $columns が未定義になっていた
             'attendances' => $attendances,
@@ -207,9 +209,10 @@ class ClassController extends Controller
     //   columns  … 表の列（時限の順）。1列は [period（時限）, elective（選択授業の列か）, subjects（その列の授業）]
     //              ・クラスの授業：「授業 × 時限」で1列ずつ（3〜5限の授業なら3列）。subjects は1つ
     //              ・選択授業：同じ時限のものを1列にまとめる（見出しは「選択授業」。どの授業かは、生徒のセルに出す）
+    //   away     … その日に休学中・退学済みの生徒（表に出さない。出欠も変えられない）
     //   読み込む授業は、その日を含む年度の分だけ（ほかの年度の授業は、その日に授業がないので読まない）。
     //   授業ごとのクラスは SubjectClassMap（SQL 1本）で求める（授業ごとに受講生と在籍を読み込まない）
-    /** @return array{0: Collection<int, Student>, 1: Collection<int, Subject>, 2: Collection<int, array{period: int, elective: bool, subjects: Collection<int, Subject>}>} */
+    /** @return array{0: Collection<int, Student>, 1: Collection<int, Subject>, 2: Collection<int, array{period: int, elective: bool, subjects: Collection<int, Subject>}>, 3: Collection<int, Student>} */
     private function tableFor(SchoolClass $schoolClass, Carbon $date): array
     {
         $yearId = AcademicYear::containing($date)?->id;
@@ -224,6 +227,11 @@ class ClassController extends Controller
             ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER) // 出席番号を数値に変換して並べる（9 → 11 の順）
             ->orderBy('attend_number')                        // 同じ数値（9 と 09 など）は文字の順
             ->get();
+
+        // その日に休学中・退学済みの生徒は、表から外す（その生徒だけが受ける選択授業の列も出さない）
+        $awayIds = StudentLeave::awayOn($date, $students->pluck('id')->all());
+        [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
+        $students = $students->values();
 
         // このクラスの誰かが受講している授業（1つの授業を1つのモデルにまとめてから、クラスの一覧を入れる）
         // （flatMap->subjects と同じ意味。こう書くと、中身が Subject だと PHPStan に伝わる）
@@ -260,6 +268,6 @@ class ClassController extends Controller
             }
         }
 
-        return [$students, $subjects, collect($columns)];
+        return [$students, $subjects, collect($columns), $away->values()];
     }
 }
