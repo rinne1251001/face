@@ -68,6 +68,13 @@ button {
     color: var(--color-warn-font);
 }
 
+.note {
+    color: var(--color-font-light);
+    font-size: 12px;
+    margin-left: 4px;
+    font-weight: normal;
+}
+
 /* =========================
     PCヘッダー
 ========================= */
@@ -363,6 +370,7 @@ button {
     font-size: 14px;
     font-weight: bold;
     cursor: pointer;
+    text-align: center;
 }
 .btn {
     background: var(--color-main);

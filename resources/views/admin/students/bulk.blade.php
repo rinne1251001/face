@@ -28,10 +28,10 @@
         @include('admin.partials.year-lock-notice', ['year' => $year])
 
         @if ($departments->isEmpty())
-            <p class="warn">学科が登録されていません。先に学科を登録してください。</p>
+            <p>学科が登録されていません。先に学科を登録してください。</p>
         @endif
 
-        <p class="muted">
+        <p class="note mb-4">
             Excel で「名前・フリガナ・学籍番号・出席番号・クラス名」の順に並んだ範囲をコピーし、表の「名前」のマスを選んで Ctrl+V で貼り付けると一気に入力できます。<br>
             クラスと出席番号は、決まっていなければ空欄（未定）のままで登録できます。あとで生徒ごとに設定してください。<br>
             名前と学籍番号が両方とも空の行は無視されます。1人でもエラーがあると、誰も登録されません。
@@ -51,37 +51,6 @@
 
             {{-- どの年度に登録するか --}}
             <input type="hidden" name="year" value="{{ $year->year }}">
-
-            {{-- 学科と学年は、表の全員に共通（学科や学年が違う生徒は、分けて登録する） --}}
-            <p>
-                <label>学科（全員共通）
-                    <select class="selectbox" name="department_id" required @class(['invalid' => $errors->has('department_id')])>
-                        <option value="">選択してください</option>
-                        @foreach ($departments as $department)
-                            <option value="{{ $department->id }}" @selected(old('department_id') == $department->id)>{{ $department->name }}（{{ $department->years }}年制）</option>
-                        @endforeach
-                    </select>
-                </label>
-                <label>学年（全員共通）
-                    <select class="selectbox" name="grade" required @class(['invalid' => $errors->has('grade')])>
-                        @for ($g = 1; $g <= $maxGrade; $g++)
-                            <option value="{{ $g }}" @selected((int) old('grade', 1) === $g)>{{ $g }}年</option>
-                        @endfor
-                    </select>
-                </label>
-            </p>
-
-            <p>
-                <label>クラスをまとめて設定
-                    <select class="selectbox" id="bulk-class">
-                        <option value="">選択してください</option>
-                        @foreach ($classes as $class)
-                            <option value="{{ $class->id }}">{{ $class->name }}</option>
-                        @endforeach
-                    </select>
-                </label>
-                <button type="button" id="apply-class">全行に反映</button>
-            </p>
 
             <div class="table-container no-border">
                 <table>
@@ -137,21 +106,55 @@
                 </table>
             </div>
 
-            <div>
-                {{-- 受講する授業（partials.subject-picker）。チェックを付けた授業を、表の全員が受講する --}}
-                @include('admin.students.partials.subject-picker', ['note' => 'チェックを付けた授業を、表の全員が受講します'])
+            <div class="form" style="gap: 10px;">
+                {{-- 学科と学年は、表の全員に共通（学科や学年が違う生徒は、分けて登録する） --}}
+                <div class="form-grid">
+                    <div class="input">
+                        <label>学科（全員共通）</label>
+                        <select class="selectbox" name="department_id" required @class(['invalid' => $errors->has('department_id')])>
+                            <option value="">選択してください</option>
+                            @foreach ($departments as $department)
+                                <option value="{{ $department->id }}" @selected(old('department_id') == $department->id)>{{ $department->name }}（{{ $department->years }}年制）</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="input">
+                        <label>学年（全員共通）</label>
+                        <select class="selectbox" name="grade" required @class(['invalid' => $errors->has('grade')])>
+                            @for ($g = 1; $g <= $maxGrade; $g++)
+                                <option value="{{ $g }}" @selected((int) old('grade', 1) === $g)>{{ $g }}年</option>
+                            @endfor
+                        </select>
+                    </div>
+                </div>
 
-                @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->flatten() as $message)
-                    <p class="input-error">{{ $message }}</p>
-                @endforeach
-            </div>
+                {{-- 選ぶと、すぐに表の全行のクラスに入る。あとから増やした行にも入る（name がないので送信はされない） --}}
+                <div class="input">
+                    <label for="bulk-class">クラスをまとめて設定（選ぶと全行に入ります）</label>
+                    <select class="selectbox" id="bulk-class">
+                        <option value="">選択してください</option>
+                        @foreach ($classes as $class)
+                            <option value="{{ $class->id }}">{{ $class->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
 
-            <div>
-                <label class="checkbox">
-                    <input type="checkbox" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : true)>
-                    <svg><use href="#check" /></svg>
-                    照合の対象にする
-                </label>
+                <div>
+                    {{-- 受講する授業（partials.subject-picker）。チェックを付けた授業を、表の全員が受講する --}}
+                    @include('admin.students.partials.subject-picker', ['note' => 'チェックを付けた授業を、表の全員が受講します'])
+
+                    @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->flatten() as $message)
+                        <p class="input-error">{{ $message }}</p>
+                    @endforeach
+                </div>
+
+                <div>
+                    <label class="checkbox">
+                        <input type="checkbox" name="is_active" value="1" @checked(session()->hasOldInput() ? old('is_active') : true)>
+                        <svg><use href="#check" /></svg>
+                        照合の対象にする
+                    </label>
+                </div>
             </div>
 
             <button class="btn">まとめて保存</button>
@@ -167,6 +170,7 @@
     const MAX_ROWS = 200;
     const COLS = ['name', 'furigana', 'student_number', 'attend_number', 'school_class_id']; // 貼り付けるときの列の順番
     const tbody = document.getElementById('rows');
+    const bulkClass = document.getElementById('bulk-class'); // クラスをまとめて設定
 
     // name="students[3][name]" → "name"
     const fieldOf = (el) => el.name.match(/\[(\w+)\]$/)[1];
@@ -190,6 +194,8 @@
             el.value = '';
             el.classList.remove('invalid');
         });
+        // クラスをまとめて設定していれば、増やした行にもそのクラスを入れる（貼り付けにクラスの列があれば、そちらで上書きされる）
+        cellOf(tr, 'school_class_id').value = bulkClass.value;
         tbody.appendChild(tr);
         renumber();
         return tr;
@@ -268,10 +274,12 @@
         for (let i = 0; i < 10; i++) addRow();
     });
 
-    document.getElementById('apply-class').addEventListener('click', () => {
-        const value = document.getElementById('bulk-class').value;
+    // クラスをまとめて設定：選んだら、すぐに表の全行のクラスに入れる（行ごとに選んであったクラスも上書きする）
+    //   「選択してください」に戻したときは何もしない（行ごとに選んだクラスを、うっかり全部消さないように）
+    bulkClass.addEventListener('change', () => {
+        if (bulkClass.value === '') return;
         tbody.querySelectorAll('select').forEach((s) => {
-            s.value = value;
+            s.value = bulkClass.value;
             s.classList.remove('invalid');
         });
     });

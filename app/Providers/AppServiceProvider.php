@@ -217,6 +217,7 @@ class AppServiceProvider extends ServiceProvider
                 config()->string('school.retention.prune.run_after', '16:40'),
                 $lottery,
                 $budgets,
+                $app->make(SchoolPeriods::class), // 授業の時間帯（1限の受付開始〜run_after）は消さない
             );
         });
 

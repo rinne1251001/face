@@ -3,7 +3,6 @@
 @push('styles')
 <style>
 /* 読み取り専用の年度では、入力欄をまとめて押せなくする（fieldset の disabled）。欄と欄のあいだは 20px */
-.optional-note { color: var(--color-font-light); font-size: 12px; margin-left: 4px; font-weight: normal; }
 .thumbs {
     border: 1px solid var(--color-main);
     border-radius: 10px;
@@ -77,7 +76,7 @@ hr {
                         {{-- 何年で卒業するかは学科で決まる。転科したら、転科した年度の学科を変える（前の年度の学科はそのまま残る） --}}
                         <div>
                             <div class="input">
-                                <label for="department_id">学科<span class="optional-note">{{ $year->label }}の学科</span></label>
+                                <label for="department_id">学科<span class="note">{{ $year->label }}の学科</span></label>
                                 <select class="selectbox" id="department_id" name="department_id" required>
                                     <option value="" selected disabled>選択してください</option>
                                     @foreach ($departments as $department)
@@ -109,7 +108,7 @@ hr {
                     <div class="form-grid">
                         <div>
                             <div class="input">
-                                <label for="school_class_id">クラス <span class="optional-note">決まっていなければ「未定」</span></label>
+                                <label for="school_class_id">クラス <span class="note">決まっていなければ「未定」</span></label>
                                 <select class="selectbox" id="school_class_id" name="school_class_id">
                                     <option value="">未定</option>
                                     @foreach ($classes as $schoolClass)
@@ -125,7 +124,7 @@ hr {
                         </div>
                         <div>
                             <div class="input">
-                                <label for="attend_number">出席番号 <span class="optional-note">クラスが決まってから入力</span></label>
+                                <label for="attend_number">出席番号 <span class="note">クラスが決まってから入力</span></label>
                                 <input id="attend_number" name="attend_number" value="{{ old('attend_number', $enrollment->attend_number) }}" type="text" placeholder="例: 14">
                             </div>
                             @foreach ($errors->get('attend_number') as $message)
@@ -301,7 +300,7 @@ hr {
                         </div>
                         <div>
                             <div class="input">
-                                <label for="leave-end">休学の最終日<span class="optional-note">（未定なら空欄）</span></label>
+                                <label for="leave-end">休学の最終日<span class="note">（未定なら空欄）</span></label>
                                 <input type="date" id="leave-end" name="end_date" value="{{ $leaveInput['end_date'] ?? '' }}" @disabled($leaveType === 'withdrawal')>
                             </div>
                             @foreach ($errors->get('end_date') as $message)
@@ -312,7 +311,7 @@ hr {
 
                     <div>
                         <div class="input">
-                            <label for="leave-note">メモ<span class="optional-note">（任意）</span></label>
+                            <label for="leave-note">メモ<span class="note">（任意）</span></label>
                             <input id="leave-note" name="note" maxlength="100" value="{{ $leaveInput['note'] ?? '' }}">
                         </div>
                         @foreach ($errors->get('note') as $message)
