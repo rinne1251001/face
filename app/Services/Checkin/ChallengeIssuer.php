@@ -107,7 +107,7 @@ final readonly class ChallengeIssuer
             return;
         }
 
-        DB::table('teachers')->where('id', $owner['teacher_id'] ?? 0)->lockForUpdate()->value('id');
+        DB::table('teachers')->where('id', $owner['teacher_id'])->lockForUpdate()->value('id');
     }
 
     /**

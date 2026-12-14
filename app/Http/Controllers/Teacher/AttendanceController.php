@@ -249,7 +249,7 @@ class AttendanceController extends Controller
         $students = $students->filter(fn (Student $student) => in_array(true, $takes[$student->id] ?? [], true))->values();
 
         // その日に休学中・退学済みの生徒は、表から外す
-        $awayIds = StudentLeave::awayOn($date, $students->pluck('id')->all());
+        $awayIds = StudentLeave::awayOn($date, array_values($students->map(static fn (Student $student): int => $student->id)->all()));
         [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
         foreach ($awayIds as $id) {
             unset($takes[$id]);

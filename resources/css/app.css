@@ -744,7 +744,16 @@ button {
 /* =========================
     フォーム
 ========================= */
+.form {
+    display: grid;
+    gap: 25px;
+}
 
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 15px;
+}
 
 /* =========================
     input

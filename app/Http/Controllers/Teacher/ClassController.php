@@ -229,7 +229,7 @@ class ClassController extends Controller
             ->get();
 
         // その日に休学中・退学済みの生徒は、表から外す（その生徒だけが受ける選択授業の列も出さない）
-        $awayIds = StudentLeave::awayOn($date, $students->pluck('id')->all());
+        $awayIds = StudentLeave::awayOn($date, array_values($students->map(static fn (Student $student): int => $student->id)->all()));
         [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
         $students = $students->values();
 

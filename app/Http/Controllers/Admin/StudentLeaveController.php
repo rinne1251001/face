@@ -198,7 +198,7 @@ class StudentLeaveController extends Controller
      * 入力エラーで、生徒の編集画面に戻す（エラーの袋 leave と、入力した値 leave_input）
      * 最終日の変更（update）のときは、入力した値を「登録」の欄に戻さない（keepInput: false）
      *
-     * @param  array<string, string|list<string>>  $errors
+     * @param  array<string, string|array<string>>  $errors  項目 => メッセージ（Validator の errors()->toArray() もそのまま渡せる）
      */
     private function backWithErrors(Request $request, Student $student, array $errors, bool $keepInput = true): RedirectResponse
     {

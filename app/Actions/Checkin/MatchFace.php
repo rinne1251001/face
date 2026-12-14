@@ -147,7 +147,7 @@ final readonly class MatchFace
     {
         $sameSource = isset($source['camera_id'])
             ? $log->camera_id === $source['camera_id'] && $log->teacher_id === null
-            : $log->teacher_id === ($source['teacher_id'] ?? null) && $log->camera_id === null;
+            : $log->teacher_id === $source['teacher_id'] && $log->camera_id === null;
         $sameOwner = $cardOwner === null || $log->student_id === $cardOwner->id;
         if (! $sameSource || ! $sameOwner || ! $this->isResendOf($log, $submission)) {
             throw new ConflictHttpException('この受付のキー（request_id）は、別の受付で使われています。ページを再読み込みしてください。');
