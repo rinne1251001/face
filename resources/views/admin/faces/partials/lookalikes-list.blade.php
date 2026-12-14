@@ -2,8 +2,10 @@
 <div>
     @if ($similarity === 'high')
         <span class="small">①との類似度は {{ $threshold }} 以上なのに、①と②の類似度の差（margin）が {{ $margin }} より小さく、本人と認められなかった照合</span>
-    @else
+    @elseif ($similarity === 'low')
         <span class="small">いちばん近かった生徒（①）との類似度も {{ $threshold }} より低く、本人と認められなかった照合（margin に関係なく、すべて）</span>
+    @else
+        <span class="small">本人と認められなかった照合すべて（類似度が {{ $threshold }} 以上で margin が {{ $margin }} より小さかった照合と、類似度が {{ $threshold }} より低かった照合）</span>
     @endif
 </div>
 
@@ -65,7 +67,12 @@
                     </td>
                     <td>
                         {{-- この2人の組み合わせが、何回目か（①と②が入れ替わっても同じ組み合わせ） --}}
-                        {{ $nth[$log->id] }}回目
+                        {{-- 組み合わせ（pair_key）が入っていない照合は数えられないので「－」（画面全体をエラーにしない） --}}
+                        @isset($nth[$log->id])
+                            {{ $nth[$log->id] }}回目
+                        @else
+                            －
+                        @endisset
                     </td>
                     <td>
                         {{ $log->created_at->format('Y/n/j H:i') }}
@@ -79,9 +86,13 @@
                         @if ($filtering)
                             条件に当てはまる照合はありません。
                         @else
-                            {{ $similarity === 'high'
-                                ? "margin が {$margin} より小さかった照合はありません。"
-                                : "類似度が {$threshold} より低かった照合はありません。" }}
+                            @if ($similarity === 'high')
+                                margin が {{ $margin }} より小さかった照合はありません。
+                            @elseif ($similarity === 'low')
+                                類似度が {{ $threshold }} より低かった照合はありません。
+                            @else
+                                本人と認められなかった照合はありません。
+                            @endif
                         @endif
                     </td>
                 </tr>

@@ -1,5 +1,22 @@
 @extends('layouts.app')
 @section('title', '生徒を一斉に追加（'.$year->label.'）')
+@push('styles')
+<style>
+    .no-border td:first-child,
+    .no-border td:last-child {
+        text-align: center;
+        vertical-align: middle;
+    }
+    .remove-row {
+        color: var(--color-accent);
+        font-weight: bold;
+    }
+    .add-row {
+        color: var(--color-main);
+        font-weight: bold;
+    }
+</style>
+@endpush
 @section('content')
 
 <main class="main">
@@ -27,10 +44,9 @@
         @php
             // エラーで戻ってきたときは入力していた行を、最初は空の行を10行出す
             $rows = old('students') ?: array_fill(0, 10, []);
-            $oldSubjectIds = array_map('intval', old('subject_ids', []));
         @endphp
 
-        <form method="POST" action="{{ route('admin.students.bulk.store') }}">
+        <form class="form" method="POST" action="{{ route('admin.students.bulk.store') }}">
             @csrf
 
             {{-- どの年度に登録するか --}}
@@ -67,66 +83,68 @@
                 <button type="button" id="apply-class">全行に反映</button>
             </p>
 
-            <table class="table-container">
-                <thead>
-                    <tr>
-                        <th></th>
-                        <th>名前</th>
-                        <th>フリガナ</th>
-                        <th>学籍番号</th>
-                        <th>出席番号</th>
-                        <th>クラス</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody id="rows">
-                    @foreach ($rows as $i => $row)
+            <div class="table-container no-border">
+                <table>
+                    <thead>
                         <tr>
-                            <td class="row-no">{{ $loop->iteration }}</td>
-                            <td>
-                                <input name="students[{{ $i }}][name]" value="{{ $row['name'] ?? '' }}" maxlength="100"
-                                    @class(['invalid' => $errors->has("students.$i.name")])>
-                            </td>
-                            <td>
-                                <input name="students[{{ $i }}][furigana]" value="{{ $row['furigana'] ?? '' }}" maxlength="300"
-                                    @class(['invalid' => $errors->has("students.$i.furigana")])>
-                            </td>
-                            <td>
-                                <input name="students[{{ $i }}][student_number]" value="{{ $row['student_number'] ?? '' }}" maxlength="20"
-                                    @class(['invalid' => $errors->has("students.$i.student_number")])>
-                            </td>
-                            <td>
-                                <input name="students[{{ $i }}][attend_number]" value="{{ $row['attend_number'] ?? '' }}" maxlength="20"
-                                    @class(['invalid' => $errors->has("students.$i.attend_number")])>
-                            </td>
-                            <td>
-                                <select name="students[{{ $i }}][school_class_id]"
-                                        @class(['invalid' => $errors->has("students.$i.school_class_id")])>
-                                    <option value="">選択してください</option>
-                                    @foreach ($classes as $class)
-                                        <option value="{{ $class->id }}" @selected(($row['school_class_id'] ?? '') == $class->id)>{{ $class->name }}</option>
-                                    @endforeach
-                                </select>
-                            </td>
-                            <td><button type="button" class="remove-row" title="この行を削除">×</button></td>
+                            <th></th>
+                            <th>名前</th>
+                            <th>フリガナ</th>
+                            <th>学籍番号</th>
+                            <th>出席番号</th>
+                            <th>クラス</th>
+                            <th></th>
                         </tr>
-                    @endforeach
-                </tbody>
-            </table>
-            <p><button type="button" id="add-rows">＋ 10行追加</button></p>
+                    </thead>
+                    <tbody id="rows">
+                        @foreach ($rows as $i => $row)
+                            <tr>
+                                <td class="row-no">{{ $loop->iteration }}</td>
+                                <td>
+                                    <input name="students[{{ $i }}][name]" value="{{ $row['name'] ?? '' }}" maxlength="100"
+                                        @class(['invalid' => $errors->has("students.$i.name")])>
+                                </td>
+                                <td>
+                                    <input name="students[{{ $i }}][furigana]" value="{{ $row['furigana'] ?? '' }}" maxlength="300"
+                                        @class(['invalid' => $errors->has("students.$i.furigana")])>
+                                </td>
+                                <td>
+                                    <input name="students[{{ $i }}][student_number]" value="{{ $row['student_number'] ?? '' }}" maxlength="20"
+                                        @class(['invalid' => $errors->has("students.$i.student_number")])>
+                                </td>
+                                <td>
+                                    <input name="students[{{ $i }}][attend_number]" value="{{ $row['attend_number'] ?? '' }}" maxlength="20"
+                                        @class(['invalid' => $errors->has("students.$i.attend_number")])>
+                                </td>
+                                <td>
+                                    <select name="students[{{ $i }}][school_class_id]"
+                                            @class(['invalid' => $errors->has("students.$i.school_class_id")])>
+                                        <option value="">選択してください</option>
+                                        @foreach ($classes as $class)
+                                            <option value="{{ $class->id }}" @selected(($row['school_class_id'] ?? '') == $class->id)>{{ $class->name }}</option>
+                                        @endforeach
+                                    </select>
+                                </td>
+                                <td><button type="button" class="remove-row" title="この行を削除">×</button></td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                    {{-- 行を増やすボタンは tbody の外（tfoot）に置く。tbody#rows の行は、JS が全部「生徒の行」として扱うため
+                         （中に置くと、行番号の振り直し・貼り付け・行数の上限で、ボタンの行まで生徒の行として数えてしまう） --}}
+                    <tfoot>
+                        <tr><td colspan="7"><button type="button" class="add-row" id="add-rows">＋ 10行追加</button></td></tr>
+                    </tfoot>
+                </table>
+            </div>
 
-            <fieldset>
-                <legend>受講する授業（{{ $year->label }}・全員共通・空でも可）</legend>
-                @forelse ($subjects as $subject)
-                    <label style="display:block">
-                        <input type="checkbox" name="subject_ids[]" value="{{ $subject->id }}"
-                            @checked(in_array($subject->id, $oldSubjectIds, true))>
-                        {{ $subject->name }}（{{ $subject->schedule_label }}）
-                    </label>
-                @empty
-                    <p>{{ $year->label }}の授業が登録されていません。</p>
-                @endforelse
-            </fieldset>
+            <div>
+                {{-- 受講する授業（partials.subject-picker）。チェックを付けた授業を、表の全員が受講する --}}
+                @include('admin.students.partials.subject-picker', ['note' => 'チェックを付けた授業を、表の全員が受講します'])
+
+                @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->flatten() as $message)
+                    <p class="input-error">{{ $message }}</p>
+                @endforeach
+            </div>
 
             <div>
                 <label class="checkbox">
@@ -135,7 +153,8 @@
                     照合の対象にする
                 </label>
             </div>
-            <button>まとめて保存</button>
+
+            <button class="btn">まとめて保存</button>
         </form>
     </div>
 </main>

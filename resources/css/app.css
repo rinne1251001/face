@@ -497,6 +497,23 @@ button {
     transition: opacity .2s;
 }
 
+/* 入力用テーブル */
+.no-border td {
+    padding: 0;
+    height:	2.5em;
+}
+.no-border input,
+.no-border select {
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    padding-inline: 10px;
+    border: none;
+    outline: none;
+    appearance: none;
+    -webkit-appearance: none;
+}
+
 /* =========================
     左固定のテーブル
 ========================= */
@@ -719,7 +736,18 @@ button {
     color: var(--color-white);
     cursor: pointer;
 
+    /* select の中のボタン：上の「.search-container button」（flex: none・grid・中央寄せ）を打ち消して、
+       select の幅に収める（縮められるようにして、はみ出す分は selectedcontent で「...」にする） */
+    & > button {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: block;
+        padding: 10px;
+        overflow: hidden;
+    }
     & selectedcontent {
+        display: block;
+        min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -774,6 +802,14 @@ button {
         justify-self: center;
     }
 }
+/* 絞り込みの選択欄が2列以上並ぶ幅（15rem × 2列 ＋ すき間 .5rem）のときだけ、.wide を2列分にする
+   （1列のときに span 2 にすると、はみ出した2列目ができて崩れるので、1列のときは1列のまま）
+   ※ .filter-selects の minmax(15rem …) と gap（.5rem）を変えたら、ここも合わせる */
+@container (width >= calc(15rem * 2 + .5rem)) {
+    .search-container .filter-selects .wide {
+        grid-column: span 2;
+    }
+}
 
 /* =========================
     フォーム
@@ -782,11 +818,15 @@ button {
     display: grid;
     gap: 25px;
 }
-
 .form-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(max(150px, calc(50% - 8px)), 1fr));
     gap: 15px;
+}
+.form-btn-container {
+    display: grid;
+    gap: 5px;
+    margin-top: 15px;
 }
 
 /* =========================
@@ -882,6 +922,7 @@ button {
         }
     }
 }
+
 /* =========================
     form検索
 ========================= */

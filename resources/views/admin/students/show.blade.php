@@ -98,6 +98,25 @@
 
             <hr>
 
+            {{-- 受講している授業の1週間のカレンダー（表示している年度。祝日・休校・振替・変則授業・クラスの授業変更を反映）
+                 週を移ったあとも、ページの上に戻らずにカレンダーの位置を表示する（#calendar）
+                 カレンダーで選べる日は、その年度のあいだだけ（minDate・maxDate）。年度（year）は付けたまま週を移る --}}
+            @if ($week)
+                <div id="calendar">
+                    @include('partials.week-calendar', [
+                        'week' => $week,
+                        'anchor' => 'calendar',
+                        'weekUrl' => fn (string $date): string => route('admin.students.show', [$student, 'year' => $academicYear->year, 'date' => $date]),
+                        'subjectUrl' => fn (int $id): string => route('admin.subjects.show', $id),
+                        'minDate' => $academicYear->start_date->toDateString(),
+                        'maxDate' => $academicYear->end_date->toDateString(),
+                        'weekFormat' => 'Y年n月j日',
+                    ])
+                </div>
+
+                <hr>
+            @endif
+
             {{-- 在籍の履歴（新しい年度が上） --}}
             <div>
                 <div class="table-container">

@@ -237,6 +237,8 @@ class FaceSampleController extends Controller
     //   ?similarity=high（ふだん）… 1位の類似度がしきい値（face.threshold）以上で、1位と2位の類似度の差（margin）が
     //                               規定値（face.margin）より小さかった照合（＝そっくりな生徒がいて認められなかった照合）
     //   ?similarity=low … 1位の類似度がしきい値より低かった照合すべて（だれにも似ていない顔。margin は問わない）
+    //   ?similarity=all … high と low の両方（本人と認められなかった照合すべて。本人と認められた照合は、この画面には出さない）
+    //   それ以外の値・指定なし … high
     //   検索・学科・学年・クラス・生徒・回数での絞り込みと、並び替えができる（何も並び替えていなければ新しい順）
     //   学科・学年・クラス・生徒は、①（いちばん近かった生徒）か②（2番目に近かった生徒）のどちらかが当てはまる照合
     public function lookalikes(Request $request): Response|RedirectResponse
@@ -246,21 +248,29 @@ class FaceSampleController extends Controller
         }
         $year = $this->yearOrFail($request);
 
-        $similarity = $request->query('similarity') === 'low' ? 'low' : 'high';
+        $similarity = match ($request->query('similarity')) {
+            'low' => 'low',
+            'all' => 'all',
+            default => 'high', // 指定なし（はじめて開いたとき）も high
+        };
         // 選択肢ごとの、一覧に出す照合の条件（一覧・件数・「何回目か」を数えるときに使う）
-        //   生徒が削除された照合（と、顔がだれも登録されていないときの照合）は、どちらにも出さない
+        //   生徒が削除された照合（と、顔がだれも登録されていないときの照合）は、どれにも出さない
         //   列名にテーブル名を付けていないので、回数を数えるサブクエリ（pair）の中でも、そのまま使える
+        // そっくり：類似度はしきい値以上なのに、2位との差が小さかった（登録が1人だけだと2位がいないので margin は null）
+        $isHigh = fn ($query) => $query
+            ->whereNotNull('student_id')
+            ->where('similarity', '>=', config('face.threshold'))
+            ->whereNotNull('margin')
+            ->where('margin', '<', config('face.margin'));
+        // だれにも似ていない：類似度がしきい値より低かった照合すべて（margin は問わない）
+        $isLow = fn ($query) => $query
+            ->whereNotNull('student_id')
+            ->where('similarity', '<', config('face.threshold'));
         $conditions = [
-            // そっくり：類似度はしきい値以上なのに、2位との差が小さかった（登録が1人だけだと2位がいないので margin は null）
-            'high' => fn ($query) => $query
-                ->whereNotNull('student_id')
-                ->where('similarity', '>=', config('face.threshold'))
-                ->whereNotNull('margin')
-                ->where('margin', '<', config('face.margin')),
-            // だれにも似ていない：類似度がしきい値より低かった照合すべて（margin は問わない）
-            'low' => fn ($query) => $query
-                ->whereNotNull('student_id')
-                ->where('similarity', '<', config('face.threshold')),
+            'high' => $isHigh,
+            'low' => $isLow,
+            // すべて：high か low（( … ) or ( … ) のかっこを付けて、ほかの絞り込みと混ざらないようにする）
+            'all' => fn ($query) => $query->where(fn ($w) => $w->where($isHigh)->orWhere($isLow)),
         ];
         $isLookalike = $conditions[$similarity];
 
@@ -317,7 +327,7 @@ class FaceSampleController extends Controller
                 ->where('match_logs.student_id', $studentId)
                 ->orWhere('match_logs.second_student_id', $studentId)));
 
-        // 回数：同じ2人の組み合わせが、この一覧（high か low）に全部で何回出ているか
+        // 回数：同じ2人の組み合わせが、この一覧（high・low・all）に全部で何回出ているか
         if ($pairCount !== '') {
             $range = self::PAIR_COUNT_RANGES[$pairCount];
             $query->where($this->pairCount($isLookalike), '>=', $range['min']);
@@ -348,7 +358,7 @@ class FaceSampleController extends Controller
 
         // 同じ2人の組み合わせが、この一覧に何回目に出たか（古い順に数える）と、全部で何回か
         //   1位と2位が入れ替わっても同じ組み合わせとして数える。2位の記録がない照合は、1位の生徒だけで数える（pair_key。MatchLog::pairKeyOf()）
-        //   （絞り込みに関係なく、この一覧（high か low）の全部の照合で数える。pair_key の索引で、このページの組み合わせの分だけ読む）
+        //   （絞り込みに関係なく、この一覧（high・low・all）の全部の照合で数える。pair_key の索引で、このページの組み合わせの分だけ読む）
         $keys = $logs->pluck('pair_key')->filter()->unique()->values();
         $nth = [];
         $totals = [];
@@ -390,7 +400,7 @@ class FaceSampleController extends Controller
             ->view('admin.faces.lookalikes', $data + [
                 'year' => $year,
                 ...$this->enrollmentFilterOptions($year), // 学科・学年・クラスの選択肢
-                // 生徒の選択肢：この一覧（high か low）に①か②で出てくる生徒（フリガナ順）
+                // 生徒の選択肢：この一覧（high・low・all）に①か②で出てくる生徒（フリガナ順）
                 'students' => Student::query()
                     ->where(fn ($w) => $w
                         ->whereIn('id', MatchLog::query()->where($isLookalike)->select('student_id'))
@@ -404,7 +414,7 @@ class FaceSampleController extends Controller
             ->header('Vary', 'X-Requested-With');
     }
 
-    // 同じ2人の組み合わせが、そっくり一覧（high か low）に何回出ているかを数えるサブクエリ
+    // 同じ2人の組み合わせが、そっくり一覧（high・low・all）に何回出ているかを数えるサブクエリ
     //   $untilThis が true なら「この照合までに何回目か」（古い順。同じ時刻なら、先に記録したほうが先）
     //   組み合わせは pair_key で比べる（1位と2位が入れ替わっても同じ値。索引 match_logs_pair_key_index が使える）
     //   数える側の照合は pair という名前にする（外側の照合は match_logs）

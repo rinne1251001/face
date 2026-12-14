@@ -13,20 +13,6 @@
             border-bottom: 1.5px solid var(--color-main);
         }
 
-        form {
-            display: grid;
-            gap: 20px;
-        }
-
-        fieldset {
-            display: grid;
-            gap: 30px;
-            border: none;
-            margin: 0;
-            padding: 0;
-            min-width: 0;
-        }
-
         .check-container {
             position: relative;
             justify-self: start;
@@ -293,7 +279,7 @@
 
         @include('admin.partials.year-lock-notice', ['year' => $year])
 
-        <form method="POST" action="{{ $subject->exists ? route('admin.subjects.update', $subject) : route('admin.subjects.store') }}">
+        <form class="form" method="POST" action="{{ $subject->exists ? route('admin.subjects.update', $subject) : route('admin.subjects.store') }}">
             @csrf
             @if ($subject->exists)
                 @method('PUT')
@@ -303,30 +289,32 @@
             @endif
 
             {{-- 読み取り専用の年度では、入力欄をまとめて押せなくする --}}
-            <fieldset @disabled(! $year->isEditable())>
+            <fieldset class="form" @disabled(! $year->isEditable())>
 
-                <div>
-                    <div class="input">
-                        <label for="name">授業名</label>
-                        <input id="name" name="name" value="{{ old('name', $subject->name) }}" placeholder="例：数学" required autofocus>
+                <div class="form-grid">
+                    <div>
+                        <div class="input">
+                            <label for="name">授業名</label>
+                            <input id="name" name="name" value="{{ old('name', $subject->name) }}" placeholder="例：数学" required autofocus>
+                        </div>
+                        @foreach ($errors->get('name') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
-                    @foreach ($errors->get('name') as $message)
-                        <p class="input-error">{{ $message }}</p>
-                    @endforeach
-                </div>
 
-                <div>
-                    <div class="input">
-                        <label for="grade">学年</label>
-                        <select class="selectbox" id="grade" name="grade" required>
-                            @for ($g = 1; $g <= $maxGrade; $g++)
-                                <option value="{{ $g }}" @selected((int) old('grade', $subject->grade) === $g)>{{ $g }}年</option>
-                            @endfor
-                        </select>
+                    <div>
+                        <div class="input">
+                            <label for="grade">学年</label>
+                            <select class="selectbox" id="grade" name="grade" required>
+                                @for ($g = 1; $g <= $maxGrade; $g++)
+                                    <option value="{{ $g }}" @selected((int) old('grade', $subject->grade) === $g)>{{ $g }}年</option>
+                                @endfor
+                            </select>
+                        </div>
+                        @foreach ($errors->get('grade') as $message)
+                            <p class="input-error">{{ $message }}</p>
+                        @endforeach
                     </div>
-                    @foreach ($errors->get('grade') as $message)
-                        <p class="input-error">{{ $message }}</p>
-                    @endforeach
                 </div>
 
                 {{-- 担当教師（複数可）：検索して選ぶと、下の一覧に追加される --}}
@@ -480,11 +468,11 @@
 
             </fieldset>
 
-            <div>
+            <div class="form-btn-container">
                 @if ($year->isEditable())
                     <button class="btn">保存</button>
                 @endif
-                <a href="{{ route('admin.subjects.index', ['year' => $year->year]) }}">授業一覧へ戻る</a>
+                <a class="btn-white" href="{{ route('admin.subjects.index', ['year' => $year->year]) }}">授業一覧へ戻る</a>
             </div>
         </form>
     </div>

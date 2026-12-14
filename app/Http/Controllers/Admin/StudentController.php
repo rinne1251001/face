@@ -16,12 +16,15 @@ use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
+use App\Services\SubjectClassMap;
+use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -204,8 +207,10 @@ class StudentController extends Controller
     }
 
 
-    public function show(Request $request, Student $student): View
+    public function show(Request $request, Student $student, WeekTimetable $timetable, SubjectClassMap $classMap): View
     {
+        $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]); // カレンダーで表示する週（その日を含む週）
+
         // 画面で使う関連を、まとめて読み込む（関連ごとに SQL 1回。在籍が何年分あっても SQL は増えない）
         //   年度は生徒ではなく在籍（enrollments）ごとにある。在籍と一緒に、年度・クラス・クラス担任も読み込む
         $student->load([
@@ -236,7 +241,47 @@ class StudentController extends Controller
             'academicYear' => $enrollment?->academicYear, // 表示している在籍の年度
             'enrollments' => $enrollments,
             'faceSamples' => $student->faceSamples,
-        ]);
+            // 受講している授業の1週間のカレンダー（在籍が1つもなければ出さないので、week は null）
+        ] + ($enrollment !== null
+            ? $this->weekCalendar($request, $student, $enrollment, $timetable, $classMap)
+            : ['week' => null]));
+    }
+
+    // 生徒が受講している授業の1週間のカレンダー（クラスの詳細のカレンダーと同じ WeekTimetable で作る）
+    //   表示している在籍の年度の、受講している授業だけを出す（出席を取るときの「受けるはずの生徒」と同じ考え方）
+    //   クラスが決まっていれば、そのクラスが受ける時限だけ（クラスの授業変更でやめた時限は出さない）。未定なら、授業の時限すべて
+    //   祝日・休校・振替・変則授業も反映する
+    /** @return array<string, mixed> */
+    private function weekCalendar(Request $request, Student $student, Enrollment $enrollment, WeekTimetable $timetable, SubjectClassMap $classMap): array
+    {
+        $year = $enrollment->academicYear;
+
+        // 表示する週（月曜日）。指定がなければ、年度の途中なら今週、年度の外なら年度の最初の週
+        $today = today();
+        $date = match (true) {
+            $request->filled('date') => Carbon::parse((string) $request->query('date')),
+            $today->between($year->start_date, $year->end_date) => $today,
+            default => Carbon::instance($year->start_date),
+        };
+        $monday = $date->startOfWeek(Carbon::MONDAY);
+
+        // academicYear … 授業の期間（前期・後期など）を調べるため
+        // どのクラスの授業か（授業変更の反映に使う）は、SubjectClassMap で SQL 1本で求める（受講生と在籍を読み込まない）
+        $subjects = $classMap->apply($student->subjects()
+            ->where('subjects.academic_year_id', $year->id)
+            ->with(['academicYear', 'schedules'])
+            ->orderBy('name')
+            ->get());
+
+        return [
+            'week' => $timetable->build($monday, $subjects, $enrollment->school_class_id),
+            'hasSubjects' => $subjects->isNotEmpty(), // false なら「受講している授業はありません」と出す
+            'monday' => $monday,
+            'isThisWeek' => $monday->isSameDay($today->copy()->startOfWeek(Carbon::MONDAY)),
+            // 前の週・次の週が、この年度にかかっているか（かかっていなければ、◀・▶ を出さない）
+            'hasPrevWeek' => $monday->copy()->subDay()->gte($year->start_date),
+            'hasNextWeek' => $monday->copy()->addWeek()->lte($year->end_date),
+        ];
     }
 
     // 一斉追加の画面
@@ -245,12 +290,18 @@ class StudentController extends Controller
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
 
+        $subjects = $this->subjectsOf($year);
+
         return view('admin.students.bulk', [
-            'year'        => $year,
-            'departments' => Department::orderBy('id')->get(),
-            'maxGrade'    => Department::maxYears(),
-            'classes'     => $this->classesOf($year),
-            'subjects'    => $this->subjectsOf($year),
+            'year'               => $year,
+            'departments'        => Department::orderBy('id')->get(),
+            'maxGrade'           => Department::maxYears(),
+            'classes'            => $this->classesOf($year),
+            'subjects'           => $subjects,
+            'subjectOptions'     => $this->subjectOptions($subjects), // 受講する授業の検索の候補
+            // 受講する授業の表に最初から出す授業：入力エラーで戻ってきたときは、さっきチェックしていた授業（最初は空）
+            //   前回の入力は文字列や null のこともあるので、必ず配列にする
+            'selectedSubjectIds' => array_map('intval', (array) old('subject_ids', [])),
         ]);
     }
 
@@ -473,6 +524,21 @@ class StudentController extends Controller
         return Subject::with('schedules')->where('subjects.academic_year_id', $year->id)->orderBySchedule()->get();
     }
 
+    // 受講する授業の検索の候補（partials.subject-picker の JS に渡す。時間割の順で、表に追加した行もこの順に並ぶ）
+    /**
+     * @param  \Illuminate\Database\Eloquent\Collection<int, Subject>  $subjects  subjectsOf() の戻り値
+     * @return array<int, array{id: int, name: string, schedule: string, grade: int}>
+     */
+    private function subjectOptions($subjects): array
+    {
+        return $subjects->map(fn (Subject $subject): array => [
+            'id'       => $subject->id,
+            'name'     => $subject->name,
+            'schedule' => $subject->schedule_label, // 「月曜 1限・水曜 3〜5限」（決まっていなければ「不定期」）
+            'grade'    => $subject->grade,
+        ])->values()->all();
+    }
+
     // 受講する授業を、この年度の分だけ入れ替える
     // （$student->subjects()->sync() だと、ほかの年度の授業まで外れて、去年の受講の記録が消えてしまう）
     /** @param  array<int, int>  $subjectIds */
@@ -499,6 +565,8 @@ class StudentController extends Controller
             ->pluck('id')
             ->all();
 
+        $subjects = $this->subjectsOf($year);
+
         return [
             'year'               => $year,
             'student'            => $student,
@@ -506,7 +574,8 @@ class StudentController extends Controller
             'departments'        => Department::orderBy('id')->get(),
             'maxGrade'           => Department::maxYears(),
             'classes'            => $this->classesOf($year),
-            'subjects'           => $this->subjectsOf($year),
+            'subjects'           => $subjects,
+            'subjectOptions'     => $this->subjectOptions($subjects), // 受講する授業の検索の候補
             'leaves'             => $leaves,
             'removableLeaveIds'  => $removableLeaveIds,
             'selectedSubjectIds' => array_map('intval', $hasOld

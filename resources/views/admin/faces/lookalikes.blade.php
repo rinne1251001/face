@@ -44,9 +44,11 @@
                 </div>
                 <div class="filter-selects">
                     {{-- 選ぶと、すぐにその条件で表示し直す（選択肢ごとに、件数と人数を出す。この件数は絞り込みに関係なく全部の数） --}}
-                    <select name="similarity" aria-label="表示する照合" onchange="this.form.requestSubmit()">
+                    {{-- wide：選択肢の文が長いので、2列並ぶ幅のときは2列分使う（1列のときは1列のまま。app.css） --}}
+                    <select class="wide" name="similarity" aria-label="表示する照合" onchange="this.form.requestSubmit()">
                         <button data-placeholder="類似度"><selectedcontent></selectedcontent></button>
-                        <option value="">すべての照合</option>
+                        {{-- value を空にすると、はじめて開いたとき（指定なし＝類似度が高い照合）と見分けられないので all にする --}}
+                        <option value="all" @selected($similarity === 'all')>すべての照合（類似度が高い・低いの両方）</option>
                         <option value="high" @selected($similarity === 'high')>類似度が{{ $threshold }}以上（そっくりな生徒がいる照合）</option>
                         <option value="low" @selected($similarity === 'low')>類似度が{{ $threshold }}より低い（だれにも似ていない顔・margin に関係なくすべて）</option>
                     </select>
@@ -72,7 +74,7 @@
                 {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
                 <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
                 <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
-                {{-- 絞り込んでいるときだけ出す（high・low の選択はそのまま） --}}
+                {{-- 絞り込んでいるときだけ出す（high・low・all の選択はそのまま） --}}
                 @if ($filtering)
                     <a class="clear-link" href="{{ route('admin.faces.lookalikes', ['similarity' => $similarity]) }}">クリア</a>
                 @endif

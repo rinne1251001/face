@@ -23,6 +23,14 @@ class MatchLogFactory extends Factory
             'accepted' => true,
             'model_version' => config('face.model_version'),
             'teacher_id' => null, // 管理者の照合テストなら null
+            // 1位と2位の組み合わせ（そっくり一覧の「何回目」・回数の絞り込みに使う。MatchLog::pairKeyOf()）
+            //   モデルの保存（create()）なら MatchLog の saving で入るが、raw() の値を MatchLog::insert() でまとめて入れると
+            //   saving が動かずに null のままになるので、ここでも入れる（TestAttendanceSeeder がまとめて入れている）
+            //   上の student_id・second_student_id（呼ぶ側で渡した値を含む）が決まってから求める
+            'pair_key' => fn (array $attributes): ?string => MatchLog::pairKeyOf(
+                isset($attributes['student_id']) ? (int) $attributes['student_id'] : null,
+                isset($attributes['second_student_id']) ? (int) $attributes['second_student_id'] : null,
+            ),
         ];
     }
 
