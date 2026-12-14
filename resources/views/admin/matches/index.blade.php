@@ -17,11 +17,11 @@
 
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.matches.index') }}" role="search">
-                <div style="display: flex;">
+                <div class="search-row">
                     <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・出席番号・クラスで検索..." aria-label="照合した生徒を検索">
                     <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、いちばん近かった生徒の、選んでいる年度の在籍で絞り込む） --}}
                     <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
                         <button data-placeholder="学科で絞り込む"><selectedcontent></selectedcontent></button>

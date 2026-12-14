@@ -48,11 +48,11 @@
         <div class="index-container">
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.faces.index') }}" role="search">
-                <div style="display: flex;">
+                <div class="search-row">
                     <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号で検索..." aria-label="生徒を検索">
                     <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 学科・学年・クラス（今年度の在籍で絞り込む） --}}
                     @include('admin.partials.enrollment-filters')
                     {{-- 登録品質（表の「登録品質」と同じ判定） --}}
