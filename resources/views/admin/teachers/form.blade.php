@@ -59,19 +59,8 @@
                 @endforeach
             </div>
 
-            {{-- 打ち間違えると、その先生がログインできなくなるので、2回入れてもらう --}}
-            <div>
-                <div class="input">
-                    <label for="password_confirmation">パスワード（確認のためもう一度）</label>
-                    <input type="password" name="password_confirmation" id="password_confirmation" autocomplete="new-password" @required(! $teacher->exists)>
-                </div>
-                @foreach ($errors->get('password_confirmation') as $message)
-                    <p class="input-error">{{ $message }}</p>
-                @endforeach
-            </div>
-
             @if ($teacher->exists)
-                <br><span class="muted">変更しない場合は、2つとも空欄のままにしてください。</span>
+                <br><span class="muted">変更しない場合は空欄のままにしてください。</span>
             @endif
             </p>
             <p>

@@ -19,33 +19,18 @@ return new class extends Migration
             // 打刻が起きた時刻（出席・遅刻の判定に使った時刻）。created_at はサーバーに届いた時刻として残る
             // 手動で登録した出欠は null
             $table->timestamp('checked_at')->nullable();
-            // 判定に使った時刻の根拠（App\Services\Checkin\OccurredAt。手動で登録した出欠は null / false）
-            //   time_source        … どの時刻で判定したか（server / client / client_delayed）
-            //   client_captured_at … 端末が送ってきた時刻そのもの（使わなかったときも残す。送られてこなければ null）
-            //   needs_review       … 先生の確認が必要か（回線が切れていて、あとから届いた打刻）
-            $table->string('time_source', 20)->nullable();
-            $table->timestamp('client_captured_at', 3)->nullable();
-            $table->boolean('needs_review')->default(false);
             $table->string('status', 20)->default('present');
             $table->string('method', 20);
             $table->foreignId('match_log_id')->nullable()->constrained()->nullOnDelete();
             // 端末が送る冪等キー（同じ受付の再送を見分ける）。1回の受付で複数の授業を記録することがあるので一意にはしない
             $table->uuid('request_id')->nullable();
-            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete(); // 手動で登録・変更した先生
-            // どの端末で記録したか（監査のため。入校証のみの受付には照合ログがないので、ここに残す）
-            //   camera_id              … 教室のカメラで記録した（先生の端末・手動の記録なら null）
-            //   recorded_by_teacher_id … 先生の受付の画面で記録した（カメラ・手動の記録なら null）
-            //   カメラ・先生を削除しても、記録は残す（null に戻す）
-            $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
-            $table->foreignId('recorded_by_teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
+            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
             $table->timestamps();
 
             // 二重登録の防止（クラス別の一覧のように「生徒」から探すときもこれが使われる）
             $table->unique(['student_id', 'subject_id', 'date', 'period']);
             // 出席受付・出席一覧・人数の集計は「授業・日付・時限」で探すので、その順の索引を付ける
             $table->index(['subject_id', 'date', 'period']);
-            // 「確認が必要な打刻」を授業・日付ごとに探す
-            $table->index(['needs_review', 'subject_id', 'date'], 'attendances_needs_review_index');
         });
 
         // 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）
@@ -56,20 +41,15 @@ return new class extends Migration
             $table->unsignedBigInteger('subject_id');
             $table->date('date');
             $table->unsignedTinyInteger('period');
-            // change … 出欠を変えた（ApplyManualChanges）／ review … 遅れて届いた打刻を確認済みにした（状態は変えていない。ConfirmReviews）
-            $table->string('action', 20)->default('change');
             $table->string('before_status', 20)->nullable(); // null = 変更前は記録がなかった
             $table->string('after_status', 20)->nullable();  // null = 未記録に戻した（記録を消した）
             $table->string('before_method', 20)->nullable(); // 変更前の記録の方法（顔認証だったものを手動で変えた、などがわかる）
-            // 変えた記録を作った受付の request_id（顔認証・入校証の記録だけ）。その受付の送り直しは記録し直さない（RecordAttendance）
-            $table->uuid('request_id')->nullable();
             $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
             $table->timestamp('created_at')->useCurrent();
 
             // 「この授業・この日・この時限」の変更履歴と、「この生徒」の変更履歴を探す
             $table->index(['subject_id', 'date', 'period']);
             $table->index(['student_id', 'created_at']);
-            $table->index('request_id'); // 送り直しが届いたときに、先生が変えた受付かを調べる（RecordAttendance）
         });
     }
 

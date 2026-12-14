@@ -38,14 +38,15 @@
         <div class="index-container">
             {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
             <form class="search-container" method="GET" action="{{ route('admin.faces.lookalikes') }}" role="search">
-                <div style="display: flex;">
+                <div class="search-row">
                     <input type="search" name="q" value="{{ $q }}" placeholder="①・②の名前・学籍番号で検索..." aria-label="照合した生徒を検索">
                     <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                 </div>
-                <div>
+                <div class="filter-selects">
                     {{-- 選ぶと、すぐにその条件で表示し直す（選択肢ごとに、件数と人数を出す。この件数は絞り込みに関係なく全部の数） --}}
                     <select name="similarity" aria-label="表示する照合" onchange="this.form.requestSubmit()">
                         <button data-placeholder="類似度"><selectedcontent></selectedcontent></button>
+                        <option value="">すべての照合</option>
                         <option value="high" @selected($similarity === 'high')>類似度が{{ $threshold }}以上（そっくりな生徒がいる照合）</option>
                         <option value="low" @selected($similarity === 'low')>類似度が{{ $threshold }}より低い（だれにも似ていない顔・margin に関係なくすべて）</option>
                     </select>

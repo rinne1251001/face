@@ -6,7 +6,6 @@ namespace App\Models;
 
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
-use App\Enums\TimeSource;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -23,13 +22,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property AttendanceMethod $method
  * @property int|null $match_log_id
  * @property int|null $teacher_id
- * @property CarbonImmutable|null $checked_at 打刻が起きた時刻（判定に使った時刻。手動の記録は null）
- * @property TimeSource|null $time_source 判定にどの時刻を使ったか（手動の記録は null）
- * @property CarbonImmutable|null $client_captured_at 端末が送ってきた時刻そのもの（使わなかったときも残す）
- * @property bool $needs_review 先生の確認が必要か（回線が切れていて、あとから届いた打刻など）
+ * @property CarbonImmutable|null $checked_at 打刻が起きた時刻（手動の記録は null）
  * @property string|null $request_id 端末が送る冪等キー（同じ受付の再送を見分ける）
- * @property int|null $camera_id 教室のカメラで記録した（先生の受付の画面・手動の記録なら null）
- * @property int|null $recorded_by_teacher_id 先生の受付の画面で記録した（カメラ・手動の記録なら null。手動の記録の先生は teacher_id）
  */
 class Attendance extends Model
 {
@@ -44,12 +38,7 @@ class Attendance extends Model
         'match_log_id',
         'teacher_id',
         'checked_at',
-        'time_source',
-        'client_captured_at',
-        'needs_review',
         'request_id',
-        'camera_id',
-        'recorded_by_teacher_id',
     ];
 
     /** @return array<string, string> */
@@ -60,9 +49,6 @@ class Attendance extends Model
             'method' => AttendanceMethod::class,
             'period' => 'integer',
             'checked_at' => 'immutable_datetime',
-            'time_source' => TimeSource::class,
-            'client_captured_at' => 'immutable_datetime',
-            'needs_review' => 'boolean',
         ];
     }
 
@@ -83,20 +69,6 @@ class Attendance extends Model
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
-    }
-
-    // 記録した教室のカメラ（先生の受付の画面・手動の記録は null）
-    /** @return BelongsTo<Camera, $this> */
-    public function camera(): BelongsTo
-    {
-        return $this->belongsTo(Camera::class);
-    }
-
-    // 受付の画面で記録した先生（カメラ・手動の記録は null。手動で登録・変更した先生は teacher()）
-    /** @return BelongsTo<Teacher, $this> */
-    public function recordedByTeacher(): BelongsTo
-    {
-        return $this->belongsTo(Teacher::class, 'recorded_by_teacher_id');
     }
 
     // 顔認証の照合ログ（手動・入校証のみの記録は null）

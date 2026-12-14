@@ -55,28 +55,6 @@
                         <br><small>教室がまだ登録されていません。</small>
                     @endif
                 </p>
-
-                {{-- 担任（何人でも・なしでも可）。教師の画面の「受け持ちクラス」と同じ設定 --}}
-                <fieldset class="homeroom-teachers">
-                    <legend>担任（なしでも可・何人でも選べます）</legend>
-                    @if ($teachers->count() > 10)
-                        {{-- name を付けないので、検索の文字そのものは送信されない --}}
-                        <input type="search" id="teacher-filter" placeholder="名前・ログインIDで絞り込む" autocomplete="off" aria-label="担任の候補を絞り込む">
-                    @endif
-                    @forelse ($teachers as $teacher)
-                        <label style="display:block" data-teacher-option="{{ mb_strtolower($teacher->name.' '.$teacher->login_id) }}">
-                            <input type="checkbox" name="teacher_ids[]" value="{{ $teacher->id }}"
-                                @checked(in_array($teacher->id, $selectedTeacherIds, true))>
-                            {{ $teacher->name }} 先生
-                            <span class="muted">（{{ $teacher->login_id }}{{ $teacher->can_login ? '' : '・ログインできない設定' }}）</span>
-                        </label>
-                    @empty
-                        <p>教師がまだ登録されていません。</p>
-                    @endforelse
-                    @foreach (collect($errors->get('teacher_ids'))->merge($errors->get('teacher_ids.*'))->flatten()->unique() as $message)
-                        <p class="input-error">{{ $message }}</p>
-                    @endforeach
-                </fieldset>
             </fieldset>
             @if ($errors->any())
                 <ul class="error">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
@@ -89,21 +67,3 @@
     </div>
 </main>
 @endsection
-
-@push('scripts')
-    <script>
-        // 担任の候補の絞り込み（全角・半角、大文字・小文字、空白の違いは無視する。チェックした教師は、絞り込んでも消さない）
-        document.addEventListener('DOMContentLoaded', () => {
-            const filter = document.getElementById('teacher-filter');
-            if (!filter) return;
-            const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
-            filter.addEventListener('input', () => {
-                const word = norm(filter.value);
-                document.querySelectorAll('[data-teacher-option]').forEach((label) => {
-                    const checked = label.querySelector('input').checked;
-                    label.hidden = word !== '' && !checked && !norm(label.dataset.teacherOption).includes(word);
-                });
-            });
-        });
-    </script>
-@endpush

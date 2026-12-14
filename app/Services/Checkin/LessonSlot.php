@@ -11,11 +11,9 @@ use App\Services\CheckinWindow;
 final readonly class LessonSlot
 {
     /**
-     * 次の3つは ClassroomLessons::in()（教室のカメラ）のときだけ入る。教室のカメラが「この生徒はこの教室の受講者か」を確かめるのに使う
-     *
-     * @param  list<int>  $roomIds  この時限の教室（クラスごとに違う教室をすべて）
-     * @param  list<int|null>  $roomClassIds  この教室でこの時限を受けるクラスの ID（クラスの受講生がいない授業は [null]）
-     * @param  bool  $unassignedHere  クラスのある授業で、クラス未定の受講生がこの教室で受けるか
+     * @param  list<int>  $roomIds  この時限の教室（ClassroomLessons::forStudent() では、その生徒のクラスの教室）
+     * @param  list<int|null>  $roomClassIds  この教室でこの時限を受けるクラスの ID（null はクラス未定の生徒）。
+     *                                        ClassroomLessons::in() のときだけ入る（教室のカメラが「受講者か」を確かめるのに使う）
      */
     public function __construct(
         public Subject $subject,
@@ -23,6 +21,5 @@ final readonly class LessonSlot
         public CheckinWindow $window,
         public array $roomIds = [],
         public array $roomClassIds = [],
-        public bool $unassignedHere = false,
     ) {}
 }

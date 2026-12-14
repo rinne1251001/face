@@ -16,11 +16,11 @@
             <div class="index-container">
                 {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
                 <form class="search-container" method="GET" action="{{ route('admin.cards.index') }}" role="search">
-                    <div style="display: flex;">
+                    <div class="search-row">
                         <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号・IDmで検索..." aria-label="入校証を検索">
                         <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                     </div>
-                    <div>
+                    <div class="filter-selects">
                         {{-- 学科・学年・クラス（持ち主の、今年度の在籍で絞り込む） --}}
                         @include('admin.partials.enrollment-filters')
                         {{-- 生徒の選択肢は、学科・学年・クラスを選んでいたら、その生徒だけ（フリガナ順） --}}

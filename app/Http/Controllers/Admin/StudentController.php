@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\SortsList;
@@ -12,17 +10,15 @@ use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
-use App\Models\StudentLeave;
 use App\Models\Subject;
-use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
-use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -77,8 +73,6 @@ class StudentController extends Controller
         $query = Student::query()
             // その年度の在籍（クラス・出席番号）も一緒に読み込む。ビューでは $student->enrollmentFor($year) で使う
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
-            // 今日にかかっている休学・退学（状態の列に「休学中」「退学」と出す）
-            ->with(['leaves' => fn ($leave) => $leave->covering(today())])
             ->withCount('faceSamples')
             // その年度に在籍している生徒だけ
             // 学科・学年・クラスは年度ごとの在籍に記録しているので、その年度の在籍で絞り込む
@@ -90,15 +84,15 @@ class StudentController extends Controller
                 ->when(is_int($classId) && $classId > 0, fn ($e) => $e->where('school_class_id', $classId)))
             // キーワード（空なら絞り込まない：名前・フリガナ・学籍番号・出席番号・クラス名）
             ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
-                ->whereRaw(Like::sql('name'), [Like::contains($q)])
-                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
-                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])
+                ->where('name', 'like', "%{$q}%")
+                ->orWhere('furigana', 'like', "%{$q}%")
+                ->orWhere('student_number', 'like', "%{$q}%")
                 // 出席番号とクラス名は、その年度の在籍で探す
                 ->orWhereHas('enrollments', fn ($e) => $e
                     ->where('academic_year_id', $year->id)
                     ->where(fn ($e) => $e
-                        ->whereRaw(Like::sql('attend_number'), [Like::contains($q)])
-                        ->orWhereHas('schoolClass', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)]))))))
+                        ->where('attend_number', 'like', "%{$q}%")
+                        ->orWhereHas('schoolClass', fn ($c) => $c->where('name', 'like', "%{$q}%"))))))
             // 顔写真（登録済・未登録）
             ->when($faces === 'registered', fn ($query) => $query->has('faceSamples'))
             ->when($faces === 'unregistered', fn ($query) => $query->doesntHave('faceSamples'));
@@ -214,8 +208,6 @@ class StudentController extends Controller
                 'department', // 学科は年度ごと（転科した生徒は、年度によって違う）
                 'schoolClass.teachers' => fn ($query) => $query->orderBy('name'), // クラス担任（名前順）
             ]),
-            // 休学・退学（初日の順）
-            'leaves' => fn ($query) => $query->orderBy('start_date')->orderBy('id'),
             // 顔写真（画像があるものだけ）。特徴量（embedding）は大きいので読み込まない
             'faceSamples' => fn ($query) => $query
                 ->select(['id', 'student_id', 'image_path', 'model_version', 'created_at'])
@@ -396,8 +388,7 @@ class StudentController extends Controller
         return redirect()->route('admin.students.edit', [$student, 'year' => $year->year])->with('status', '保存しました。');
     }
 
-    // 顔写真のファイルを消す FaceImageStore は、メソッドの引数で受け取る（コンテナから直接取り出さない）
-    public function destroy(Request $request, Student $student, FaceImageStore $images): RedirectResponse
+    public function destroy(Request $request, Student $student): RedirectResponse
     {
         $year = $this->yearOfStudent($request, $student); // 削除したあとに戻る一覧の年度
 
@@ -412,20 +403,11 @@ class StudentController extends Controller
         }
 
         // 生徒を消してから（顔データ・在籍・受講授業・出席記録は外部キー制約で一緒に削除される）、
-        // 確定したあとで顔写真のファイルとフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
+        // 確定したあとで顔写真のフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
         // （照合の索引（FaceIndex）は、Student の observer が版を上げる）
-        // 写真は、行に入っているパスで消す（生体データ用の鍵（FACE_DATA_KEY）を変えて、フォルダ名の求め方が変わっていても消せるように。FaceImageStore）
-        $paths = array_values(array_filter(
-            $student->faceSamples()->pluck('image_path')->all(),
-            static fn (mixed $path): bool => is_string($path) && $path !== '',
-        ));
-        DB::transaction(function () use ($student, $images, $paths): void {
-            $studentId = $student->id;
+        DB::transaction(function () use ($student): void {
             $student->delete();
-            DB::afterCommit(static function () use ($images, $paths, $studentId): void {
-                $images->delete($paths);
-                $images->deleteStudent($studentId);
-            });
+            DB::afterCommit(static fn () => Storage::disk('local')->deleteDirectory("faces/{$student->id}"));
         });
 
         return redirect()->route('admin.students.index', ['year' => $year->year])->with('status', '削除しました。');
@@ -489,16 +471,6 @@ class StudentController extends Controller
         // 入力エラーで戻ってきたときは、さっき選んでいたチェック状態を使う
         $hasOld = session()->hasOldInput();
 
-        // 休学・退学の記録（初日の順）。取り消せるのは、初日を含む年度が読み取り専用でないものだけ
-        $leaves = $student->exists ? $student->leaves()->orderBy('start_date')->orderBy('id')->get() : collect();
-        $years = $leaves->isEmpty() ? collect() : AcademicYear::query()->get();
-        $removableLeaveIds = $leaves
-            ->filter(fn (StudentLeave $leave): bool => $years
-                ->first(fn (AcademicYear $y): bool => $leave->start_date->between($y->start_date, $y->end_date))
-                ?->isEditable() ?? true)
-            ->pluck('id')
-            ->all();
-
         return [
             'year'               => $year,
             'student'            => $student,
@@ -507,8 +479,6 @@ class StudentController extends Controller
             'maxGrade'           => Department::maxYears(),
             'classes'            => $this->classesOf($year),
             'subjects'           => $this->subjectsOf($year),
-            'leaves'             => $leaves,
-            'removableLeaveIds'  => $removableLeaveIds,
             'selectedSubjectIds' => array_map('intval', $hasOld
                 ? (array) old('subject_ids', []) // 前回の入力は文字列や null のこともあるので、必ず配列にする
                 : ($student->exists ? $student->subjects->where('academic_year_id', $year->id)->pluck('id')->all() : [])),

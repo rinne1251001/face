@@ -12,10 +12,8 @@ use App\Models\AcademicYear;
 use App\Models\FaceSample;
 use App\Models\MatchLog;
 use App\Models\Student;
-use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
 use App\Services\Face\FaceVector;
-use App\Support\Like;
 use Closure;
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,8 +24,12 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 // 顔写真（サンプルデータ）の登録・画像の表示・削除（管理者のみ）
 class FaceSampleController extends Controller
@@ -65,10 +67,7 @@ class FaceSampleController extends Controller
         '5-' => ['label' => '5回以上', 'min' => 5, 'max' => null],
     ];
 
-    public function __construct(
-        private FaceQuality $quality,
-        private FaceImageStore $images, // 顔写真のファイル（暗号化して保存する。推測できないフォルダ名）
-    ) {}
+    public function __construct(private FaceQuality $quality) {}
 
     // 顔写真の一覧（生徒ごとに、顔写真・登録品質・特徴量・照合の成功率）。config('app.per_page') 人ずつ
     //   検索・学科・学年・クラス・登録品質・成功率での絞り込みと、並び替えができる
@@ -92,19 +91,14 @@ class FaceSampleController extends Controller
         // 今のモデルの写真（照合に使われる写真）だけにする条件
         $usable = fn ($f) => $f->where('model_version', $version);
 
-        // 写真は、一覧に出す列だけ読む。特徴量（暗号化した約7KB）は、今のモデルの写真の分だけ読む
-        //（登録品質 FaceQuality::of() が使う。古いモデルの写真の特徴量は使わないので、DB から送らせない）
         $query = Student::query()
-            ->with(['faceSamples' => fn ($q) => $q
-                ->select(['id', 'student_id', 'image_path', 'dimension', 'model_version', 'created_at'])
-                ->selectRaw('case when model_version = ? then embedding end as embedding', [$version])
-                ->orderBy('id')])
+            ->with(['faceSamples' => fn ($q) => $q->orderBy('id')])
             ->withCount(['faceSamples as usable_count' => $usable]) // 照合に使える写真の枚数（「特徴量」の並び替えに使う）
             // キーワード：名前・フリガナ・学籍番号
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
-                ->whereRaw(Like::sql('name'), [Like::contains($q)])
-                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
-                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])))
+                ->where('name', 'like', "%{$q}%")
+                ->orWhere('furigana', 'like', "%{$q}%")
+                ->orWhere('student_number', 'like', "%{$q}%")))
             ->when($this->hasEnrollmentFilter($filters), fn ($w) => $w->whereHas('enrollments', $this->enrollmentCondition($year, $filters)))
             // 登録品質のうち、写真の枚数だけで決まるもの（未登録 … 今のモデルの写真がない／1枚だけ）
             ->when($quality === 'none', fn ($w) => $w->whereDoesntHave('faceSamples', $usable))
@@ -265,22 +259,13 @@ class FaceSampleController extends Controller
         $isLookalike = $conditions[$similarity];
 
         // 選択肢ごとの件数と人数（いちばん近かった生徒①の人数）。絞り込みに関係なく、選択肢に表示する
-        //   high と low を1回の SQL で数える（照合ログを2回読まない）。条件は $conditions と同じ
-        $threshold = config()->float('face.threshold');
-        $margin = config()->float('face.margin');
-        $high = 'similarity >= ? and margin is not null and margin < ?';
-        $low = 'similarity < ?';
-        $row = MatchLog::query()->whereNotNull('student_id')->whereNotNull('similarity')->toBase()
-            ->selectRaw(
-                "sum(case when {$high} then 1 else 0 end) as high_logs, count(distinct case when {$high} then student_id end) as high_students,"
-                ." sum(case when {$low} then 1 else 0 end) as low_logs, count(distinct case when {$low} then student_id end) as low_students",
-                [$threshold, $margin, $threshold, $margin, $threshold, $threshold],
-            )
-            ->first();
-        $counts = [
-            'high' => ['logs' => (int) ($row->high_logs ?? 0), 'students' => (int) ($row->high_students ?? 0)],
-            'low' => ['logs' => (int) ($row->low_logs ?? 0), 'students' => (int) ($row->low_students ?? 0)],
-        ];
+        $counts = [];
+        foreach ($conditions as $key => $condition) {
+            $row = MatchLog::query()->where($condition)->toBase()
+                ->selectRaw('count(*) as logs, count(distinct student_id) as students')
+                ->first();
+            $counts[$key] = ['logs' => (int) ($row->logs ?? 0), 'students' => (int) ($row->students ?? 0)];
+        }
 
         // 検索の文字（文字以外が送られてきたときは絞り込まない）
         $input = $request->query('q');
@@ -294,21 +279,17 @@ class FaceSampleController extends Controller
             ->whereHas('student', $condition)
             ->orWhereHas('secondStudent', $condition));
 
-        // 顔写真は、今の照合モデルの写真（照合に使われている写真）。画面に出すのは写真だけなので、特徴量の列は読まない
-        $faces = fn ($q) => $q
-            ->select(['id', 'student_id', 'image_path'])
-            ->where('model_version', config('face.model_version'))
-            ->whereNotNull('image_path')
-            ->orderBy('id');
+        // 顔写真は、今の照合モデルの写真（照合に使われている写真）
+        $faces = fn ($q) => $q->where('model_version', config('face.model_version'))->whereNotNull('image_path')->orderBy('id');
         /** @var Builder<MatchLog> $query */
         $query = MatchLog::query()
             ->where($isLookalike)
             ->with(['teacher', 'camera.classroom', 'student.faceSamples' => $faces, 'secondStudent.faceSamples' => $faces])
             // キーワード：①か②の名前・フリガナ・学籍番号
             ->when($q !== '', fn ($w) => $eitherStudent($w, fn ($s) => $s->where(fn ($s) => $s
-                ->whereRaw(Like::sql('name'), [Like::contains($q)])
-                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
-                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)]))))
+                ->where('name', 'like', "%{$q}%")
+                ->orWhere('furigana', 'like', "%{$q}%")
+                ->orWhere('student_number', 'like', "%{$q}%"))))
             // 学科・学年・クラス：①か②の、その年度の在籍で絞り込む
             ->when($this->hasEnrollmentFilter($filters), fn ($w) => $eitherStudent($w, fn ($s) => $s
                 ->whereHas('enrollments', $this->enrollmentCondition($year, $filters))))
@@ -347,19 +328,20 @@ class FaceSampleController extends Controller
             ->withQueryString(); // ページ送り・並び替えのリンクにも、?similarity= や絞り込みの条件を付ける
 
         // 同じ2人の組み合わせが、この一覧に何回目に出たか（古い順に数える）と、全部で何回か
-        //   1位と2位が入れ替わっても同じ組み合わせとして数える。2位の記録がない照合は、1位の生徒だけで数える（pair_key。MatchLog::pairKeyOf()）
-        //   （絞り込みに関係なく、この一覧（high か low）の全部の照合で数える。pair_key の索引で、このページの組み合わせの分だけ読む）
-        $keys = $logs->pluck('pair_key')->filter()->unique()->values();
+        //   1位と2位が入れ替わっても同じ組み合わせとして数える。2位の記録がない照合は、1位の生徒だけで数える
+        //   （絞り込みに関係なく、この一覧（high か low）の全部の照合で数える）
+        $pairKey = fn ($first, $second) => $second === null ? "{$first}-" : min($first, $second).'-'.max($first, $second);
+        $ids = $logs->pluck('student_id')->merge($logs->pluck('second_student_id'))->filter()->unique()->values();
         $nth = [];
         $totals = [];
         MatchLog::query()
             ->where($isLookalike)
-            ->whereIn('pair_key', $keys)
+            ->where(fn ($q) => $q->whereIn('student_id', $ids)->orWhereIn('second_student_id', $ids))
             ->orderBy('created_at') // 古い順に数える
             ->orderBy('id')
-            ->get(['id', 'pair_key'])
-            ->each(function (MatchLog $log) use (&$nth, &$totals) {
-                $key = (string) $log->pair_key;
+            ->get(['id', 'student_id', 'second_student_id'])
+            ->each(function (MatchLog $log) use (&$nth, &$totals, $pairKey) {
+                $key = $pairKey($log->student_id, $log->second_student_id);
                 $totals[$key] = ($totals[$key] ?? 0) + 1;
                 $nth[$log->id] = $totals[$key];
             });
@@ -371,7 +353,7 @@ class FaceSampleController extends Controller
             'logs' => $logs,
             'nth' => $nth,       // 照合ID => この2人の組み合わせの何回目か
             // 照合ID => この2人の組み合わせが全部で何回か
-            'totals' => $logs->mapWithKeys(fn (MatchLog $log) => [$log->id => $totals[(string) $log->pair_key] ?? 0])->all(),
+            'totals' => $logs->mapWithKeys(fn (MatchLog $log) => [$log->id => $totals[$pairKey($log->student_id, $log->second_student_id)] ?? 0])->all(),
             'similarity' => $similarity,
             'counts' => $counts, // 'high' / 'low' => ['logs' => 件数, 'students' => 人数]
             // 絞り込んだあとの件数と、①の人数（表の上に出す）
@@ -406,7 +388,7 @@ class FaceSampleController extends Controller
 
     // 同じ2人の組み合わせが、そっくり一覧（high か low）に何回出ているかを数えるサブクエリ
     //   $untilThis が true なら「この照合までに何回目か」（古い順。同じ時刻なら、先に記録したほうが先）
-    //   組み合わせは pair_key で比べる（1位と2位が入れ替わっても同じ値。索引 match_logs_pair_key_index が使える）
+    //   1位と2位が入れ替わっても同じ組み合わせ。2位の記録がない照合は、1位が同じで2位もない照合と同じ組み合わせ
     //   数える側の照合は pair という名前にする（外側の照合は match_logs）
     //   サブクエリを作る関数を返す（where(関数, '>=', 2) や orderBy(関数) に渡すと、Laravel がサブクエリにしてくれる）
     private function pairCount(Closure $isLookalike, bool $untilThis = false): Closure
@@ -414,8 +396,18 @@ class FaceSampleController extends Controller
         return fn (QueryBuilder $pair) => $pair
             ->from('match_logs as pair')
             ->selectRaw('count(*)')
-            ->whereColumn('pair.pair_key', 'match_logs.pair_key')
             ->where($isLookalike) // 列名にテーブル名を付けていないので、pair の列で数える
+            ->where(fn ($p) => $p
+                // ①と②が同じ（②がいない照合どうしも同じ組み合わせ）
+                ->where(fn ($p) => $p
+                    ->whereColumn('pair.student_id', 'match_logs.student_id')
+                    ->where(fn ($p) => $p
+                        ->whereColumn('pair.second_student_id', 'match_logs.second_student_id')
+                        ->orWhere(fn ($p) => $p->whereNull('pair.second_student_id')->whereNull('match_logs.second_student_id'))))
+                // ①と②が入れ替わっている
+                ->orWhere(fn ($p) => $p
+                    ->whereColumn('pair.student_id', 'match_logs.second_student_id')
+                    ->whereColumn('pair.second_student_id', 'match_logs.student_id')))
             ->when($untilThis, fn ($p) => $p->where(fn ($p) => $p
                 ->whereColumn('pair.created_at', '<', 'match_logs.created_at')
                 ->orWhere(fn ($p) => $p
@@ -430,7 +422,6 @@ class FaceSampleController extends Controller
     }
 
     // クライアントから送信された複数の顔サンプルデータを保存
-    //   写真は JPEG かを確かめて読み直し（EXIF などのメタデータを落とす）、暗号化してから置く（FaceImageStore）
     public function store(Request $request, Student $student): JsonResponse
     {
         $data = $request->validate([
@@ -445,7 +436,7 @@ class FaceSampleController extends Controller
         foreach ($data['samples'] as $i => $sample) {
             $prepared[] = [
                 'vector' => FaceVector::normalize($sample['embedding'], "samples.$i.embedding"),
-                'jpeg' => $this->images->sanitizeDataUrl($sample['image'], "samples.$i.image"),
+                'jpeg' => $this->decodeJpeg($sample['image'], "samples.$i.image"),
             ];
         }
 
@@ -453,7 +444,8 @@ class FaceSampleController extends Controller
         try {
             DB::transaction(function () use ($prepared, $student, $data, &$paths) {
                 foreach ($prepared as $p) {
-                    $path = $this->images->put($student->id, $p['jpeg']);
+                    $path = "faces/{$student->id}/".Str::uuid().'.jpg';
+                    Storage::disk('local')->put($path, $p['jpeg']);
                     $paths[] = $path;
 
                     $student->faceSamples()->create([
@@ -465,7 +457,7 @@ class FaceSampleController extends Controller
                 }
             });
         } catch (\Throwable $e) {
-            $this->images->delete($paths); // DB保存に失敗したら画像も消す
+            Storage::disk('local')->delete($paths); // DB保存に失敗したら画像も消す
             throw $e;
         }
 
@@ -475,32 +467,39 @@ class FaceSampleController extends Controller
         ]);
     }
 
-    // 顔写真画像を表示する（ログイン中の管理者だけが見られる。復号してから返す）
-    public function image(FaceSample $faceSample): Response
+    // 顔写真画像を表示する（ログイン中の管理者だけが見られる）
+    public function image(FaceSample $faceSample): StreamedResponse
     {
-        $jpeg = $faceSample->image_path !== null ? $this->images->get($faceSample->image_path) : null;
-        abort_if($jpeg === null, 404);
+        abort_unless($faceSample->image_path && Storage::disk('local')->exists($faceSample->image_path), 404);
 
-        return response($jpeg, 200, [
-            'Content-Type' => 'image/jpeg',
+        return Storage::disk('local')->response($faceSample->image_path, null, [
             'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
     // 顔写真を1枚削除する
-    //   行を消してから（照合の版も同じトランザクションで上がる）、確定したあとでファイルを消す。
-    //   DB 側で失敗したときに、写真だけが消えた行が残らないように（生徒の削除と同じ順番）
     public function destroy(FaceSample $faceSample): RedirectResponse
     {
-        $path = $faceSample->image_path;
-        DB::transaction(function () use ($faceSample, $path): void {
-            $faceSample->delete();
-            if ($path !== null) {
-                DB::afterCommit(fn () => $this->images->delete($path));
-            }
-        });
+        if ($faceSample->image_path) {
+            Storage::disk('local')->delete($faceSample->image_path);
+        }
+        $faceSample->delete();
 
         return back()->with('status', '顔写真を1枚削除しました。');
+    }
+
+    // Data URL 形式の画像を JPEG のバイナリに変換する（不正なデータはエラー）
+    private function decodeJpeg(string $dataUrl, string $field): string
+    {
+        $prefix = 'data:image/jpeg;base64,';
+        $binary = str_starts_with($dataUrl, $prefix)
+            ? base64_decode(substr($dataUrl, strlen($prefix)), true)
+            : false;
+
+        if ($binary === false || @getimagesizefromstring($binary) === false) {
+            throw ValidationException::withMessages([$field => '画像データが正しくありません。']);
+        }
+
+        return $binary;
     }
 }

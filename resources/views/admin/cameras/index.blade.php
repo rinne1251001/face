@@ -15,11 +15,11 @@
             <div class="index-container">
                 {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
                 <form class="search-container" method="GET" action="{{ route('admin.cameras.index') }}" role="search">
-                    <div style="display: flex;">
+                    <div class="search-row">
                         <input type="search" name="q" value="{{ $q }}" placeholder="教室名・ログインIDで検索..." aria-label="カメラを検索">
                         <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                     </div>
-                    <div>
+                    <div class="filter-selects">
                         {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む。階の選択肢は、カメラがある教室の階だけ --}}
                         <select name="floor" aria-label="階で絞り込む" onchange="this.form.requestSubmit()">
                             <button data-placeholder="階"><selectedcontent></selectedcontent></button>

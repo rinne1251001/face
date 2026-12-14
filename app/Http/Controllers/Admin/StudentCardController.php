@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace App\Http\Controllers\Admin;  // 例：Admin/FaceMatchController.phpなら「Admin」
 
 // 必要なクラスや機能をインポートする
@@ -12,7 +10,6 @@ use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Student;
 use App\Models\StudentCard;
-use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -58,10 +55,10 @@ class StudentCardController extends Controller
             // キーワード：持ち主の名前・フリガナ・学籍番号、IDm（IDm は大文字で保存しているので、大文字にして探す）
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
                 ->whereHas('student', fn ($s) => $s
-                    ->whereRaw(Like::sql('name'), [Like::contains($q)])
-                    ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
-                    ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)]))
-                ->orWhereRaw(Like::sql('idm'), [Like::contains(mb_strtoupper($q))])))
+                    ->where('name', 'like', "%{$q}%")
+                    ->orWhere('furigana', 'like', "%{$q}%")
+                    ->orWhere('student_number', 'like', "%{$q}%"))
+                ->orWhere('idm', 'like', '%'.mb_strtoupper($q).'%')))
             // 学科・学年・クラス：持ち主の、その年度の在籍で絞り込む
             ->when($this->hasEnrollmentFilter($filters), fn ($w) => $w->whereHas('student.enrollments', $this->enrollmentCondition($year, $filters)))
             ->when($studentId === 'none', fn ($w) => $w->whereNull('student_id'))

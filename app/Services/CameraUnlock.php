@@ -1,12 +1,9 @@
 <?php
 
-declare(strict_types=1);
-
 namespace App\Services;
 
 use App\Models\Camera;
 use App\Models\Teacher;
-use App\Services\Auth\LoginAttempts;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -16,20 +13,10 @@ use Illuminate\Validation\ValidationException;
 //   次のどちらかが合っていれば通す
 //     ・ログインIDを空にして（またはカメラのログインIDで）、このカメラのパスワード
 //     ・先生のログインIDとパスワード（ログインできない設定の先生は通さない）
-//   間違いの数え方
-//     ・カメラごと・IPアドレスごと：decaySeconds 秒に maxAttempts 回まで（合っていたら数え直す。config/school.php の camera_unlock）
-//     ・ログインIDごと：ログイン画面とは別に数える（LoginAttempts の kiosk。config/school.php の password_attempts.kiosk）
-//       教室の端末は生徒も触れるので、わざと間違えても、先生の職員用ログイン・カメラのログインは止まらないようにする。
-//       教室のカメラを何台も回って、同じ先生のパスワードを試し続けることはできない（台数にかかわらず、ログインIDごとに数える）
-//     ・ログイン画面のほうで止まっている（間違いが続いた）ログインIDは、ここでも受け付けない
-//       （ログイン画面で止められた分を、教室の端末で試し続けられないように。ここでの間違いは、ログイン画面の数には入れない）
-final readonly class CameraUnlock
+//   間違いが続いたら、しばらく受け付けない（1分に5回まで。合っていたら数え直す）
+class CameraUnlock
 {
-    public function __construct(
-        private LoginAttempts $attempts,
-        private int $maxAttempts,  // カメラごと・IP ごとに、decaySeconds 秒の間に間違えてよい回数
-        private int $decaySeconds,
-    ) {}
+    private const MAX_ATTEMPTS = 5;
 
     // 合っていなければ ValidationException（画面には「ログインIDまたはパスワードが違います。」）
     public function check(Request $request, Camera $camera): void
@@ -41,42 +28,28 @@ final readonly class CameraUnlock
 
         // カメラごと・IPアドレスごとに、間違えた回数を数える
         $key = 'camera-unlock:'.$camera->id.'|'.$request->ip();
-        if (RateLimiter::tooManyAttempts($key, $this->maxAttempts)) {
+        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS)) {
             throw ValidationException::withMessages([
                 'password' => '間違いが続いたため、'.RateLimiter::availableIn($key).'秒後にもう一度入力してください。',
             ]);
         }
 
-        $loginId = (string) $request->input('login_id');
-        $password = (string) $request->input('password');
-        $isCamera = $loginId === '' || $loginId === $camera->login_id;
-
-        // ログイン画面の数え方（カメラのパスワードならカメラのログインID、先生のパスワードなら先生のログインID）
-        [$loginGuard, $countedId] = $isCamera ? ['camera', $camera->login_id] : ['teacher', $loginId];
-        // 教室の端末での間違いは、ログイン画面とは別に数える（同じログインIDでも、カメラと先生で混ざらないように種類を付ける）
-        $kioskId = "{$loginGuard}:{$countedId}";
-
-        // 確かめる前に止める：ログイン画面で止まっているか、教室の端末での間違いが続いたログインID
-        $this->attempts->ensureCanTry($loginGuard, $countedId, 'password');
-        $this->attempts->ensureCanTry('kiosk', $kioskId, 'password');
-
-        $matches = $isCamera
-            ? Hash::check($password, $camera->password)
-            : $this->teacherMatches($loginId, $password);
-
-        if (! $matches) {
-            RateLimiter::hit($key, $this->decaySeconds);
-            $this->attempts->failed('kiosk', $kioskId);
+        if (! $this->matches($camera, (string) $request->input('login_id'), (string) $request->input('password'))) {
+            RateLimiter::hit($key, 60); // 60秒たったら、数えた回数を消す
             throw ValidationException::withMessages(['password' => 'ログインIDまたはパスワードが違います。']);
         }
 
         RateLimiter::clear($key);
-        $this->attempts->succeeded('kiosk', $kioskId);
     }
 
-    // 先生のログインIDとパスワード（ログインできない設定の先生は通さない）
-    private function teacherMatches(string $loginId, string $password): bool
+    private function matches(Camera $camera, string $loginId, string $password): bool
     {
+        // ログインIDが空、またはこのカメラのログインID → このカメラのパスワード
+        if ($loginId === '' || $loginId === $camera->login_id) {
+            return Hash::check($password, $camera->password);
+        }
+
+        // それ以外 → 先生のログインIDとパスワード
         $teacher = Teacher::where('login_id', $loginId)->first();
 
         return $teacher !== null && $teacher->can_login && Hash::check($password, $teacher->password);

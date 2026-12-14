@@ -6,7 +6,6 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
-use App\Models\Classroom;
 use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\Student;
@@ -55,8 +54,6 @@ class AcademicYearController extends Controller
             // 新年度の初期値：コピー元の次の年度。最初の年度なら、今日を含む年度
             'newYear' => $from ? $from->year + 1 : AcademicYear::yearOf(today()),
             'maxGrade' => Department::maxYears(),
-            // クラスコピーの「ホームルームの教室」の選択肢（階 → 教室名の順。クラスの画面と同じ）
-            'classrooms' => Classroom::query()->orderBy('floor')->orderBy('name')->get(),
             // 進級の対象の生徒（画面の検索と人数の集計に使う。必要な項目だけ渡す）
             'students' => $this->promotionTargets($from)
                 ->map(fn (Enrollment $enrollment) => [
@@ -72,8 +69,8 @@ class AcademicYearController extends Controller
                 ->values(),
             // 教師コピーの表に出す教師（今ログインできる教師だけ。すでにログインできない教師は出さない）
             'teachers' => Teacher::query()->where('can_login', true)->orderBy('name')->orderBy('id')->get(['id', 'name', 'login_id']),
-            // コピー元のクラスと授業（クラスは名前・学年・ホームルームの教室、授業は名前と学年だけ使う）
-            'classes' => $from ? $from->schoolClasses()->orderBy('grade')->orderBy('name')->get(['name', 'grade', 'classroom_id']) : collect(),
+            // コピー元のクラスと授業（名前と学年だけ使う）
+            'classes' => $from ? $from->schoolClasses()->orderBy('grade')->orderBy('name')->get(['name', 'grade']) : collect(),
             'subjects' => $from ? $from->subjects()->orderBy('grade')->orderBy('name')->get(['name', 'grade']) : collect(),
         ]);
     }
@@ -151,8 +148,7 @@ class AcademicYearController extends Controller
                 ->where('can_login', true)
                 ->update(['can_login' => false]);
 
-            // 4. クラスと授業（新しい行として作る。コピー元とは別のクラス・授業になる）
-            //    クラスは名前・学年・ホームルームの教室、授業は名前と学年だけ
+            // 4. クラスと授業（名前と学年だけの、新しい行として作る。コピー元とは別のクラス・授業になる）
             $year->schoolClasses()->createMany(array_values($data['classes'] ?? []));
             $year->subjects()->createMany(array_values($data['subjects'] ?? []));
 
@@ -254,7 +250,6 @@ class AcademicYearController extends Controller
             'classes' => ['array', 'max:200'],
             'classes.*.name' => ['required', 'string', 'max:50', 'distinct:strict,ignore_case'], // 同じ年度に同じ名前のクラスは作れない
             'classes.*.grade' => ['required', 'integer', "between:1,{$maxGrade}"],
-            'classes.*.classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'], // 「未設定」なら空 → null
             'subjects' => ['array', 'max:500'],
             'subjects.*.name' => ['required', 'string', 'max:100'],
             'subjects.*.grade' => ['required', 'integer', "between:1,{$maxGrade}"],
@@ -285,7 +280,6 @@ class AcademicYearController extends Controller
             'teachers_off.*' => '教師コピー',
             'classes.*.name' => ':position行目のクラス名',
             'classes.*.grade' => ':position行目のクラスの学年',
-            'classes.*.classroom_id' => ':position行目のクラスのホームルームの教室',
             'subjects.*.name' => ':position行目の授業名',
             'subjects.*.grade' => ':position行目の授業の学年',
         ])->validate();

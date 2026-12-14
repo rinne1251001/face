@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
@@ -13,7 +11,6 @@ use App\Models\SchoolClass;
 use App\Models\SpecialClass;
 use App\Models\Subject;
 use App\Services\SchoolCalendar;
-use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
 use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
@@ -28,16 +25,12 @@ use Illuminate\View\View;
 
 // 時間割の確認と、休校・振替・変則授業の登録（管理者のみ）
 // 祝日は自動で休みになるので、登録するのは学校独自の休み・振替・変則授業だけ
-// 授業を受けるクラスは SubjectClassMap で SQL 1本で求める（受講生と在籍（students.enrollments）のモデルは読み込まない。
-// 年度が増えても、何万もの生徒・在籍のモデルを作らないように）
 class ScheduleController extends Controller
 {
     use UsesAcademicYear; // ensureDateEditable()（読み取り専用の年度の日付は変更させない）
 
     // 休校・振替を、一度に登録できる日数（期間なら1年分まで）
     private const MAX_DAYS = 366;
-
-    public function __construct(private readonly SubjectClassMap $classMap) {}
 
     // 1週間の時間割（?date=2026-11-09 でその日を含む週。省略すると今週）と、月のカレンダー
     // 月のカレンダーは ?month=2026-12 でその月。省略すると ?date= の日付（なければ今日）の月
@@ -56,18 +49,8 @@ class ScheduleController extends Controller
             ? Carbon::createFromFormat('!Y-m', (string) $request->query('month'))
             : Carbon::parse($request->query('date', today()->toDateString()))->startOfMonth();
 
-        // 表示する週にかかる年度の授業だけを読む（3月末〜4月初めの週は2つの年度。先生のホームのカレンダーと同じ）
-        //   academicYear … 授業の期間（前期・後期など）を調べるため
-        //   授業変更でどのクラスの授業かは、SubjectClassMap が SQL 1本で求めて入れる（受講生と在籍のモデルは読み込まない）
-        $sunday = $monday->copy()->addDays(6);
-        $weekYearIds = AcademicYear::query()
-            ->whereDate('start_date', '<=', $sunday)
-            ->whereDate('end_date', '>=', $monday)
-            ->pluck('id');
-        $subjects = $this->classMap->apply(Subject::with(['academicYear', 'schedules'])
-            ->whereIn('academic_year_id', $weekYearIds)
-            ->orderBy('name')
-            ->get());
+        // academicYear … 授業の期間（前期・後期など）を調べるため、students.enrollments … 授業変更でどのクラスの授業かを調べるため
+        $subjects = Subject::with(['academicYear', 'schedules', 'students.enrollments'])->orderBy('name')->get();
 
         // 1週間の時間割の表（教師のホームのカレンダーと同じ WeekTimetable で作る）
         //   days … 表示する日（土日は授業があるときだけ）、grid … [時限][日付] の授業、lastPeriod … 最後の時限
@@ -606,11 +589,7 @@ class ScheduleController extends Controller
             [$start, $end] = [$from, $to];
         }
 
-        // その授業を受けるクラスは SubjectClassMap で求める（受講生と在籍のモデルは読み込まない）
-        $subject = Subject::with('schedules')->find($subjectId);
-        if ($subject !== null) {
-            $this->classMap->apply(collect([$subject]));
-        }
+        $subject = Subject::with(['schedules', 'students.enrollments'])->find($subjectId);
         foreach (range($start, max($start, $end)) as $period) {
             if ($subject === null || ! in_array($classId, $subject->classIdsOn($date, $period), true)) {
                 throw ValidationException::withMessages([
@@ -637,14 +616,12 @@ class ScheduleController extends Controller
             ->where('school_class_id', $classId)
             ->whereNotNull('to_subject_id')
             ->pluck('to_subject_id');
-        // このクラスの生徒が受けている授業（その授業の年度の在籍で、このクラスの生徒。SQL 1本）と、授業変更で代わりにする授業
-        //   授業を受けるクラスも SubjectClassMap で入れる（受講生と在籍のモデルは読み込まない）
-        $takenIds = $this->classMap->subjectIdsTakenBy([$classId]);
-        $subjects = $this->classMap->apply(Subject::with('schedules')
+        $subjects = Subject::with(['schedules', 'students.enrollments'])
             ->where(fn ($q) => $q
-                ->whereKey($takenIds)
+                // このクラスの生徒が受けている授業（クラスは年度ごとに別なので、在籍のクラスで探せば年度も合う）
+                ->whereHas('students.enrollments', fn ($e) => $e->where('school_class_id', $classId))
                 ->orWhereIn('id', $changedIds))
-            ->get());
+            ->get();
 
         $lessons = [];
         foreach ($subjects as $subject) {

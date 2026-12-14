@@ -15,15 +15,6 @@ return new class extends Migration
             $table->foreignId('student_card_id')->constrained()->cascadeOnDelete();
             // タッチした時点でカードを持っていた生徒（あとでカードを付け替えても、記録は当時の生徒のまま）
             $table->foreignId('student_id')->nullable()->constrained()->nullOnDelete();
-            // どの端末でタッチしたか（監査のため。カメラ・先生を削除しても記録は残し、null に戻す）
-            //   camera_id              … 教室のカメラでタッチした（先生の受付の画面・管理者のタッチなら null）
-            //   recorded_by_teacher_id … 先生の受付の画面でタッチした（カメラ・管理者のタッチなら null）
-            //   管理者の「入校証の照合・登録」のタッチは、どちらも null
-            $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
-            $table->foreignId('recorded_by_teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
-            // 端末が送る冪等キー（同じタッチの再送で行を増やさない）。管理者の「入校証の照合・登録」のタッチは null
-            //（null どうしは一意制約に引っかからない）
-            $table->uuid('request_id')->nullable()->unique();
             $table->timestamp('created_at')->useCurrent(); // タッチした時刻
             $table->index(['student_id', 'created_at']);  // 「この生徒がいつタッチしたか」を探しやすくする
             $table->index('created_at'); // 保持期間を過ぎた行を消すときに使う

@@ -67,10 +67,9 @@
             ];
  
             // ユーザーメニュー（PC右側・スマホヘッダー）
-            //   checkinOwner … ログアウトのときに、この先生の分として端末に保存した受付（未送信・使い捨ての値）を消す（app.js）
             $userMenu = [
                 ['label' => auth('teacher')->user()->name . ' 先生', 'url' => route('teacher.dashboard')],
-                ['label' => 'ログアウト', 'url' => route('teacher.logout'), 'logout' => true, 'checkinOwner' => 'teacher:'.auth('teacher')->id()],
+                ['label' => 'ログアウト', 'url' => route('teacher.logout'), 'logout' => true],
             ];
         @endphp
     @endif
@@ -102,7 +101,7 @@
                 @foreach (array_merge($subMenu, $userMenu) as $item)
                     <li>
                         @if ($item['logout'] ?? false)
-                            <form method="POST" action="{{ $item['url'] }}" @if (isset($item['checkinOwner'])) data-checkin-owner="{{ $item['checkinOwner'] }}" @endif>
+                            <form method="POST" action="{{ $item['url'] }}">
                                 @csrf
                                 <button type="submit" class="company-banner">
                                     {{ $item['label'] }}
@@ -148,7 +147,7 @@
                 @foreach ($userMenu as $item)
                     <li>
                         @if ($item['logout'] ?? false)
-                            <form method="POST" action="{{ $item['url'] }}" @if (isset($item['checkinOwner'])) data-checkin-owner="{{ $item['checkinOwner'] }}" @endif>
+                            <form method="POST" action="{{ $item['url'] }}">
                                 @csrf
                                 <button type="submit" class="company-banner">
                                     {{ $item['label'] }}

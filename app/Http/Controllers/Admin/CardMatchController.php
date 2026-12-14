@@ -1,14 +1,11 @@
 <?php
 
-declare(strict_types=1);
-
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
-use App\Support\Like;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,10 +84,10 @@ class CardMatchController extends Controller
             ->withExists(['cards as has_card' => fn ($card) => $card->where('is_active', true)])
             ->where('is_active', true) // 卒業・退学などで停止中の生徒は選べない
             ->where(fn ($query) => $query
-                ->whereRaw(Like::sql('name'), [Like::contains($keyword)])
-                ->orWhereRaw(Like::sql('furigana'), [Like::contains($hiragana)])
-                ->orWhereRaw(Like::sql('furigana'), [Like::contains($katakana)])
-                ->orWhereRaw(Like::sql('student_number'), [Like::startsWith($keyword)]))
+                ->where('name', 'like', "%{$keyword}%")
+                ->orWhere('furigana', 'like', "%{$hiragana}%")
+                ->orWhere('furigana', 'like', "%{$katakana}%")
+                ->orWhere('student_number', 'like', "{$keyword}%"))
             ->orderBy('student_number')
             ->limit(20)
             ->get();
@@ -135,10 +132,10 @@ class CardMatchController extends Controller
                 return false;
             }
 
-            // 登録の直前（config/school.php の card_match.link_recent_minutes 分以内）にこの入校証をタッチした記録にも、生徒を付けておく
+            // 登録の直前（5分以内）にこの入校証をタッチした記録にも、生徒を付けておく
             $card->reads()
                 ->whereNull('student_id')
-                ->where('created_at', '>=', now()->subMinutes(config()->integer('school.card_match.link_recent_minutes', 5)))
+                ->where('created_at', '>=', now()->subMinutes(5))
                 ->update(['student_id' => $student->id]);
 
             return true;
