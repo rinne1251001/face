@@ -18,14 +18,14 @@
                     <td>{{ $department->years }}年</td>
                     <td>{{ $department->students_count }}人</td>
                     <td>
-                        <a href="{{ route('admin.departments.edit', $department) }}">編集</a>
+                        <a class="edit-button" href="{{ route('admin.departments.edit', $department) }}">編集</a>
                         {{-- 生徒がいる学科は削除できないので、ボタンも出さない --}}
                         @if ($department->students_count === 0)
                             <form method="POST" action="{{ route('admin.departments.destroy', $department) }}" style="display: inline"
                                 onsubmit="return confirm('この学科を削除しますか？')">
                                 @csrf
                                 @method('DELETE')
-                                <button>削除</button>
+                                <button class="delete-button">削除</button>
                             </form>
                         @endif
                     </td>

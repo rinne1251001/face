@@ -178,7 +178,7 @@
                         {{-- 記録がないセルだけを変える（顔認証などで記録があるセルはそのまま） --}}
                         <label>
                             記録がない生徒を全員、
-                            <select id="bulk-status">
+                            <select class="selectbox" id="bulk-status">
                                 <option value="">選ぶ</option>
                                 <option value="present">出席</option>
                                 <option value="absent">欠席</option>

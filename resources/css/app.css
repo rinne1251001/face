@@ -392,6 +392,40 @@ button {
     cursor: pointer;
 }
 
+/* =========================
+    編集・削除ボタン
+========================= */
+.edit-button,
+.delete-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 8px 13px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: opacity 0.2s;
+}
+
+.edit-button {
+    background: #EEF0F9;
+    color: var(--color-font);
+    border: 1px solid #E0E4F3;
+}
+
+.delete-button {
+    background: var(--color-bg);
+    color: #B85B50;
+    border: 1px solid #F0C5BF;
+}
+
+.edit-button:hover,
+.delete-button:hover {
+    opacity: 0.7;
+}
+
 .button-group {
     display: flex;
     flex-wrap: wrap;

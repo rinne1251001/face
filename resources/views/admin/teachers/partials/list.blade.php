@@ -46,11 +46,11 @@
                     </td>
                     <td>
                         <div class="actions">
-                            <a class="btn-action" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year->year]) }}">編集</a>
+                            <a class="edit-button" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year->year]) }}">編集</a>
                             <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" onsubmit="return confirm('この教師を削除しますか？')">
                                 @csrf
                                 @method('DELETE')
-                                <button class="btn-action btn-action--delete">削除</button>
+                                <button class="delete-button">削除</button>
                             </form>
                         </div>
                     </td>

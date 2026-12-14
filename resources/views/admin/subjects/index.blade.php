@@ -3,54 +3,13 @@
 @push('styles')
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
 <style>
-    :root {
-        /* ボーダー・ライン色 */
-        --color-border-edit: #E0E4F3;
-        --color-border-delete: #F0C5BF;
-
-        /* 背景色（テーブル・バッジ・ボタン等） */
-        --color-bg-edit: #EEF0F9;
-
-        /* テキスト色（特定コンポーネント用） */
-        --color-text-delete: #B85B50;
-    }
+  
 
     .subject-actions {
         display: flex;
         align-items: center;
         gap: 8px;
         white-space: nowrap;
-    }
-
-    .subject-edit-button,
-    .subject-delete-button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 36px;
-        padding: 8px 13px;
-        border-radius: 7px;
-        font-size: 12px;
-        font-weight: 700;
-        cursor: pointer;
-        transition: opacity 0.2s;
-    }
-
-    .subject-edit-button {
-        background: var(--color-bg-edit);
-        color: var(--color-font);
-        border: 1px solid var(--color-border-edit);
-    }
-
-    .subject-delete-button {
-        background: var(--color-bg);
-        color: var(--color-text-delete);
-        border: 1px solid var(--color-border-delete);
-    }
-
-    .subject-edit-button:hover,
-    .subject-delete-button:hover {
-        opacity: 0.7;
     }
 </style>
 @endpush

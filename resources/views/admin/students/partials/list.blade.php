@@ -46,8 +46,8 @@
                     <td>
                         <div class="action-links">
                             {{-- 読み取り専用の年度では、見るだけの画面になる --}}
-                            <a href="{{ route('admin.students.edit', [$student, 'year' => $year->year]) }}" class="btn-action">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
-                            <a href="{{ route('admin.faces.create', $student) }}">顔を登録</a>
+                            <a class="edit-button" href="{{ route('admin.students.edit', [$student, 'year' => $year->year]) }}" class="btn-action">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
+                            <a class="edit-button" href="{{ route('admin.faces.create', $student) }}">顔を登録</a>
                         </div>
                     </td>
                 </tr>

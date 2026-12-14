@@ -317,7 +317,7 @@
                     <input type="hidden" name="year" value="{{ $year->year }}">
                     <div class="input">
                         <label for="leave-type">種類</label>
-                        <select id="leave-type" name="type">
+                        <select class="selectbox" id="leave-type" name="type">
                             @foreach (\App\Models\StudentLeave::TYPES as $value => $label)
                                 <option value="{{ $value }}" @selected($leaveType === $value)>{{ $label }}</option>
                             @endforeach
