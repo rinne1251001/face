@@ -29,10 +29,23 @@ return new class extends Migration
             $table->unsignedBigInteger('version');
         });
         DB::table('face_index_state')->insert(['id' => 1, 'version' => 1]);
+
+        // 顔が似ている生徒どうしの紐づけ（App\Services\Face\FaceLookalikes。両方向に1行ずつ）
+        //   登録した顔写真の平均ベクトルどうしの類似度が config/face.php の lookalike.similarity 以上の2人
+        //   受付では「いまの授業の受講者」に、そのそっくりさんを足した顔ぶれの中で照合する
+        Schema::create('face_lookalikes', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('student_id')->constrained('students')->cascadeOnDelete();
+            $table->foreignId('lookalike_id')->constrained('students')->cascadeOnDelete(); // 似ている相手
+            $table->float('similarity');
+            $table->unique(['student_id', 'lookalike_id']); // 受講者のそっくりさんを、student_id で引く
+            $table->index('lookalike_id');                  // 生徒の分を計算し直すときに、相手側の行も消す
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('face_lookalikes');
         Schema::dropIfExists('face_index_state');
         Schema::dropIfExists('face_samples');
     }

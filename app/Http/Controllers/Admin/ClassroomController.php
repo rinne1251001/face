@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 // 必要なクラスや機能をインポートする
@@ -8,6 +10,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\SchoolClass;
+use App\Support\Like;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
@@ -55,10 +58,10 @@ class ClassroomController extends Controller
 
         // キーワードが、教室名・クラス名のどちらかに含まれる教室
         foreach ($keywords as $keyword) {
-            $like = "%{$keyword}%";
+            $like = Like::contains($keyword); // 入力の % と _ は、その文字として探す
             $query->where(fn ($w) => $w
-                ->where('name', 'like', $like)
-                ->orWhereHas('schoolClasses', fn ($c) => $inYear($c)->where('name', 'like', $like)));
+                ->whereRaw(Like::sql('name'), [$like])
+                ->orWhereHas('schoolClasses', fn ($c) => $inYear($c)->whereRaw(Like::sql('name'), [$like])));
         }
 
         // 並び替え（何も指定がなければ階の順）

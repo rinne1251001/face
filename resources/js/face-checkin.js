@@ -10,17 +10,44 @@
 //   ・カメラが使えなくても、自動で「入校証のみ」にはしない（先生がパスワードを入れて切り替える）
 //   ・受付の結果の表は、直前の1人だけを出し、3分たったら消す
 //   ・どの授業の受付かは、サーバーが時刻と教室で決める。画面の上の授業は、表示が変わる時刻に読み込み直す
+//
+// 回線が不安定なとき（checkin-outbox.js）
+//   ・出席を記録する送信（顔認証・入校証のみ）は、送る前に端末（IndexedDB）に保存し、届くまで間隔を延ばしながら送り直す
+//     送り直しても同じ request_id・同じ captured_at なので、サーバーで二重に記録されない。画面には「未送信 n 件」を出す
+//   ・返事がない・408・429・5xx は送り直す。それ以外の返事（入力の誤りなど）は送り直さない
+//     429・503 に Retry-After（何秒後に送ればよいか）が付いていれば、それより早くは送り直さない
+//   ・端末にためておいた受付の送り直しには X-Checkin-Queued: 1 を付ける（サーバーは受付の場の送信と別に回数を数える）
+//   ・入校証＋顔認証で、持ち主を調べる通信ができないときは、顔を撮って「入校証の IDm ＋ 特徴量」として保存し、あとで送る
+//   ・あとから送れた受付が、記録にならなかったとき（受付の方法が変わっていた・本人と確認できなかった など）や、
+//     送り直しても届かないエラーで断られたときは「記録されなかった受付 n 件」として残し、先生が一覧で確かめられるようにする
+//     （生徒には「端末に保存しました」と出ているので、黙って消すと、本人も先生も気づけない）
+//   ・保存は、だれの分か（data-owner）ごとに分け、その日のうちだけ残す（日付が変わったら、送れなかった分は「記録されなかった受付」にする）
+//   ・使い捨ての値は data-challenge-pool 個まで先にもらっておく（回線が切れても、1クラス分くらいは顔認証を続けられるように）
+//
+// なりすまし対策（サーバーの使い捨ての値と、動作の確認）
+//   ・サーバーが発行した使い捨ての値（nonce）と、求める動作（顔を左右に向ける・うなずく）を、何個か先にもらっておく
+//   ・顔認証のたびに1つ使い、求められた動作ができたら、値と動作を一緒に送る（サーバーは、発行した値・動作か、使い回しでないかを確かめる）
 import {
     init, startCamera, warmupDetection, attachOverlay, showLabel,
     analyze, averageEmbedding, sleep, esc, MODEL_VERSION,
 } from './face-engine.js';
 import { CardWatcher } from './felica-reader.js';
+import {
+    configure as configureStore, dayOf, outbox, failed, challengeStore, deleteCheckinStore,
+} from './checkin-outbox.js';
 
 window.faceAppStarted = true;
 
 const root = document.getElementById('face-checkin');
+// 端末に保存する分は、だれの分か（teacher:5 ／ camera:3）ごとに分ける。「その日」はサーバーのタイムゾーンで数える
+configureStore({ owner: root.dataset.owner, timeZone: root.dataset.timezone });
 const statusEl = document.getElementById('status');
 const readerStatusEl = document.getElementById('readerStatus');
+const pendingStatusEl = document.getElementById('pendingStatus'); // 「未送信 n 件」（ない画面では出さない）
+const failedStatusEl = document.getElementById('failedStatus');   // 「記録されなかった受付 n 件」（ない画面では出さない）
+const failedTextEl = document.getElementById('failedText');
+const failedDialog = document.getElementById('failedDialog');     // 記録されなかった受付の一覧
+const failedListEl = document.getElementById('failedList');
 const video = document.getElementById('video');
 const overlayCanvas = document.getElementById('overlay');
 const toggleBtn = document.getElementById('toggleBtn');
@@ -40,16 +67,51 @@ const FACE_WAIT = 15000;     // 入校証をかざしてから、顔認証が終
 const FACE_TRIES = 3;        // 顔が一致しなかったときに、やり直せる回数
 const LOG_KEEP = 180000;     // カメラの画面で、受付の結果を表に出しておく時間（ミリ秒。3分）
 const REQUEST_TIMEOUT = 8000; // サーバーの返事を待つ時間（ミリ秒）。これを過ぎたら打ち切る
-const RETRY_WAIT = 1000;      // 返事がなかったときに、送り直すまで待つ時間（ミリ秒）
+
+// 送り直し（間隔を延ばしながら：RETRY_BASE → ×2 → … → RETRY_MAX。少しずらして、カメラがいっせいに送らないようにする）
+const INLINE_ATTEMPTS = 2;      // 受付の場で待って送る回数（これでだめなら端末に保存して、あとで送る）
+const RETRY_BASE = 1000;        // 最初の送り直しまでの時間（ミリ秒）
+const RETRY_MAX_INLINE = 2000;  // 受付の場での送り直しは、この時間（ミリ秒）より長く待たない
+const INLINE_WINDOW = INLINE_ATTEMPTS * (REQUEST_TIMEOUT + RETRY_MAX_INLINE); // 受付の場で送っている時間の上限（ミリ秒）
+const RETRY_MAX = 60000;        // 送り直しの間隔の上限（ミリ秒）
+const FLUSH_INTERVAL = 5000;    // 端末に保存した送信を、送れるか調べる間隔（ミリ秒）
+// 端末に保存した送信は、その日のうちだけ送る（サーバーも同じ日の分だけ受け付ける。日付が変わったら「記録されなかった受付」にする）
+const FAILED_KEEP = 3 * 24 * 3600 * 1000; // 「記録されなかった受付」を残しておく時間（ミリ秒。先生が一覧を消さなくても、これで消える）
+const RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 504]; // 返事があっても送り直す HTTP ステータス
+const QUEUED_HEADER = 'X-Checkin-Queued'; // 端末にためておいた受付の送り直しに付ける（App\Providers\AppServiceProvider::QUEUED_HEADER と同じ）
+const DELIVERED = ['recorded', 'already']; // あとから送れた受付のうち、出席の記録になったもの（これ以外は「記録されなかった受付」に残す）
+
+// 使い捨ての値と動作の確認
+const CHALLENGE_POOL = Math.max(1, Number(root.dataset.challengePool) || 60); // 端末にためておく数（サーバーの checkin.challenge.pool_size）
+const CHALLENGE_LOW = Math.min(CHALLENGE_POOL, Math.max(3, Math.floor(CHALLENGE_POOL * 2 / 3))); // 残りがこれより少なくなったら、CHALLENGE_POOL 個までもらい足す
+const CHALLENGE_REFILL_ROUNDS = 5; // 1回のもらい足しで、サーバーに何回まで聞くか（1回に batch 個ずつ発行される）
+const CHALLENGE_MARGIN = 60000; // 期限までこれ以上（ミリ秒）残っている値だけ使う
+const ACTION_TIMEOUT = 7000;    // 求めた動作を待つ時間（ミリ秒）
+const ACTION_YAW = 18;          // 左右に向けたとみなす角度（度。正面の判定 face-quality.js の maxYaw 20° と同じくらい）
+const ACTION_PITCH = 12;        // うなずいたとみなす角度（度）
+// 角度の向き：Human の yaw・pitch の符号と、画面の左右（カメラの映像は鏡のように表示している）の対応
+//   教室のカメラで1回ためして、案内と逆なら -1 にする
+const YAW_SIGN = 1;
+const PITCH_SIGN = 1;
+const ACTION_CHECKS = {
+    turn_left: { label: '顔をゆっくり左に向けてください', done: (q) => q.yaw * YAW_SIGN <= -ACTION_YAW },
+    turn_right: { label: '顔をゆっくり右に向けてください', done: (q) => q.yaw * YAW_SIGN >= ACTION_YAW },
+    nod: { label: 'ゆっくりうなずいてください', done: (q) => q.pitch * PITCH_SIGN >= ACTION_PITCH },
+};
 
 // 顔認証だけのとき：サーバーの結果ごとの、顔の枠に出す文字と色（r はサーバーの返事。status_label は「出席」か「遅刻」）
 const RESULT_VIEW = {
     recorded: { ok: true, label: (s, r) => `${s.name} さん ${r.status_label}` },
     already: { ok: true, label: (s) => `${s.name} さん 記録済み` },
-    not_enrolled: { ok: false, label: (s) => `${s.name} さん 受講者外` },
+    // 受講者でないときは、名前は返ってこない（入校証の持ち主や、照合で選ばれた別人の名前を出さないため）
+    not_enrolled: { ok: false, label: (s, r) => r.hint ?? '受講者ではありません' },
     closed: { ok: false, label: () => '受付時間外' },
     unknown: { ok: false, label: () => '該当者なし' },
     spoof: { ok: false, label: () => '本人を確認できません' },
+    replay: { ok: false, label: () => '本人を確認できません' },
+    challenge_failed: { ok: false, label: () => 'もう一度お願いします' },
+    revised: { ok: false, label: () => '先生が記録を変更済みです' },
+    queued: { ok: true, label: () => '端末に保存しました（未送信）' },
 };
 
 // 入校証を使うとき：サーバーの結果ごとの、カメラの上（すりガラスの案内）に出す文字
@@ -57,13 +119,18 @@ const san = (r) => `${r.student.name} さん`;
 const RESULT_NOTICE = {
     recorded: (r) => ({ title: san(r), sub: `${r.status_label}を記録しました`, tone: 'ok' }),
     already: (r) => ({ title: san(r), sub: `記録済みです（${r.status_label}）`, tone: 'ok' }),
-    // hint … カメラの画面のときに、サーバーが入れる（例：今の授業（2限 数学）は、302教室です）
-    not_enrolled: (r) => ({ title: san(r), sub: r.hint ?? 'この時限の受講者ではありません', tone: 'ng' }),
+    // 受講者でないときは、名前は返ってこない（入校証の持ち主や、照合で選ばれた別人の名前を出さないため）
+    //   hint … サーバーが入れる（カメラ：この教室の今の授業の受講者ではありません ／ 先生：この時限のこの授業の受講者ではありません）
+    not_enrolled: (r) => ({ title: r.hint ?? 'この授業の受講者ではありません', tone: 'ng' }),
     mismatch: (r) => ({ title: san(r), sub: '顔が一致しませんでした', tone: 'ng' }),
     unknown_card: () => ({ title: '登録されていない入校証です', sub: '管理者に登録を依頼してください', tone: 'ng' }),
     card_inactive: () => ({ title: 'この入校証は使えません', sub: '先生に確認してください', tone: 'ng' }),
     closed: () => ({ title: '受付時間外です' }),
     spoof: () => ({ title: '本人を確認できません', sub: '写真や画面ではなく、本人がカメラの前に立ってください', tone: 'ng' }),
+    replay: () => ({ title: '本人を確認できません', sub: 'カメラの正面に立って、もう一度お願いします', tone: 'ng' }),
+    challenge_failed: (r) => ({ title: 'もう一度お願いします', sub: r.message, tone: 'ng' }),
+    revised: () => ({ title: '先生が記録を変更済みです', sub: 'この受付は反映しませんでした', tone: 'ng' }),
+    queued: () => ({ title: '端末に保存しました', sub: '通信がつながったら、自動で送ります', tone: 'ok' }),
 };
 
 const setStatus = (text) => { statusEl.textContent = text; };
@@ -90,7 +157,7 @@ function showNotice(notice) {
 // このブラウザ・このアドレスで入校証リーダーを使えないときは、その理由（使えるなら null）
 const readerUnsupported = CardWatcher.unsupportedReason();
 
-// カメラの画面では、受付の状態をサーバーのセッションに入れておくので、はじめの状態は data-mode・data-paused から読む
+// カメラの画面では、受付の状態をサーバー（カメラの行。cameras.checkin_mode・paused_at）に置いておくので、はじめの状態は data-mode・data-paused から読む
 let running = root.dataset.paused !== '1'; // 受付中か（一時停止中は照合しない）
 let mode = root.dataset.mode ?? 'card_face'; // 受付の方法（card_face／face／card。いちばん上の説明を参照）
 let serverOffsetMs = initialServerOffsetMs(); // サーバーの時計 − 端末の時計（ミリ秒）。カメラの画面は lessons を聞くたびに更新する
@@ -102,10 +169,12 @@ let touchedAt = null;                 // その入校証がかざされた時刻
 let currentIdm = null;                // いま処理している入校証の IDm
 let lastLogged = { id: null, at: 0 }; // 最後に記録欄に出した生徒
 let lastFace = null;                  // 顔認証のみの受付で、最後に記録した（記録済みだった）顔 { embedding, label, until }
+let challengeEnabled = Boolean(root.dataset.challengesUrl); // サーバーが「使わない」と言ったら false にする
 
 // サーバーの時計に合わせた「今」（ISO 8601）。入校証をかざした瞬間・顔を写し終えた瞬間に呼ぶ
 // （送る直前に呼ぶと、顔認証の待ち時間や通信の遅れの分だけ遅い時刻になり、遅刻と判定されることがある）
-const serverNowIso = () => new Date(Date.now() + serverOffsetMs).toISOString();
+const serverNowMs = () => Date.now() + serverOffsetMs;
+const serverNowIso = () => new Date(serverNowMs()).toISOString();
 
 // 先生の画面：ページを作ったときのサーバー時刻（#face-checkin の data-server-time-ms）から、端末の時計とのずれを決める
 //   サーバーがページを作ったのは「要求を送った時刻」と「返事の最初が届いた時刻」の間なので、その中間と比べる
@@ -199,13 +268,100 @@ const toSample = (frames) => ({
 });
 
 // =====================================================================
+// 使い捨ての値と、動作の確認
+// =====================================================================
+
+// 残りが CHALLENGE_LOW より少なければ、CHALLENGE_POOL 個になるまでサーバーにもらい足す
+//   回線が切れているときは何もしない（次の機会にもらう）。サーバーが 0 個しか返さない（使っていない値が多すぎる）ときもやめる
+let refilling = null;
+let refillFailedAt = 0; // もらえなかった時刻（しばらくは、受付の場で待ってまでもらおうとしない）
+const REFILL_RETRY = 30000;
+function refillChallenges() {
+    if (!challengeEnabled || refilling) return refilling;
+    refilling = (async () => {
+        try {
+            let usable = await challengeStore.usableCount(serverNowMs(), CHALLENGE_MARGIN);
+            if (usable >= CHALLENGE_LOW) return;
+            for (let round = 0; round < CHALLENGE_REFILL_ROUNDS && usable < CHALLENGE_POOL; round++) {
+                const r = await post(root.dataset.challengesUrl, {});
+                if (r.enabled === false) {
+                    challengeEnabled = false; // サーバーの設定で使っていない
+                    return;
+                }
+                const list = r.challenges ?? [];
+                if (list.length === 0) return;
+                await challengeStore.addAll(list);
+                usable += list.length;
+            }
+        } catch (e) {
+            refillFailedAt = Date.now();
+            console.warn('使い捨ての値をもらえませんでした', e);
+        } finally {
+            refilling = null;
+        }
+    })();
+    return refilling;
+}
+
+// 顔認証1回分の値を取り出す
+//   返すもの：{ nonce, action }（使わない設定なら { nonce: null }）。手元になく、もらえもしないときは null
+async function takeChallenge() {
+    if (!challengeEnabled) return { nonce: null, action: null };
+    let challenge = await challengeStore.take(serverNowMs(), CHALLENGE_MARGIN);
+    // 手元にない：少し前にもらえなかったばかりなら（回線が切れている）、待たずにあきらめる
+    if (!challenge && Date.now() - refillFailedAt > REFILL_RETRY) {
+        await refillChallenges();
+        if (!challengeEnabled) return { nonce: null, action: null };
+        challenge = await challengeStore.take(serverNowMs(), CHALLENGE_MARGIN);
+    }
+    refillChallenges(); // 次の分を用意しておく（待たない）
+    return challenge;
+}
+
+// 求めた動作（顔を左右に向ける・うなずく）ができるまで待つ。できたら true
+//   角度は analyze() の quality（face-quality.js が求めた yaw・pitch。正面でないときの結果にも入っている）
+async function performAction(action, name) {
+    const check = ACTION_CHECKS[action];
+    if (!check) return false;
+    showNotice({ title: name ?? '確認します', sub: check.label, place: 'top' });
+    setStatus(check.label);
+    const until = Date.now() + ACTION_TIMEOUT;
+    while (Date.now() < until && running) {
+        const r = await safeAnalyze();
+        const q = r.quality;
+        if (q && typeof q.yaw === 'number' && typeof q.pitch === 'number' && check.done(q)) return true;
+        await sleep(80);
+    }
+    return false;
+}
+
+// 顔を撮って、動作の確認までする（送る中身を返す）
+//   返すもの：{ sample, challenge } ／ 顔がうまく写らなかった：null ／ 動作ができなかった・値がない：{ error: '…' }
+async function captureFace(name) {
+    const collected = await collectFrames();
+    if (collected.length < FRAMES_PER_MATCH) return null;
+    const sample = toSample(collected);
+
+    const challenge = await takeChallenge();
+    if (!challenge) {
+        return { error: '確認用の値がありません。通信がつながるのを待っています。' };
+    }
+    if (challenge.nonce && !(await performAction(challenge.action, name))) {
+        return { error: '顔の動きを確認できませんでした。案内のとおりに、ゆっくり動かしてください。' };
+    }
+    return { sample, challenge };
+}
+
+// =====================================================================
 // サーバーとのやり取り
 // =====================================================================
 
 // サーバーに送る（ログイン切れを見分けられるように、HTTPステータスもエラーに付ける）
 //   REQUEST_TIMEOUT を過ぎても返事がなければ打ち切る
-//   返事がなかった（通信が切れた・時間切れ）ときのエラーには status を付けない（postWithRetry が送り直すかを、これで見分ける）
-async function post(url, body) {
+//   返事がなかった（通信が切れた・時間切れ）ときのエラーには status を付けない
+//   queued … 端末にためておいた受付の送り直し（QUEUED_HEADER を付ける）
+//   エラーの返事に Retry-After があれば、エラーの retryAfterMs に入れる（送り直すまでの最短の時間）
+async function post(url, body, { queued = false } = {}) {
     let res;
     try {
         res = await fetch(url, {
@@ -214,6 +370,7 @@ async function post(url, body) {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                ...(queued ? { [QUEUED_HEADER]: '1' } : {}),
             },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT),
@@ -234,63 +391,274 @@ async function post(url, body) {
     if (!res.ok) {
         const error = new Error(data.message ?? `通信エラー（${res.status}）`);
         error.status = res.status;
+        error.retryAfterMs = retryAfterMs(res);
         throw error;
     }
     return data;
 }
 
-// 出席の受付を送る（返事がなかったときだけ、1回だけ送り直す）
+// 返事の Retry-After（秒数か日時）を、ミリ秒にする（なければ null）
+function retryAfterMs(res) {
+    const value = res.headers.get('Retry-After');
+    if (!value) return null;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+    const at = Date.parse(value);
+    return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
+}
+
+// 次に送るまでの時間（間隔を延ばした時間と、サーバーの Retry-After の長いほう）
+const retryDelay = (attempt, error) => Math.max(backoff(attempt), error?.retryAfterMs ?? 0);
+
+// 送り直せば届くかもしれない失敗か（返事がなかった・408・429・5xx）
+const retriable = (e) => !e.status || RETRY_STATUSES.includes(e.status) || e.status >= 500;
+// ログインのやり直しが必要な失敗（401：ログインしていない／419：ページを開いてから時間がたちすぎた）
+const needsLogin = (e) => e.status === 401 || e.status === 419;
+
+// 送り直すまでの時間（attempt 回目。間隔を延ばし、少しずらす）
+const backoff = (attempt) => {
+    const base = Math.min(RETRY_MAX, RETRY_BASE * 2 ** attempt);
+    return Math.round(base * (0.8 + Math.random() * 0.4));
+};
+
+// 受付を送る
 //   request_id … この受付1回分のキー。送り直しでも同じ値（と同じ captured_at）を送るので、
 //                最初の送信がサーバーに届いていても二重に記録されず、返事も「記録しました」になる
-//   HTTP の返事があった失敗（入力の誤り・ログイン切れなど）は、送り直しても同じなので送り直さない
-async function postWithRetry(url, body) {
-    const once = { ...body, request_id: crypto.randomUUID() };
-    try {
-        return await post(url, once);
-    } catch (e) {
-        if (e.status) throw e;
-        setStatus('通信が不安定です。もう一度送っています…');
-        await sleep(RETRY_WAIT);
-        return post(url, once);
+//   queue が true（出席を記録する送信）なら、送る前に端末に保存し、INLINE_ATTEMPTS 回でだめなら
+//   保存したままにして { result: 'queued' } を返す（あとで flushOutbox() が送る）
+//   queue が false（入校証の持ち主を調べるだけ）なら、保存はせず、だめならエラーにする
+async function postWithRetry(url, body, { queue = false } = {}) {
+    // 受付の場で送っている間は、flushOutbox() が同じ受付を送らないように、次の時刻を先にしておく
+    //   day … かざした・写した日（サーバーのタイムゾーン）。この日のうちに送れなければ「記録されなかった受付」にする
+    const item = {
+        request_id: crypto.randomUUID(),
+        url,
+        body,
+        created_at: Date.now(),
+        day: dayOf(capturedMs(body)),
+        attempts: 0,
+        next_at: Date.now() + INLINE_WINDOW,
+    };
+    if (queue) await saveItem(item);
+
+    let lastError = null;
+    for (let attempt = 0; attempt < INLINE_ATTEMPTS; attempt++) {
+        try {
+            const r = await post(url, { ...body, request_id: item.request_id });
+            if (queue) await removeItem(item.request_id);
+            return r;
+        } catch (e) {
+            lastError = e;
+            if (!retriable(e)) {
+                // ログインのやり直しが必要なときは、保存したまま（ログインし直したあとで送る）
+                if (queue && !needsLogin(e)) await removeItem(item.request_id);
+                throw e;
+            }
+            // サーバーが Retry-After で、受付の場で待てるより長く待つように言ってきたら、ここでは送り直さない
+            if ((e.retryAfterMs ?? 0) > RETRY_MAX_INLINE) break;
+            if (attempt < INLINE_ATTEMPTS - 1) {
+                setStatus('通信が不安定です。もう一度送っています…');
+                await sleep(Math.min(RETRY_MAX_INLINE, retryDelay(attempt, e)));
+            }
+        }
     }
+
+    if (!queue) throw lastError;
+
+    item.attempts = INLINE_ATTEMPTS;
+    item.next_at = Date.now() + retryDelay(INLINE_ATTEMPTS, lastError);
+    await saveItem(item);
+    scheduleFlush();
+    return {
+        result: 'queued',
+        message: '通信が不安定なため、この受付を端末に保存しました。つながったら自動で送ります。',
+    };
+}
+
+// 送る中身の、かざした・写した時刻（ミリ秒。なければ今）
+const capturedMs = (body) => {
+    const ms = Date.parse(body.captured_at ?? '');
+    return Number.isNaN(ms) ? serverNowMs() : ms;
+};
+
+async function saveItem(item) {
+    try {
+        await outbox.put(item);
+    } catch (e) {
+        console.warn('端末に保存できませんでした', e);
+    }
+    updatePending();
+}
+
+async function removeItem(requestId) {
+    try {
+        await outbox.remove(requestId);
+    } catch (e) {
+        console.warn(e);
+    }
+    updatePending();
+}
+
+// 「未送信 n 件」「記録されなかった受付 n 件」を出す（0件なら隠す）
+async function updatePending() {
+    if (pendingStatusEl) {
+        const count = await outbox.count().catch(() => 0);
+        pendingStatusEl.hidden = count === 0;
+        pendingStatusEl.textContent = `未送信 ${count} 件（通信がつながったら自動で送ります）`;
+    }
+    if (failedStatusEl) {
+        const count = await failed.count().catch(() => 0);
+        failedStatusEl.hidden = count === 0;
+        failedTextEl.textContent = `記録されなかった受付 ${count} 件（回線が切れていた間の受付です。出席一覧で確かめてください）`;
+    }
+}
+
+// 記録されなかった受付として残す（特徴量・入校証の IDm は残さない。どの受付か・いつか・なぜか だけ）
+async function keepFailed(item, result, message) {
+    try {
+        await failed.put({
+            request_id: item.request_id,
+            day: item.day,
+            kind: item.body.embedding ? 'face' : 'card',
+            captured_at: item.body.captured_at ?? null,
+            result,
+            message: message ?? '',
+            failed_at: Date.now(),
+        });
+    } catch (e) {
+        console.warn('記録されなかった受付を残せませんでした', e);
+    }
+}
+
+// 端末に保存した受付を、古い順に送る（送れたものから消す）
+//   まだつながらないときは、その1件の次の時刻を延ばして、ほかの分も次の機会にまわす（順番を守る）
+//   ログインのやり直しが必要なときは、保存したままやめる（ページを読み込み直してから送る）
+//   出席の記録にならなかった返事（recorded・already 以外）と、送り直しても届かないエラーは「記録されなかった受付」に残す
+//   かざした・写した日のうちに送れなかった分も「記録されなかった受付」にする（サーバーは同じ日の分だけ受け付ける）
+let flushing = false;
+let flushTimer = null;
+async function flushOutbox() {
+    if (flushing) return;
+    flushing = true;
+    try {
+        const today = dayOf(serverNowMs());
+        await failed.prune(Date.now(), FAILED_KEEP);
+        const items = (await outbox.all()).sort((a, b) => a.created_at - b.created_at);
+        for (const item of items) {
+            if (item.day !== today) {
+                await keepFailed(item, 'expired', '');
+                await outbox.remove(item.request_id);
+                continue;
+            }
+            if (item.next_at > Date.now()) break;
+            try {
+                const r = await post(item.url, { ...item.body, request_id: item.request_id }, { queued: true });
+                if (!DELIVERED.includes(r.result)) await keepFailed(item, r.result, r.message);
+                await outbox.remove(item.request_id);
+                reportDelayed(r);
+            } catch (e) {
+                if (needsLogin(e)) break;
+                if (!retriable(e)) {
+                    await keepFailed(item, 'error', e.message);
+                    await outbox.remove(item.request_id);
+                    reportDelayed({ result: 'error', message: e.message });
+                    continue;
+                }
+                item.attempts += 1;
+                item.next_at = Date.now() + retryDelay(item.attempts, e);
+                await outbox.put(item);
+                break;
+            }
+        }
+    } catch (e) {
+        console.warn(e);
+    } finally {
+        flushing = false;
+        updatePending();
+        scheduleFlush();
+    }
+}
+
+// 記録されなかった受付の一覧（なぜ記録されなかったか）。カメラの画面は生徒も見るので、サーバーの文（名前が入ることがある）は出さない
+const FAILED_LABELS = {
+    paused: '受付の一時停止中に届きました',
+    mode_changed: '受付の方法が変わっていたため、記録されませんでした',
+    ready: '入校証の確認だけで、出席は記録されていません（受付の方法が変わっていました）',
+    closed: '受付時間外のため、記録されませんでした',
+    revised: '先生が記録を変更していたため、反映しませんでした',
+    not_enrolled: '受講者ではありませんでした',
+    unknown: '本人を確認できませんでした',
+    mismatch: '入校証の持ち主の顔と一致しませんでした',
+    spoof: '本人を確認できませんでした',
+    replay: '本人を確認できませんでした',
+    challenge_failed: '確認の値が合いませんでした',
+    unknown_card: '登録されていない（または使えない）入校証でした',
+    card_inactive: '使えない入校証でした',
+    expired: '送れないまま日付が変わりました',
+    error: '送信できませんでした',
+};
+
+async function showFailedList() {
+    const entries = await failed.all().catch(() => []);
+    failedListEl.replaceChildren(...entries.map((entry) => {
+        const li = document.createElement('li');
+        const at = entry.captured_at ? new Date(entry.captured_at).toLocaleString('ja-JP') : '時刻不明';
+        const kind = entry.kind === 'face' ? '顔認証' : '入校証';
+        const label = FAILED_LABELS[entry.result] ?? '記録されませんでした';
+        // 先生の画面だけ、サーバーの文も出す（textContent なので、名前などをそのまま入れてよい）
+        li.textContent = `${at}（${kind}）：${label}${!kiosk && entry.message ? `　${entry.message}` : ''}`;
+        return li;
+    }));
+    failedDialog.showModal();
+}
+
+function scheduleFlush() {
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(flushOutbox, FLUSH_INTERVAL);
 }
 
 // 入校証の持ち主を調べる（cardOnly が true なら、顔認証をしないで、サーバーがそのまま出席を記録する）
 //   capturedAt … 入校証をかざした時刻（入校証のみのときは、この時刻で出席・遅刻が決まる）
+//   入校証のみ（記録する）ときだけ、端末に保存して送り直す
 const postCard = (idm, cardOnly = false, capturedAt = serverNowIso()) => postWithRetry(root.dataset.cardUrl, {
     idm,
     card_only: cardOnly,
     captured_at: capturedAt,
-});
+}, { queue: cardOnly });
 
 // 顔の特徴量を送って、出席を記録する（入校証をかざしたあとなら、その IDm も一緒に送る）
 //   sample     … toSample() で作ったもの（特徴量と、なりすまし対策の値）
 //   capturedAt … 入校証をかざした時刻（入校証＋顔認証）、または顔を写し終えた時刻（顔認証のみ）
+//   challenge  … 使い捨ての値と、終えた動作（使わない設定なら nonce は null）
 //   顔が一致せずにやり直すときは、呼ぶたびに新しい request_id になる（やり直しは別の受付として扱う）
-const postCheckin = (sample, idm = null, capturedAt = serverNowIso()) => postWithRetry(root.dataset.checkinUrl, {
+const postCheckin = (sample, idm, capturedAt, challenge) => postWithRetry(root.dataset.checkinUrl, {
     model_version: MODEL_VERSION,
     embedding: sample.embedding,
     real: sample.real,
     live: sample.live,
     captured_at: capturedAt,
     ...(idm ? { idm } : {}),
-});
+    ...(challenge?.nonce ? { challenge_nonce: challenge.nonce, challenge_action: challenge.action } : {}),
+}, { queue: true });
 
 // 受付記録の表に1行追加する（新しいものを上に）
+//   delayed … 端末に保存していて、あとから送れた受付の結果
 let logTimer = null; // カメラの画面で、受付の結果を消すタイマー
-function addLog(r) {
+function addLog(r, { delayed = false } = {}) {
     const s = r.student;
-    if (!s) return;
+    if (!s) return; // 生徒が分からない結果（該当者なし・受講者でない・受付時間外など）は、表に出さない
     // 同じ人が立ち続けているときに「記録済み」が何行も並ばないようにする
-    if (r.result === 'already' && lastLogged.id === s.id && Date.now() - lastLogged.at < SAME_PERSON) return;
+    if (!delayed && r.result === 'already' && lastLogged.id === s.id && Date.now() - lastLogged.at < SAME_PERSON) return;
     lastLogged = { id: s.id, at: Date.now() };
 
-    const text = {
+    let text = {
         recorded: `${r.status_label}を記録しました`,
         already: `記録済み（${r.status_label}）`,
-        not_enrolled: r.hint ?? 'この授業の受講者ではありません',
         mismatch: '入校証の持ち主の顔と一致しませんでした',
+        revised: '先生が記録を変更済みのため、反映しませんでした',
     }[r.result] ?? r.message;
+    if (r.needs_review) text += '（要確認）';
+    if (delayed) text += '（遅れて送信）';
     const cls = ['recorded', 'already'].includes(r.result) ? 'ok' : 'error';
 
     // カメラの画面：直前の1人だけを出して、3分たったら消す（消したあとは、空の行を1つ残す）
@@ -316,6 +684,12 @@ function report(r) {
     if (r.recorded_count !== undefined) recordedCountEl.textContent = r.recorded_count;
     // カメラの画面：受付時間外・一時停止中・方法が変わった と言われたら、画面の状態をサーバーに合わせる
     if (kiosk && ['closed', 'paused', 'mode_changed'].includes(r.result)) refreshLessons();
+}
+
+// あとから送れた受付の結果を、受付記録と記録済みの人数に反映する（いまの受付の案内は変えない）
+function reportDelayed(r) {
+    addLog(r, { delayed: true });
+    if (r.recorded_count !== undefined) recordedCountEl.textContent = r.recorded_count;
 }
 
 // =====================================================================
@@ -346,27 +720,37 @@ async function hold(ms) {
 }
 
 // 入校証の持ち主（student）の顔かを確かめて、出席を記録する
-// 戻り値はサーバーの返事。時間内に顔が写らなかったときは null
+// 戻り値はサーバーの返事（または端末に保存したときの { result: 'queued' }）。時間内に顔が写らなかったときは null
+//   student    … 持ち主（回線が切れていて持ち主を調べられなかったときは null。名前を出さずに顔を撮って保存する）
 //   capturedAt … 入校証をかざした時刻。顔認証をやり直しても、この時刻のまま送る
 async function verifyFace(student, idm, capturedAt) {
-    const name = `${student.name} さん`;
+    const name = student ? `${student.name} さん` : '入校証を受け付けました';
     const until = Date.now() + FACE_WAIT;
     let last = null;
 
     for (let tries = 0; tries < FACE_TRIES && Date.now() < until && running && mode === 'card_face';) {
         // 案内を上に細く出す（顔が見えるように）
         showNotice({ title: name, sub: 'カメラの正面に立ってください', place: 'top' });
-        const collected = await collectFrames();
-        if (collected.length < FRAMES_PER_MATCH) continue; // まだ顔がうまく写っていない
+        const captured = await captureFace(name);
+        if (captured === null) continue; // まだ顔がうまく写っていない
 
         tries++;
-        setStatus('照合しています…');
-        last = await postCheckin(toSample(collected), idm, capturedAt);
-        if (!['mismatch', 'spoof'].includes(last.result)) return last; // 一致しない・本人を確認できないときは、やり直す
+        if (captured.error) {
+            last = { result: 'challenge_failed', message: captured.error };
+        } else {
+            setStatus('照合しています…');
+            last = await postCheckin(captured.sample, idm, capturedAt, captured.challenge);
+            // 一致しない・本人を確認できない・確認の値が合わないときは、やり直す
+            if (!['mismatch', 'spoof', 'replay', 'challenge_failed'].includes(last.result)) return last;
+        }
 
-        // 一致しなかったら、少し待ってからやり直す
+        // 少し待ってからやり直す
         setStatus(last.message);
-        const sub = last.result === 'spoof' ? '本人を確認できません。カメラの正面に立ってください' : '顔が一致しません。正面を向いてください';
+        const sub = {
+            spoof: '本人を確認できません。カメラの正面に立ってください',
+            replay: '本人を確認できません。カメラの正面に立ってください',
+            challenge_failed: last.message,
+        }[last.result] ?? '顔が一致しません。正面を向いてください';
         showNotice({ title: name, sub, tone: 'ng', place: 'top' });
         await watch(1500);
     }
@@ -411,16 +795,25 @@ async function cardRound() {
     try {
         // 2. 入校証の持ち主を調べる（入校証のみのときは、サーバーがそのまま出席を記録して、結果を返す）
         setStatus(cardOnly ? '出席を記録しています…' : '入校証を確認しています…');
-        let r = await postCard(idm, cardOnly, capturedAt);
+        let r;
+        try {
+            r = await postCard(idm, cardOnly, capturedAt);
+        } catch (e) {
+            // 入校証＋顔認証で、回線が切れていて持ち主を調べられない：顔を撮って、IDm と一緒に端末に保存する
+            if (cardOnly || !retriable(e)) throw e;
+            setStatus('通信が不安定です。顔を撮って、端末に保存します。');
+            r = { result: 'ready', student: null };
+        }
 
-        // 3. 持ち主が分かったら、名前を出して顔認証をする（入校証のみのときは ready は返ってこない）
+        // 3. 持ち主が分かったら（または調べられなかったら）、顔認証をする（入校証のみのときは ready は返ってこない）
         if (r.result === 'ready') {
             const student = r.student;
-            setStatus(r.message);
+            if (student) setStatus(r.message);
             r = await verifyFace(student, idm, capturedAt);
             if (r === null) {
-                showNotice({ title: `${student.name} さん`, sub: '顔を確認できませんでした。もう一度かざしてください', tone: 'ng' });
-                setStatus(`${student.name} さんの顔を確認できませんでした。もう一度、入校証をかざしてください。`);
+                const title = student ? `${student.name} さん` : '入校証を受け付けました';
+                showNotice({ title, sub: '顔を確認できませんでした。もう一度かざしてください', tone: 'ng' });
+                setStatus('顔を確認できませんでした。もう一度、入校証をかざしてください。');
                 await hold(RESULT_HOLD);
                 return;
             }
@@ -428,11 +821,20 @@ async function cardRound() {
 
         // 4. 結果を表示する
         const notice = RESULT_NOTICE[r.result];
-        showNotice(notice ? notice(r) : { title: r.message, tone: 'ng' });
+        showNotice(notice ? safeNotice(notice, r) : { title: r.message, tone: 'ng' });
         report(r);
         await hold(RESULT_HOLD);
     } finally {
         currentIdm = null;
+    }
+}
+
+// 結果の案内を作る（生徒の名前を使う案内で、生徒が分からないときは、サーバーの文をそのまま出す）
+function safeNotice(notice, r) {
+    try {
+        return notice(r);
+    } catch {
+        return { title: r.message, tone: 'ng' };
     }
 }
 
@@ -454,17 +856,34 @@ async function faceRound() {
         return;
     }
 
+    // 使い捨ての値と、求めた動作（顔を写し終えたあとに確かめる）
+    const challenge = await takeChallenge();
+    if (!challenge) {
+        setStatus('確認用の値がありません。通信がつながるのを待っています。');
+        showLabel('通信を待っています', false, RESULT_HOLD);
+        await watch(RESULT_HOLD);
+        return;
+    }
+    if (challenge.nonce && !(await performAction(challenge.action, null))) {
+        showNotice(null);
+        setStatus('顔の動きを確認できませんでした。案内のとおりに、ゆっくり動かしてください。');
+        showLabel('もう一度お願いします', false, RESULT_HOLD);
+        await watch(RESULT_HOLD);
+        return;
+    }
+    showNotice(null);
+
     setStatus('照合しています…');
-    const r = await postCheckin(sample, null, capturedAt);
+    const r = await postCheckin(sample, null, capturedAt, challenge);
     const view = RESULT_VIEW[r.result] ?? RESULT_VIEW.unknown;
     // 照合した顔の枠に結果を表示する（fillText は HTML ではないのでエスケープ不要）
     showLabel(view.label(r.student ?? {}, r), view.ok, RESULT_HOLD);
     report(r);
-    // 記録した・記録済みなら、この顔を SAME_PERSON の間だけ覚えておく
-    if (['recorded', 'already'].includes(r.result) && r.student) {
+    // 記録した・記録済み・端末に保存したなら、この顔を SAME_PERSON の間だけ覚えておく
+    if (['recorded', 'already', 'queued'].includes(r.result)) {
         lastFace = {
             embedding: sample.embedding,
-            label: RESULT_VIEW.already.label(r.student),
+            label: r.student ? RESULT_VIEW.already.label(r.student) : RESULT_VIEW.queued.label(),
             until: Date.now() + SAME_PERSON,
         };
     }
@@ -498,8 +917,9 @@ async function loop() {
         try {
             await (mode === 'face' ? faceRound() : cardRound());
         } catch (e) {
-            if (e.status === 401 || e.status === 419) {
+            if (needsLogin(e)) {
                 // 401：ログインしていない／419：ページを開いてから時間がたちすぎた
+                // 端末に保存した受付は消さない（読み込み直して、ログインし直したあとで送る）
                 setStatus('ログインの有効期限が切れました。ページを再読み込みして、もう一度ログインしてください。');
                 showNotice({ title: 'ページを再読み込みしてください', sub: 'ログインの有効期限が切れました', tone: 'ng' });
                 running = false;
@@ -567,10 +987,12 @@ const UNLOCK_TITLES = {
     logout: 'ログアウトします',
 };
 let unlockAction = null;
+let logoutWarned = false; // 未送信の受付があることを、ログアウトの前に一度知らせたか
 
 // パスワードを聞く画面を開く
 function askPassword(action) {
     unlockAction = action;
+    logoutWarned = false;
     unlockTitleEl.textContent = UNLOCK_TITLES[action];
     unlockErrorEl.textContent = '';
     unlockForm.reset();
@@ -586,15 +1008,24 @@ async function unlock(e) {
     const body = { login_id: unlockLoginIdEl.value, password: unlockPasswordEl.value };
     try {
         if (unlockAction === 'logout') {
+            // 未送信の受付があれば、一度だけ知らせる（ログアウトすると、端末に保存した分を消すので、もう送れない）
+            const pending = await outbox.count().catch(() => 0);
+            if (pending > 0 && !logoutWarned) {
+                logoutWarned = true;
+                unlockErrorEl.textContent = `未送信の受付が ${pending} 件あります。ログアウトすると送れなくなります。それでもログアウトするときは、もう一度「OK」を押してください。`;
+                return;
+            }
             const r = await post(root.dataset.logoutUrl, body);
-            location.href = r.redirect; // ログインの画面へ
+            // このカメラの分（未送信の受付・使い捨ての値・記録されなかった受付・鍵）を消してから、ログインの画面へ
+            await deleteCheckinStore(root.dataset.owner);
+            location.href = r.redirect;
             return;
         }
         applyState(await post(root.dataset.modeUrl, { ...body, action: unlockAction }));
         unlockDialog.close();
     } catch (err) {
         // ページを開いてから時間がたちすぎた・ログインが切れた → 読み込み直す
-        if (err.status === 401 || err.status === 419) {
+        if (needsLogin(err)) {
             location.reload();
             return;
         }
@@ -647,7 +1078,7 @@ async function refreshLessons() {
         if (!res.ok) throw new Error(`通信エラー（${res.status}）`);
         const data = await res.json();
         // 画面のファイル（JS・CSS）が新しくなっていたら（デプロイしたあと）、読み込み直して新しい画面にする
-        //   入校証を処理している途中は待つ（次の読み込みのときにもう一度調べる）
+        //   入校証を処理している途中は待つ（次の読み込みのときにもう一度調べる）。端末に保存した受付は、読み込み直しても残る
         if (data.asset_version && root.dataset.assetVersion && data.asset_version !== root.dataset.assetVersion && currentIdm === null && !unlockDialog.open) {
             location.reload();
             return;
@@ -660,6 +1091,8 @@ async function refreshLessons() {
         idleNotice = data.open ? null : { title: '受付時間外です', sub: data.lessons[0]?.sub };
         applyState(data);
         wait = data.refresh_in * 1000 + 500; // 分が変わって少したってから
+        flushOutbox();     // つながっているので、保存した受付を送る
+        refillChallenges(); // 使い捨ての値も足しておく
     } catch (e) {
         console.warn(e);
     }
@@ -674,6 +1107,27 @@ function updateButtons() {
 }
 
 async function main() {
+    // 記録されなかった受付の一覧（先生の画面だけ「一覧を消す」を出す。どちらの画面も、3日たつと自動で消える。FAILED_KEEP）
+    if (failedStatusEl) {
+        document.getElementById('failedShow').addEventListener('click', showFailedList);
+        document.getElementById('failedClose').addEventListener('click', () => failedDialog.close());
+        const clearBtn = document.getElementById('failedClear');
+        clearBtn.hidden = kiosk;
+        clearBtn.addEventListener('click', async () => {
+            await failed.clear().catch(() => { });
+            failedDialog.close();
+            updatePending();
+        });
+    }
+
+    // 端末に残っている受付（前に開いていたときの分）を数えて、送り始める
+    updatePending();
+    flushOutbox();
+    window.addEventListener('online', () => {
+        flushOutbox();
+        refillChallenges();
+    });
+
     try {
         await init(setStatus);
         await startCamera(video, setStatus);
@@ -688,6 +1142,9 @@ async function main() {
         }
         cameraError = e.message || 'カメラを準備できませんでした';
     }
+
+    // 顔認証で使う使い捨ての値を、先にもらっておく（回線が切れても顔認証を続けられるように。待たずに次へ進む）
+    if (cameraError === null) refillChallenges();
 
     // 入校証リーダー：前に許可したリーダーが挿さっていれば、すぐにつなぐ
     if (readerUnsupported) {

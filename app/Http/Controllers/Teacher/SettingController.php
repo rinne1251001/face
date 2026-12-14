@@ -1,10 +1,15 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
+use App\Models\Teacher;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 // 教師の設定
@@ -37,11 +42,21 @@ class SettingController extends Controller
             'password' => '新しいパスワード',
         ]);
 
-        // Teacher モデルの casts で 'password' => 'hashed' にしているので、自動でハッシュ化して保存される
-        $request->user('teacher')->update(['password' => $data['password']]);
+        /** @var Teacher $teacher */
+        $teacher = $request->user('teacher');
+        /** @var SessionGuard $guard */
+        $guard = Auth::guard('teacher');
+        // この端末で「ログイン状態を保持」を使っているか（使っていれば、新しいトークンでクッキーを出し直す）
+        $remembered = $request->cookies->has($guard->getRecallerName());
 
-        // 安全のため、セッションIDを作り直す（ログインはそのまま）
-        $request->session()->regenerate();
+        // Teacher モデルの casts で 'password' => 'hashed' にしているので、自動でハッシュ化して保存される
+        // パスワードが変わると remember_token も作り直される（RotatesRememberToken）。
+        // ほかの端末のセッションは、ルートの auth.session（AuthenticateSession）が次のアクセスでログアウトにする
+        $teacher->update(['password' => $data['password']]);
+
+        // この端末はログインしたままにする（login() は、セッションIDの作り直しと、「ログイン状態を保持」のクッキーの出し直しもする）
+        $guard->login($teacher, $remembered);
+        $request->session()->regenerateToken();
 
         return redirect()->route('teacher.settings.index')->with('status', 'パスワードを変更しました。');
     }

@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Actions\Attendance\ApplyManualChanges;
+use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Models\Attendance;
 use App\Models\Student;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
@@ -35,9 +37,7 @@ class AttendanceController extends Controller
     //   その日のこの授業の時限を、すべて列に並べる（3〜5限の授業なら 3限・4限・5限 の3列）
     public function attendance(Request $request, Subject $subject, SchoolCalendar $calendar): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
-
+        // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
         $date = Carbon::parse($request->query('date', today()->toDateString()));
         $year = $subject->academicYear; // 生徒のクラスは、この授業の年度の在籍で決まる
@@ -58,7 +58,7 @@ class AttendanceController extends Controller
             return view('teacher.subjects.attendance', $view + ['hasLesson' => false]);
         }
 
-        ['students' => $students, 'periods' => $periods, 'takes' => $takes] = $this->rosterFor($subject, $date);
+        ['students' => $students, 'periods' => $periods, 'takes' => $takes, 'away' => $away] = $this->rosterFor($subject, $date);
 
         // 「生徒ID-時限」 => 出席記録
         $attendances = $subject->attendances()
@@ -98,8 +98,11 @@ class AttendanceController extends Controller
             'periods' => $periods,
             'students' => $students,
             'takes' => $takes, // [生徒ID][時限] => その時限を受けるか（授業変更で受けないクラスの生徒は false）
+            'away' => $away,   // その日に休学中・退学済みで、表に出していない受講生
             'attendances' => $attendances,
             'summaries' => $summaries,
+            // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
+            'reviewCount' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->count(),
             // 出欠を変更できないときの理由（null なら変更できる）
             'lockReason' => match (true) {
                 $date->isFuture() => '未来の日付は表示のみです（出席は登録できません）。',
@@ -113,12 +116,32 @@ class AttendanceController extends Controller
         ]);
     }
 
+    // 遅れて届いた打刻（needs_review）を、まとめて確認済みにする（この授業・この日の分。出欠は変えない）
+    //   出欠が違っていたときは、表で変えて「反映」する（そのときも印は外れる）
+    public function review(Request $request, Subject $subject, ConfirmReviews $confirmReviews): RedirectResponse
+    {
+        // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
+        $teacher = $request->user('teacher');
+        $this->ensureEditable($subject->academicYear); // 読み取り専用の年度は変更させない
+
+        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']]);
+
+        $count = $confirmReviews->handle(
+            Attendance::query()->where('subject_id', $subject->id)->where('date', $data['date']),
+            $teacher,
+        );
+
+        return redirect()
+            ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $data['date']])
+            ->with('status', $count > 0 ? "要確認の打刻を{$count}件、確認済みにしました。" : '確認済みにする打刻はありませんでした。');
+    }
+
     // 表から出欠をまとめて変更する（変更したセルだけが送られてくる）
     //   statuses[生徒ID][時限] = present / absent / excused / late、または none（記録を消して未記録に戻す）
     public function update(Request $request, Subject $subject, ApplyManualChanges $applyChanges): RedirectResponse
     {
+        // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
         $this->ensureEditable($subject->academicYear); // 読み取り専用の年度の出席は変更させない
 
         $data = $request->validate([
@@ -194,7 +217,8 @@ class AttendanceController extends Controller
     //   students … 受講生（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）。その日の時限を1つも受けない生徒は出さない
     //   periods  … その日のこの授業の時限（授業がなければ空）
     //   takes    … [生徒ID][時限] => その時限を受けるか（授業変更で、その時限にこの授業を受けないクラスの生徒は false）
-    /** @return array{students: Collection<int, Student>, periods: array<int, int>, takes: array<int, array<int, bool>>} */
+    //   away     … その日に休学中・退学済みの受講生（students と takes には入れない＝表に出さず、出欠も変えられない）
+    /** @return array{students: Collection<int, Student>, periods: array<int, int>, takes: array<int, array<int, bool>>, away: Collection<int, Student>} */
     private function rosterFor(Subject $subject, Carbon $date): array
     {
         $year = $subject->academicYear;
@@ -224,6 +248,13 @@ class AttendanceController extends Controller
         }
         $students = $students->filter(fn (Student $student) => in_array(true, $takes[$student->id] ?? [], true))->values();
 
-        return ['students' => $students, 'periods' => $periods, 'takes' => $takes];
+        // その日に休学中・退学済みの生徒は、表から外す
+        $awayIds = StudentLeave::awayOn($date, array_values($students->map(static fn (Student $student): int => $student->id)->all()));
+        [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
+        foreach ($awayIds as $id) {
+            unset($takes[$id]);
+        }
+
+        return ['students' => $students->values(), 'periods' => $periods, 'takes' => $takes, 'away' => $away->values()];
     }
 }

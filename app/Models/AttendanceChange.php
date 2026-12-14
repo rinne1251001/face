@@ -7,11 +7,17 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-// 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）。ApplyManualChanges が作る（書き換え・削除はしない）
+// 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）。書き換え・削除はしない
+//   action … change（出欠を変えた。ApplyManualChanges）／ review（遅れて届いた打刻を確認済みにした。状態は変えていない。ConfirmReviews）
 //   before_status / after_status … 出席の状態の値（present など）。null は「記録なし」
+//   request_id … 変えた記録を作った受付の request_id（顔認証・入校証の記録だけ）。
+//                この受付の送り直しが届いても、記録し直さない（RecordAttendance）
 //   student_id / subject_id には外部キーを張っていない（生徒・授業を消しても記録を残すため）
 class AttendanceChange extends Model
 {
+    public const ACTION_CHANGE = 'change';
+    public const ACTION_REVIEW = 'review';
+
     // この表には created_at だけがある（updated_at を書き込もうとしないようにする）
     public const UPDATED_AT = null;
 
@@ -20,9 +26,11 @@ class AttendanceChange extends Model
         'subject_id',
         'date',
         'period',
+        'action',
         'before_status',
         'after_status',
         'before_method',
+        'request_id',
         'teacher_id',
     ];
 

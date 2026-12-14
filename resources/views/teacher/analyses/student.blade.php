@@ -25,6 +25,9 @@
                     <tr><th>出席率</th><td>{{ $overall === null ? '—' : $overall.'%' }}</td></tr>
                 </table>
             </div>
+            @if ($ownSubjectsOnly)
+                <p class="muted">担任ではないため、出席率は、あなたが担当している授業の分だけで数えています。</p>
+            @endif
 
             <div>
                 <h2>時限ごとの出席率</h2>

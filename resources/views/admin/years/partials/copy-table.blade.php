@@ -1,11 +1,16 @@
 {{-- 年度更新の「クラスコピー」「授業コピー」の表（どちらも同じ形なので共通にしている）
      $field … 送信するときの名前（'classes' か 'subjects'）
      $label … 名前の列の見出し
-     $rows  … 最初から出しておく行（['copy' => 1, 'name' => '1T1', 'grade' => 1] の配列） --}}
+     $rows  … 最初から出しておく行（['copy' => 1, 'name' => '1T1', 'grade' => 1, 'classroom_id' => 3] の配列）
+     $classrooms … 教室の一覧を渡したときだけ「ホームルームの教室」の列を出す（クラスコピー。授業コピーでは null を渡す） --}}
+@php
+    $classrooms ??= null;
+    $columns = $classrooms === null ? 3 : 4; // 予備の行の「追加」ボタンは、全部の列にまたがる
+@endphp
 <div class="table-container ay-table-container">
     <table data-copy-table="{{ $field }}">
         <thead>
-            <tr><th>コピー</th><th>{{ $label }}</th><th>学年</th></tr>
+            <tr><th>コピー</th><th>{{ $label }}</th><th>学年</th>@if ($classrooms !== null)<th>ホームルームの教室</th>@endif</tr>
         </thead>
         <tbody>
             @foreach ($rows as $i => $row)
@@ -25,13 +30,21 @@
                             @endfor
                         </select>
                     </td>
+                    @if ($classrooms !== null)
+                        <td>
+                            @include('admin.years.partials.classroom-select', [
+                                'name' => "{$field}[{$i}][classroom_id]",
+                                'selected' => $row['classroom_id'] ?? null,
+                            ])
+                        </td>
+                    @endif
                 </tr>
             @endforeach
 
             {{-- 予備の行（「追加」を押した行だけ、added が送信されて登録の対象になる） --}}
             @for ($i = count($rows); $i < count($rows) + 10; $i++)
                 <tr class="add-row">
-                    <td class="add-cell" colspan="3">
+                    <td class="add-cell" colspan="{{ $columns }}">
                         <label class="add-btn"><input type="checkbox" class="add-toggle" name="{{ $field }}[{{ $i }}][added]" value="1">追加</label>
                     </td>
                     <td>
@@ -47,6 +60,11 @@
                             @endfor
                         </select>
                     </td>
+                    @if ($classrooms !== null)
+                        <td>
+                            @include('admin.years.partials.classroom-select', ['name' => "{$field}[{$i}][classroom_id]", 'selected' => null])
+                        </td>
+                    @endif
                 </tr>
             @endfor
         </tbody>

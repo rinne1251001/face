@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Teacher;
 
+use App\Http\Requests\Concerns\ReadsCheckinMeta;
 use App\Models\StudentCard;
 use App\Models\Subject;
 use App\Models\Teacher;
-use App\Services\Checkin\CheckinTime;
+use App\Services\Checkin\SubjectLessonCache;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -18,25 +18,24 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 //   担当の授業かは、ルートの ->can('takeAttendance', 'subject') で確かめ済み
 class TeacherCardRequest extends FormRequest
 {
-    // request_id が送られてこなかったときに、サーバーで作った値（1回のリクエストの中では同じ値を返す）
-    private ?string $resolvedRequestId = null;
+    use ReadsCheckinMeta; // requestId()・capturedAt()
 
     public function authorize(): bool
     {
         return $this->user('teacher') instanceof Teacher;
     }
 
+    // 今日の時限は SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まないように）
     /** @return array<string, list<mixed>> */
-    public function rules(): array
+    public function rules(SubjectLessonCache $lessons): array
     {
         return [
             'idm' => ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             // 何限の出席か（受付画面の URL の ?period= で送られてくる。今日この授業がある時限だけ）
-            'period' => ['required', 'integer', Rule::in($this->subject()->periodsOn(CarbonImmutable::now()->startOfDay()))],
+            'period' => ['required', 'integer', Rule::in($lessons->periodsOn($this->subject(), CarbonImmutable::now()->startOfDay()))],
             // 入校証のみの受付か（受付画面で「入校証のみ」に切り替えたときに true が送られてくる）
             'card_only' => ['sometimes', 'boolean'],
-            'captured_at' => ['nullable', 'date_format:'.CheckinTime::CLIENT_FORMAT], // 入校証をかざした時刻（端末の時計をサーバーに合わせたもの）
-            'request_id' => ['nullable', 'uuid'],                                    // 再送を見分けるキー
+            ...$this->checkinMetaRules(),
         ];
     }
 
@@ -48,7 +47,7 @@ class TeacherCardRequest extends FormRequest
             'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
             // 今日この時限にこの授業がない（祝日・休校・日曜・授業の期間の外・過去の年度の授業・全クラスが授業変更でやめた時限）
             'period.in' => '今日のこの時限に、この授業はありません。出席は記録できません。',
-            'captured_at.date_format' => '端末の時刻を読み取れませんでした。ページを再読み込みしてください。',
+            ...$this->checkinMetaMessages(),
         ];
     }
 
@@ -68,20 +67,6 @@ class TeacherCardRequest extends FormRequest
     public function cardOnly(): bool
     {
         return $this->boolean('card_only');
-    }
-
-    // 端末が送ってきた captured_at（送られてこなければ null。到着時刻で判定することになる）
-    public function capturedAt(): ?string
-    {
-        return $this->filled('captured_at') ? $this->string('captured_at')->toString() : null;
-    }
-
-    // 再送を見分けるキー。端末が送ってこなければ、このリクエストだけの値を作る（その場合、再送は見分けられない）
-    public function requestId(): string
-    {
-        return $this->resolvedRequestId ??= $this->filled('request_id')
-            ? $this->string('request_id')->toString()
-            : (string) Str::uuid();
     }
 
     // URL の {subject}（ルートモデル結合で Subject になっている）

@@ -7,10 +7,11 @@ use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
+use App\Http\Middleware\RestrictAdminIps;
 use Illuminate\Support\Facades\Route;
 
 
-// 実験用ページは開発環境だけ（H1）
+// 実験用ページは開発環境だけ
 if (app()->environment('local')) {
     require __DIR__.'/dev.php';
 }
@@ -23,14 +24,16 @@ Route::redirect('/', '/teacher');
 | 管理者（/admin/...）
 |--------------------------------------------------------------------------
 | ルート名はすべて admin. で始まる（例：admin.students.index）
+| 開ける接続元は .env の ADMIN_ALLOWED_IPS で絞れる（ログイン画面も含む。RestrictAdminIps。空なら絞らない）
 */
-Route::prefix('admin')->name('admin.')->group(function () {
+Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->group(function () {
     Route::middleware('guest:admin')->group(function () {
         Route::get('login', [Admin\LoginController::class, 'show'])->name('login');
         Route::post('login', [Admin\LoginController::class, 'login'])->middleware('throttle:login');
     });
 
-    Route::middleware('auth:admin')->group(function () {
+    // auth.session … パスワードが変わったら、ほかの端末のログインを終わらせる（AuthenticateSession）
+    Route::middleware(['auth:admin', 'auth.session'])->group(function () {
         Route::redirect('/', '/admin/students');
         Route::post('logout', [Admin\LoginController::class, 'logout'])->name('logout');
 
@@ -38,6 +41,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('students/bulk', [Admin\StudentController::class, 'bulkCreate'])->name('students.bulk.create');
         Route::post('students/bulk', [Admin\StudentController::class, 'bulkStore'])->name('students.bulk.store');
         Route::resource('students', Admin\StudentController::class);
+        // 年度の途中の休学・退学（生徒の編集画面の下から登録・取り消し）
+        Route::post('students/{student}/leaves', [Admin\StudentLeaveController::class, 'store'])->name('students.leaves.store');
+        Route::patch('student-leaves/{studentLeave}', [Admin\StudentLeaveController::class, 'update'])->name('students.leaves.update');
+        Route::delete('student-leaves/{studentLeave}', [Admin\StudentLeaveController::class, 'destroy'])->name('students.leaves.destroy');
 
         // 顔写真
         Route::get('faces', [Admin\FaceSampleController::class, 'index'])->name('faces.index');
@@ -108,19 +115,37 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
     });
 
     // EnsureTeacherCanLogin … 「ログインできない」設定になった教師は、ログイン中でもログアウトさせる
-    Route::middleware(['auth:teacher', EnsureTeacherCanLogin::class])->group(function () {
+    // auth.session … パスワードが変わったら、ほかの端末のログインを終わらせる（AuthenticateSession）
+    // ->can('…', '…') … 担当の授業か・受け持ちのクラスか（App\Policies の SubjectPolicy・SchoolClassPolicy・StudentPolicy）
+    //   既定のガードが teacher なので、can は教師で判定される
+    Route::middleware(['auth:teacher', 'auth.session', EnsureTeacherCanLogin::class])->group(function () {
         Route::get('/', [Teacher\DashboardController::class, 'index'])->name('dashboard');
         Route::post('logout', [Teacher\LoginController::class, 'logout'])->name('logout');
 
-        // 担当授業：詳細・出席一覧と、表からの出欠の変更
-        Route::resource('subjects', Teacher\SubjectController::class)->only(['show']); // Teacher\ を付ける。index メソッドはまだないので show だけ
-        Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])->name('subjects.attendance');
-        Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])->name('subjects.attendance.update');
-        Route::resource('subjects', Teacher\SubjectController::class)->only(['index', 'show']);
+        // 担当授業：一覧・詳細・出席一覧と、表からの出欠の変更
+        Route::get('subjects', [Teacher\SubjectController::class, 'index'])->name('subjects.index');
+        Route::get('subjects/{subject}', [Teacher\SubjectController::class, 'show'])
+            ->name('subjects.show')
+            ->can('view', 'subject');
+        Route::get('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'attendance'])
+            ->name('subjects.attendance')
+            ->can('manageAttendance', 'subject');
+        Route::put('subjects/{subject}/attendance', [Teacher\AttendanceController::class, 'update'])
+            ->name('subjects.attendance.update')
+            ->can('manageAttendance', 'subject');
+        // 遅れて届いた打刻（要確認）を、まとめて確認済みにする
+        Route::post('subjects/{subject}/attendance/review', [Teacher\AttendanceController::class, 'review'])
+            ->name('subjects.attendance.review')
+            ->can('manageAttendance', 'subject');
 
-        // 出席受付（入校証をかざす → 顔認証）既定ガードが teacher なので、can は教師で判定される
+        // 出席受付（入校証をかざす → 顔認証）
         Route::get('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'show'])
             ->name('checkin.show')
+            ->can('takeAttendance', 'subject');
+        // 顔認証で使う使い捨ての値（端末がまとめてもらっておく）
+        Route::post('subjects/{subject}/checkin/challenges', [Teacher\CheckinController::class, 'challenges'])
+            ->name('checkin.challenges')
+            ->middleware('throttle:checkin')
             ->can('takeAttendance', 'subject');
         Route::post('subjects/{subject}/checkin/card', [Teacher\CheckinController::class, 'card'])
             ->name('checkin.card')
@@ -133,8 +158,15 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
 
         // 受け持ちクラスの出席状況
         Route::get('classes', [Teacher\ClassController::class, 'index'])->name('classes.index');
-        Route::get('classes/{schoolClass}', [Teacher\ClassController::class, 'show'])->name('classes.show');
-        Route::put('classes/{schoolClass}/attendance', [Teacher\ClassController::class, 'update'])->name('classes.attendance.update'); // 担任による出欠の変更
+        Route::get('classes/{schoolClass}', [Teacher\ClassController::class, 'show'])
+            ->name('classes.show')
+            ->can('view', 'schoolClass');
+        Route::put('classes/{schoolClass}/attendance', [Teacher\ClassController::class, 'update'])
+            ->name('classes.attendance.update')
+            ->can('manageAttendance', 'schoolClass'); // 担任による出欠の変更
+        Route::post('classes/{schoolClass}/attendance/review', [Teacher\ClassController::class, 'review'])
+            ->name('classes.attendance.review')
+            ->can('manageAttendance', 'schoolClass'); // 担任による、遅れて届いた打刻の確認
 
         // 設定（パスワードの変更）
         Route::get('settings', [Teacher\SettingController::class, 'index'])->name('settings.index');
@@ -145,9 +177,15 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
 
         // 分析
         Route::get('analyses', [Teacher\AnalysisController::class, 'index'])->name('analyses.index');
-        Route::get('analyses/class/{class}', [Teacher\AnalysisController::class, 'showClass'])->name('analyses.class');
-        Route::get('analyses/student/{student}', [Teacher\AnalysisController::class, 'showStudent'])->name('analyses.student');
-        Route::get('analyses/subject/{subject}', [Teacher\AnalysisController::class, 'showSubject'])->name('analyses.subject');
+        Route::get('analyses/class/{class}', [Teacher\AnalysisController::class, 'showClass'])
+            ->name('analyses.class')
+            ->can('view', 'class');
+        Route::get('analyses/student/{student}', [Teacher\AnalysisController::class, 'showStudent'])
+            ->name('analyses.student')
+            ->can('viewAnalysis', 'student');
+        Route::get('analyses/subject/{subject}', [Teacher\AnalysisController::class, 'showSubject'])
+            ->name('analyses.subject')
+            ->can('view', 'subject');
     });
 });
 
@@ -165,10 +203,18 @@ Route::prefix('camera')->name('camera.')->group(function () {
     });
 
     // EnsureCameraCanLogin … 「ログインできない」設定になったカメラは、ログイン中でもログアウトさせる
-    Route::middleware(['auth:camera', EnsureCameraCanLogin::class])->group(function () {
+    // auth.session … 管理者がカメラのパスワードを変えたら、ログイン中のカメラもログアウトにする（AuthenticateSession）
+    // カメラの画面のセッションは、先生・管理者とは別のクッキー（UseCameraSessionCookie）
+    Route::middleware(['auth:camera', 'auth.session', EnsureCameraCanLogin::class])->group(function () {
         // 出席受付（どの授業の受付かは、時刻と教室で自動で決まる）
         Route::get('/', [Camera\MatchController::class, 'index'])->name('match');
-        Route::get('lessons', [Camera\MatchController::class, 'lessons'])->name('lessons'); // 画面の上の「いまの授業」
+        Route::get('lessons', [Camera\MatchController::class, 'lessons']) // 画面の上の「いまの授業」
+            ->name('lessons')
+            ->middleware('throttle:camera-lessons'); // 読み直しのたびに照合の準備の後処理が動くので、回数を絞る
+        // 顔認証で使う使い捨ての値（端末がまとめてもらっておく）
+        Route::post('checkin/challenges', [Camera\MatchController::class, 'challenges'])
+            ->name('checkin.challenges')
+            ->middleware('throttle:camera-checkin');
         Route::post('checkin/card', [Camera\MatchController::class, 'card'])
             ->name('checkin.card')
             ->middleware('throttle:camera-checkin');

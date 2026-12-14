@@ -33,7 +33,6 @@
                     <td>
                         <div class="subject-actions">
                             {{-- 読み取り専用の年度では、見るだけ（削除のボタンも出さない） --}}
-                            <a class="subject-edit-button" href="{{ route('admin.subjects.edit', $subject) }}">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
                             @if ($year->isEditable())
                                 <a class="edit-button" href="{{ route('admin.subjects.edit', $subject) }}">編集</a>
                                 <form method="POST" action="{{ route('admin.subjects.destroy', $subject) }}" class="inline"

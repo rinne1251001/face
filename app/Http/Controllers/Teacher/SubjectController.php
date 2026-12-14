@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Concerns\FiltersSubjects;
@@ -12,10 +14,10 @@ use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\SubjectScheduleRoom;
 use App\Models\Teacher;
-use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
+use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -68,8 +70,8 @@ class SubjectController extends Controller
             ->withCount('students') // 受講生徒数（$subject->students_count で使える。並び替えにも使う）
             // キーワード：授業名・クラス名
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
-                ->where('subjects.name', 'like', "%{$q}%")
-                ->orWhereHas('schoolClasses', fn ($c) => $c->where('name', 'like', "%{$q}%"))))
+                ->whereRaw(Like::sql('subjects.name'), [Like::contains($q)])
+                ->orWhereHas('schoolClasses', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)]))))
             ->when($term !== '', fn ($w) => $this->whereTerm($w, $term))
             ->when($period > 0, fn ($w) => $this->wherePeriod($w, $period))
             ->when($classroomId > 0, fn ($w) => $w->whereHas('schedules.rooms', fn ($r) => $r->where('classroom_id', $classroomId)))
@@ -118,11 +120,9 @@ class SubjectController extends Controller
     }
 
     // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率）
-    public function show(Request $request, Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
+    public function show(Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
     {
-        $teacher = $request->user('teacher');
-        abort_unless($teacher->teachesSubject($subject), 403, 'この授業の担当ではありません。');
-
+        // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
         // students.enrollments.schoolClass … 生徒のクラス、academicYear … 期間を調べるため
         $subject->load(['academicYear', 'schedules', 'students.enrollments.schoolClass']);
         $year = $subject->academicYear;
@@ -165,7 +165,7 @@ class SubjectController extends Controller
             'end' => $end,
             'lessonsTotal' => $lessonsTotal,
             'lessonsSoFar' => $lessonsSoFar,
-            'lessonsHeld' => $records->map(fn (AttendanceRecord $record) => "{$record->date}-{$record->period}")->unique()->count(), // 出欠を取ったコマ
+            'lessonsHeld' => $stats->lessonsHeld($subject), // 出欠を取ったコマ（記録が1件以上あるコマ）
             'summary' => $summary, // present・late・excused・absent（のべ人数）と rate（%。数えるコマがなければ null）
             'checkinPeriod' => $checkinPeriod, // 今日この授業がなければ null
         ]);

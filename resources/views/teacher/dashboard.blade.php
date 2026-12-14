@@ -66,8 +66,47 @@
             <h1>担当授業</h1>
         </div>
 
+        {{-- 週のカレンダー（partials.week-calendar）に渡す関数
+             週を移る先は教師のホーム。授業は、自分が担当する授業だけ詳細へのリンクにする（ほかの先生の授業の詳細は開けないため） --}}
+        @php
+            $weekUrl = fn (string $date): string => route('teacher.dashboard', ['date' => $date]);
+            $subjectUrl = fn (int $id): ?string => in_array($id, $mySubjectIds, true) ? route('teacher.subjects.show', $id) : null;
+        @endphp
+
         {{-- 自分が担当する授業の週のカレンダー（◀ ▶ で週を移る） --}}
-        @include('partials.week-calendar', ['week' => $subjectWeek, 'anchor' => 'my-subjects'])
+        @include('partials.week-calendar', [
+            'week' => $subjectWeek,
+            'anchor' => 'my-subjects',
+            'weekUrl' => $weekUrl,
+            'subjectUrl' => $subjectUrl,
+        ])
+
+        {{-- 確認が必要な打刻（回線が切れていて、あとから届いたもの）。担当授業の、直近の分だけ。出席一覧で確認済みにすると消える --}}
+        @if ($reviews->isNotEmpty())
+            <section class="teacher-card">
+                <h2>要確認の打刻（直近{{ $reviewDays }}日）</h2>
+                <p class="muted">回線が切れていて、あとから届いた打刻です。出席一覧で出欠を確かめてください。</p>
+                <div class="teacher-table-wrapper">
+                    <table class="teacher-table">
+                        <thead>
+                            <tr><th>日付</th><th>授業名</th><th>件数</th><th>操作</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($reviews as ['subject' => $subject, 'date' => $reviewDate, 'total' => $total])
+                                <tr>
+                                    <td>{{ $reviewDate->format('n月j日') }}</td>
+                                    <td>{{ $subject->name }}</td>
+                                    <td>{{ $total }}件</td>
+                                    <td>
+                                        <a class="btn-action" href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $reviewDate->toDateString()]) }}">出席一覧で確認する</a>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
 
         <section class="teacher-card">
             <h2>今日の授業</h2>
@@ -107,7 +146,12 @@
         @forelse ($classWeeks as ['label' => $label, 'week' => $week])
             <section class="teacher-card">
                 <h2>{{ $label }}</h2>
-                @include('partials.week-calendar', ['week' => $week, 'anchor' => 'my-classes'])
+                @include('partials.week-calendar', [
+                    'week' => $week,
+                    'anchor' => 'my-classes',
+                    'weekUrl' => $weekUrl,
+                    'subjectUrl' => $subjectUrl,
+                ])
             </section>
         @empty
             <p class="muted teacher-empty">この週の受け持ちクラスはありません。</p>

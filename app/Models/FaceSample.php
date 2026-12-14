@@ -6,17 +6,17 @@ namespace App\Models;
 
 use App\Casts\EncryptedVector;
 use App\Observers\FaceIndexObserver;
+use App\Services\Face\FaceImageStore;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Storage;
 
 #[ObservedBy([FaceIndexObserver::class])]
 class FaceSample extends Model
 {
-    // 保持期限を過ぎた顔写真を、model:prune（毎日 3:10。routes/console.php）で消す
+    // 保持期限を過ぎた顔写真を、1日1回消す（config/school.php の retention.prune）
     //   MassPrunable ではなく Prunable：1行ずつ delete() するので、pruning() で画像のファイルも消せて、
     //   FaceIndexObserver も動いて照合の版が上がる
     use Prunable;
@@ -53,11 +53,11 @@ class FaceSample extends Model
             ->where('deactivated_at', '<', now()->subDays($days)));
     }
 
-    // 行を消す前に、画像のファイルも消す
+    // 行を消す前に、画像のファイルも消す（暗号化して置いた写真も、暗号化する前の写真も。App\Services\Face\FaceImageStore）
     protected function pruning(): void
     {
         if ($this->image_path !== null) {
-            Storage::disk('local')->delete($this->image_path);
+            app(FaceImageStore::class)->delete($this->image_path);
         }
     }
 }

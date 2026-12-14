@@ -152,11 +152,30 @@ class Subject extends Model
         return $periods;
     }
 
+    /** @var list<int>|null SubjectClassMap が SQL 1本で求めて入れた、受講生のクラス（null なら classIds() が受講生から求める） */
+    private ?array $knownClassIds = null;
+
+    // 受講生のクラスを、外で求めた値にする（App\Services\SubjectClassMap::apply() が使う）
+    //   授業が多い画面で、受講生と在籍（students.enrollments）のモデルを読み込まずに済む
+    /** @param list<int> $classIds */
+    public function useClassIds(array $classIds): static
+    {
+        $ids = array_values(array_unique(array_map('intval', $classIds)));
+        sort($ids);
+        $this->knownClassIds = $ids;
+
+        return $this;
+    }
+
     // この授業を受けている生徒のクラス（クラスIDの一覧）
     // 生徒のクラスは、この授業の年度の在籍で決まる。クラスが未定の生徒は数えない
     /** @return list<int> */
     public function classIds(): array
     {
+        if ($this->knownClassIds !== null) {
+            return $this->knownClassIds;
+        }
+
         // 受講生と、その在籍を読み込む（読み込み済みなら SQL は増えない）
         $this->loadMissing('students.enrollments');
 

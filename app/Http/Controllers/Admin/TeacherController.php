@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\SortsList;
@@ -11,6 +13,7 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectScheduleRoom;
 use App\Models\Teacher;
+use App\Support\Like;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -76,12 +79,12 @@ class TeacherController extends Controller
 
         // キーワードが、名前・ログインID・受け持ちクラス名・担当授業名のどれかに含まれる教師
         foreach ($keywords as $keyword) {
-            $like = "%{$keyword}%";
+            $like = Like::contains($keyword); // 入力の % と _ は、その文字として探す
             $query->where(fn ($w) => $w
-                ->where('name', 'like', $like)
-                ->orWhere('login_id', 'like', $like)
-                ->orWhereHas('schoolClasses', fn ($c) => $inYearClasses($c)->where('name', 'like', $like))
-                ->orWhereHas('subjects', fn ($s) => $inYearSubjects($s)->where('name', 'like', $like)));
+                ->whereRaw(Like::sql('name'), [$like])
+                ->orWhereRaw(Like::sql('login_id'), [$like])
+                ->orWhereHas('schoolClasses', fn ($c) => $inYearClasses($c)->whereRaw(Like::sql('name'), [$like]))
+                ->orWhereHas('subjects', fn ($s) => $inYearSubjects($s)->whereRaw(Like::sql('name'), [$like])));
         }
 
         // 並び替え（何も指定がなければ名前順）
@@ -262,7 +265,8 @@ class TeacherController extends Controller
                 Rule::unique('teachers')->ignore($teacher),
             ],
             // 新規登録では必須。編集では空欄なら今のパスワードのまま
-            'password' => [$teacher ? 'nullable' : 'required', 'string', 'min:8', 'max:100'],
+            // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
+            'password' => [$teacher ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
             'class_ids' => ['nullable', 'array'],             // 受け持ちクラスは0個でもよい
             // その年度のクラス・授業だけ
             'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $yearId)],
@@ -270,6 +274,7 @@ class TeacherController extends Controller
             'subject_ids.*' => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $yearId)],
         ], [
             'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください（空白や全角文字は使えません）。',
+            'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
         ], [
             'class_ids.*' => '受け持ちクラス',
             'subject_ids.*' => '担当授業',

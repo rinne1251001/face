@@ -1,11 +1,14 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
 use App\Models\Camera;
 use App\Models\Classroom;
+use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -45,8 +48,8 @@ class CameraController extends Controller
             ->with('classroom') // 教室名も一緒に読み込む（1台ごとに SQL が増えないように）
             // キーワード：教室名・ログインID
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
-                ->whereHas('classroom', fn ($c) => $c->where('name', 'like', "%{$q}%"))
-                ->orWhere('login_id', 'like', "%{$q}%")))
+                ->whereHas('classroom', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)]))
+                ->orWhereRaw(Like::sql('login_id'), [Like::contains($q)])))
             ->when($floor !== null, fn ($w) => $w->whereHas('classroom', fn ($c) => $c->where('floor', $floor)))
             ->when($login !== '', fn ($w) => $w->where('can_login', $login === 'yes'));
 
@@ -141,8 +144,10 @@ class CameraController extends Controller
             'classroom_id' => ['required', 'exists:classrooms,id', Rule::unique('cameras', 'classroom_id')->ignore($camera)],
             // ログインID：必須（編集画面にも今のIDが入っている）。半角の英数字・ハイフン・アンダーバーだけ。ほかのカメラと重ならない
             'login_id'     => ['required', 'string', 'min:5', 'max:50', 'alpha_dash:ascii', Rule::unique('cameras', 'login_id')->ignore($camera)],
-            'password'     => [$camera ? 'nullable' : 'required', 'string', 'min:8', 'max:100'],
+            // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
+            'password'     => [$camera ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
         ], [
+            'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
             'classroom_id.unique' => 'この教室には、もうカメラがあります。',
             'login_id.unique' => 'このログインIDは、ほかのカメラで使われています。',
         ], [

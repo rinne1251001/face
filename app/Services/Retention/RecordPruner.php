@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Retention;
+
+use Illuminate\Database\Eloquent\MassPrunable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Prunable;
+use Illuminate\Database\Events\ModelsPruned;
+
+/**
+ * 保持期間を過ぎた記録を消す（各モデルの prunable() が「消してよい行」を決める）
+ *   php artisan model:prune と同じことを、時間を区切ってできるようにしたもの
+ *   ・MassPrunable（照合ログ・タッチの記録・使い捨ての値・送られた特徴量）… chunk 行ずつ DELETE する
+ *   ・Prunable（顔写真）… 1行ずつ prune() する（画像のファイルも消え、照合の版も上がる）
+ *   時間（$budgetSeconds 秒）を使い切ったら、そこでやめる。残りは次に呼ばれたときに続ける
+ */
+final readonly class RecordPruner
+{
+    /**
+     * @param  list<class-string<Model>>  $models  消す対象のモデル（Prunable か MassPrunable を使うもの）
+     */
+    public function __construct(
+        private array $models,
+        private int $chunk,
+    ) {}
+
+    /**
+     * @param  float|null  $budgetSeconds  消し続けてよい秒数（null なら、すべて消し終えるまで）
+     * @return bool すべて消し終えたか（false なら時間切れで、まだ残っているかもしれない）
+     */
+    public function run(?float $budgetSeconds = null): bool
+    {
+        $deadline = $budgetSeconds === null ? null : microtime(true) + $budgetSeconds;
+
+        foreach ($this->models as $class) {
+            $traits = class_uses_recursive($class);
+            $done = match (true) {
+                in_array(MassPrunable::class, $traits, true) => $this->massPrune($class, $deadline),
+                in_array(Prunable::class, $traits, true) => $this->pruneEach($class, $deadline),
+                default => true,
+            };
+            if (! $done) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * まとめて DELETE する（chunk 行ずつ。LIMIT 付きの DELETE は、Laravel が DB ごとの書き方にする）
+     *
+     * @param  class-string<Model>  $class
+     */
+    private function massPrune(string $class, ?float $deadline): bool
+    {
+        $model = new $class();
+        if (! method_exists($model, 'prunable')) {
+            return true;
+        }
+        $total = 0;
+
+        do {
+            $count = $model->prunable()->limit($this->chunk)->delete();
+            $total += $count;
+            if ($count > 0) {
+                event(new ModelsPruned($class, $total));
+            }
+            if ($count > 0 && self::expired($deadline)) {
+                return false;
+            }
+        } while ($count > 0);
+
+        return true;
+    }
+
+    /**
+     * 1行ずつ prune() する（pruning() で画像のファイルを消し、observer も動く）
+     *
+     * @param  class-string<Model>  $class
+     */
+    private function pruneEach(string $class, ?float $deadline): bool
+    {
+        $model = new $class();
+        if (! method_exists($model, 'prunable')) {
+            return true;
+        }
+        $total = 0;
+
+        do {
+            $rows = $model->prunable()->limit($this->chunk)->get();
+            foreach ($rows as $row) {
+                $row->prune();
+            }
+            $total += $rows->count();
+            if ($rows->isNotEmpty()) {
+                event(new ModelsPruned($class, $total));
+            }
+            if ($rows->isNotEmpty() && self::expired($deadline)) {
+                return false;
+            }
+        } while ($rows->count() === $this->chunk);
+
+        return true;
+    }
+
+    private static function expired(?float $deadline): bool
+    {
+        return $deadline !== null && microtime(true) >= $deadline;
+    }
+}

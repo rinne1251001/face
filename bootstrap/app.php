@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Middleware\TriggerRecordPruning;
+use App\Http\Middleware\UseCameraSessionCookie;
 use App\Support\OldInput;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -21,6 +23,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) use ($area): void {
+        // カメラの画面（/camera/...）だけ、別のセッションのクッキーにする（セッションを始めるより前に動かす）
+        $middleware->prependToGroup('web', UseCameraSessionCookie::class);
+        // ふつうのリクエストをきっかけに、保持期間を過ぎた記録を1日1回消す（cron がなくても消せるように）
+        $middleware->appendToGroup('web', TriggerRecordPruning::class);
+
         $middleware->redirectTo(
             // ログインしていない人が auth: のついたページを開いたときの行き先（その画面のログイン画面）
             guests: fn (Request $request) => route($area($request).'.login'),

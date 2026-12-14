@@ -7,7 +7,7 @@ namespace App\Services\Face;
 final readonly class MatchResult
 {
     /**
-     * @param  list<array{student_id: int, similarity: float}>  $candidates  近かった順の候補（identify() のときだけ。照合テストの画面に出す）
+     * @param  list<array{student_id: int, similarity: float}>  $candidates  近かった順の候補（identify()・identifyAmong() のとき。照合テストの画面に出す。照合ログには入れない）
      */
     public function __construct(
         public bool $accepted,

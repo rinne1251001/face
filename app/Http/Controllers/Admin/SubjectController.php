@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\FiltersSubjects;
@@ -14,6 +16,7 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\Teacher;
+use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -82,11 +85,11 @@ class SubjectController extends Controller
 
         // キーワードが、授業名・担当の教師の名前・クラス名のどれかに含まれる授業
         foreach ($keywords as $keyword) {
-            $like = "%{$keyword}%";
+            $like = Like::contains($keyword); // 入力の % と _ は、その文字として探す
             $query->where(fn ($w) => $w
-                ->where('name', 'like', $like)
-                ->orWhereHas('teachers', fn ($t) => $t->where('name', 'like', $like))
-                ->orWhereHas('schoolClasses', fn ($c) => $c->where('name', 'like', $like)));
+                ->whereRaw(Like::sql('name'), [$like])
+                ->orWhereHas('teachers', fn ($t) => $t->whereRaw(Like::sql('name'), [$like]))
+                ->orWhereHas('schoolClasses', fn ($c) => $c->whereRaw(Like::sql('name'), [$like])));
         }
 
         // 並び替え（何も指定がなければ時間割の順）

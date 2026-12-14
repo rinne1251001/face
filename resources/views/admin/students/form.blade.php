@@ -42,6 +42,15 @@
 /* 読み取り専用の年度では、入力欄をまとめて押せなくする（fieldset の disabled）。欄と欄のあいだは 20px */
 .form-fieldset { display: grid; gap: 20px; border: none; margin: 0; padding: 0; min-width: 0; }
 .optional-note { color: var(--color-font-light); font-size: 12px; margin-left: 4px; font-weight: normal; }
+
+/* 休学・退学 */
+.leave-card { margin-top: 24px; }
+.leave-card h2 { font-size: 18px; margin: 0 0 8px; }
+.leave-card table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+.leave-card th, .leave-card td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-font-light); font-size: 14px; }
+.leave-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+.leave-form .input { margin: 0; }
+@media (max-width: 800px) { .leave-form { grid-template-columns: 1fr 1fr; } }
 </style>
 @endpush
 
@@ -336,3 +345,27 @@
     </div>
 </main>
 @endsection
+
+@push('scripts')
+    <script>
+        // 休学・退学の欄：退学のときは「最終日」を使わない（退学日から先ずっと）
+        document.addEventListener('DOMContentLoaded', () => {
+            const type = document.getElementById('leave-type');
+            if (!type) return;
+            const end = document.getElementById('leave-end');
+            const startLabel = document.getElementById('leave-start-label');
+            const sync = () => {
+                const withdrawal = type.value === 'withdrawal';
+                end.disabled = withdrawal;
+                if (withdrawal) end.value = '';
+                startLabel.textContent = withdrawal ? '退学日' : '休学の初日';
+            };
+            type.addEventListener('change', sync);
+            document.getElementById('leave-form').addEventListener('submit', (e) => {
+                if (type.value === 'withdrawal' && !confirm('退学を登録すると、照合の対象から外し、入校証を使用停止にします。登録しますか？')) {
+                    e.preventDefault();
+                }
+            });
+        });
+    </script>
+@endpush

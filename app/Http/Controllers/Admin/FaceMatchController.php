@@ -16,7 +16,8 @@ use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // 照合テスト（管理者がしきい値を調整するための画面。出席は記録しない）
-//   照合は、受付の「顔認証のみ」と同じ FaceIndex::identify()（平均ベクトルで上位5人に絞ってから写真と比べる）
+//   照合は、全校で探す FaceIndex::identify()（平均ベクトルで上位5人に絞ってから写真と比べる）
+//   受付の「顔認証のみ」は、授業の候補（受講者とそのそっくりさん）の中だけで、同じ2段の比べ方をする（identifyAmong()）
 //   なので、ここでの結果が、そのまま受付での結果になる
 class FaceMatchController extends Controller
 {

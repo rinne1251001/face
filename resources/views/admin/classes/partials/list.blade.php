@@ -27,7 +27,7 @@
                     </td>
                     <td>
                         {{-- 読み取り専用の年度では、見るだけ（削除のボタンも出さない） --}}
-                        <a class="edit-button" href="{{ route('admin.classes.edit', $schoolClass) }}" class="btn-edit">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
+                        <a class="edit-button" href="{{ route('admin.classes.edit', $schoolClass) }}">{{ $year->isEditable() ? '編集' : '詳細' }}</a>
                         @if ($year->isEditable())
                             <form method="POST" action="{{ route('admin.classes.destroy', $schoolClass) }}" style="display:inline;">
                                 @csrf
