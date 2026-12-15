@@ -10,8 +10,6 @@
     }
 
     .avatar--warm { background: var(--avatar-warm-bg); color: var(--avatar-warm-color); }
-    .name a { display: block; color: var(--color-font); font-weight: 700; color: inherit; text-decoration: none; }
-    .name a:hover { text-decoration: underline; }
     td div + div { margin-top: 5px; }
     .subtext { display: block; margin-top: 3px; color: var(--color-font-light); font-size: 11px; color: var(--color-font-light); font-size: 13px; }
     .tags,
