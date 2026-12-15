@@ -509,6 +509,7 @@ button {
 .no-border td {
     padding: 0;
     height:	2.5em;
+    text-align: center;
 }
 .no-border input,
 .no-border select {
