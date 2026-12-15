@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -79,16 +80,19 @@ class AcademicYear extends Model
     }
 
     // 終わった年度か（終了日が今日より前）
-    public function isPast(): bool
+    //   $today … 判定に使う「今日」。出欠の画面のように、リクエストの最初に1回だけ取った時刻があれば、それを渡す
+    //            （省くと today()。時刻が入っていても、その日の 0 時で比べる）
+    public function isPast(?CarbonInterface $today = null): bool
     {
-        return $this->end_date->lt(today());
+        return $this->end_date->lt(CarbonImmutable::instance($today ?? today())->startOfDay());
     }
 
     // 変更してよい年度か
     // 今年度とこれからの年度はいつでも変更できる。過去の年度は、管理者が編集を許可しているあいだだけ
-    public function isEditable(): bool
+    //   $today … isPast() と同じ（省くと today()）
+    public function isEditable(?CarbonInterface $today = null): bool
     {
-        return ! $this->isPast() || $this->unlocked_at !== null;
+        return ! $this->isPast($today) || $this->unlocked_at !== null;
     }
 
     // 読み取り専用の年度だけに絞る（使い方：AcademicYear::locked()->get()）

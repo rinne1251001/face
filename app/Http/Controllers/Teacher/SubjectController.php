@@ -120,9 +120,13 @@ class SubjectController extends Controller
     }
 
     // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率）
+    //   判定に使う「いま」は、出席率の集計（AttendanceStats）と同じものを1回だけ取って使う（$stats->now()）
+    //   今日までの授業数・出席を取る時限・出席率の「受付が終わったコマか」が、同じ時刻で決まる
     public function show(Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
     {
         // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
+        $now = $stats->now(); // このリクエストの「今」は1回だけ取る
+        $today = $now->startOfDay();
         // students.enrollments.schoolClass … 生徒のクラス、academicYear … 期間を調べるため
         $subject->load(['academicYear', 'schedules', 'students.enrollments.schoolClass']);
         $year = $subject->academicYear;
@@ -144,7 +148,7 @@ class SubjectController extends Controller
         for ($date = $start->copy(); $date->lte($end); $date->addDay()) {
             $count = count($subject->periodsOn($date));
             $lessonsTotal += $count;
-            $lessonsSoFar += $date->lte(today()) ? $count : 0;
+            $lessonsSoFar += $date->lte($today) ? $count : 0;
         }
 
         // 出席率（分析の画面と同じ数え方。出欠を取ったコマだけを数える）
@@ -152,8 +156,8 @@ class SubjectController extends Controller
         $summary = AttendanceStats::summarize($records);
 
         // 今日この授業があれば、出席を取る時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
-        $todayPeriods = collect($subject->periodsOn(today()));
-        $checkinPeriod = $todayPeriods->first(fn (int $period) => ! CheckinWindow::for(today(), $period)->hasClosed(now()))
+        $todayPeriods = collect($subject->periodsOn($today));
+        $checkinPeriod = $todayPeriods->first(fn (int $period) => ! CheckinWindow::for($today, $period)->hasClosed($now))
             ?? $todayPeriods->last();
 
         return view('teacher.subjects.show', [

@@ -15,27 +15,27 @@
                     @method('PUT')
                 @endif
 
-                <div>
-                    <div class="input">
-                        <label for="classroom">教室</label>
-                        {{-- 編集のときは今の教室、入力エラーで戻ってきたときはさっき選んだ教室を選んでおく --}}
-                        <select class="selectbox" id="classroom" name="classroom_id" required>
-                            @foreach ($rooms as $room)
-                                <option value="{{ $room->id }}" @selected((int) old('classroom_id', $camera->classroom_id) === $room->id)>
-                                    {{ $room->name }}
-                                </option>
-                            @endforeach
-                        </select>
-                        @if ($rooms->isEmpty())
-                            <p>カメラを置ける教室がありません（すべての教室に、もうカメラがあります）。</p>
-                        @endif
-                    </div>
-                    @error('classroom_id')
-                        <p class="input-error">{{ $message }}</p>
-                    @enderror
-                </div>
-                
                 <div class="form-grid">
+                    <div>
+                        <div class="input">
+                            <label for="classroom">教室</label>
+                            {{-- 編集のときは今の教室、入力エラーで戻ってきたときはさっき選んだ教室を選んでおく --}}
+                            <select class="selectbox" id="classroom" name="classroom_id" required>
+                                @foreach ($rooms as $room)
+                                    <option value="{{ $room->id }}" @selected((int) old('classroom_id', $camera->classroom_id) === $room->id)>
+                                        {{ $room->name }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            @if ($rooms->isEmpty())
+                                <p>カメラを置ける教室がありません（すべての教室に、もうカメラがあります）。</p>
+                            @endif
+                        </div>
+                        @error('classroom_id')
+                            <p class="input-error">{{ $message }}</p>
+                        @enderror
+                    </div>
+                
                     <div>
                         <div class="input">
                             <label>ログインID（五文字以上）</label>
@@ -45,7 +45,9 @@
                             <p class="input-error">{{ $message }}</p>
                         @enderror
                     </div>
+                </div>
 
+                <div class="form-grid">
                     <div>
                         <div class="input">
                             <label>パスワード（8文字以上）</label>
@@ -55,20 +57,20 @@
                             <p class="input-error">{{ $message }}</p>
                         @enderror
                     </div>
-                </div>
 
-                {{-- 打ち間違えると、カメラにログインできず、受付の一時停止や切り替えもできなくなるので、2回入れてもらう --}}
-                <div>
-                    <div class="input">
-                        <label>パスワード（確認のためもう一度）</label>
-                        <input type="password" name="password_confirmation" autocomplete="new-password" @required(! $camera->exists)>
+                    {{-- 打ち間違えると、カメラにログインできず、受付の一時停止や切り替えもできなくなるので、2回入れてもらう --}}
+                    <div>
+                        <div class="input">
+                            <label>パスワード（確認のためもう一度）</label>
+                            <input type="password" name="password_confirmation" autocomplete="new-password" @required(! $camera->exists)>
+                        </div>
+                        @error('password_confirmation')
+                            <p class="input-error">{{ $message }}</p>
+                        @enderror
+                        @if ($camera->exists)
+                            <span class="muted">パスワードを変えないときは、2つとも空欄のままにしてください。</span>
+                        @endif
                     </div>
-                    @error('password_confirmation')
-                        <p class="input-error">{{ $message }}</p>
-                    @enderror
-                    @if ($camera->exists)
-                        <span class="muted">パスワードを変えないときは、2つとも空欄のままにしてください。</span>
-                    @endif
                 </div>
 
                 <div>

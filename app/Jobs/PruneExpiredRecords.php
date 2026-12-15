@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Services\Retention\RecordPruner;
 use App\Services\Retention\RecordPruning;
-use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -41,7 +40,7 @@ final class PruneExpiredRecords implements ShouldBeUnique, ShouldQueue
     public function handle(RecordPruner $pruner, RecordPruning $pruning): void
     {
         if ($pruner->run($this->budgetSeconds)) {
-            $pruning->markDone(CarbonImmutable::now());
+            $pruning->markDone(); // 消し終えた日は、RecordPruning が時計（ClockInterface）から取る
         }
     }
 }

@@ -218,6 +218,7 @@ class AppServiceProvider extends ServiceProvider
                 $lottery,
                 $budgets,
                 $app->make(SchoolPeriods::class), // 授業の時間帯（1限の受付開始〜run_after）は消さない
+                $app->make(ClockInterface::class), // いまの時刻（受付の CheckinTime と同じ時計）
             );
         });
 

@@ -33,12 +33,14 @@ class AnalysisController extends Controller
         $months = $year ? AttendanceStats::yearMonths($year) : [];
 
         // クラスID => ['points' => 折れ線グラフの点, 'today' => 今日の出欠の数]
+        //   「今日」は、集計と同じ時刻（$stats->now()）で決める（集計の「今日の分」と食い違わないように）
+        $today = $stats->now()->toDateString();
         $classCharts = [];
         foreach ($classes as $class) {
             $records = $stats->forClass($class);
             $classCharts[$class->id] = [
                 'points' => AttendanceStats::monthlyPoints($records, $months),
-                'today' => AttendanceStats::summarize($records->where('date', today()->toDateString())),
+                'today' => AttendanceStats::summarize($records->where('date', $today)),
             ];
         }
 
@@ -61,7 +63,7 @@ class AnalysisController extends Controller
             ->orderBy('student_number')
             ->get();
         $records = $stats->forClass($class);
-        $months = AttendanceStats::monthsSoFar($class->academicYear);
+        $months = AttendanceStats::monthsSoFar($class->academicYear, $stats->now());
 
         return view('teacher.analyses.class', [
             'class' => $class,
@@ -94,7 +96,7 @@ class AnalysisController extends Controller
             ->orderBySchedule()
             ->get();
         $records = $stats->forSubjects($subjects)->where('student_id', $student->id)->values();
-        $months = AttendanceStats::monthsSoFar($year);
+        $months = AttendanceStats::monthsSoFar($year, $stats->now());
 
         return view('teacher.analyses.student', [
             'student' => $student,
@@ -117,7 +119,7 @@ class AnalysisController extends Controller
         // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
         $students = $subject->students()->orderBy('student_number')->get();
         $records = $stats->forSubject($subject);
-        $months = AttendanceStats::monthsSoFar($subject->academicYear);
+        $months = AttendanceStats::monthsSoFar($subject->academicYear, $stats->now());
 
         // 曜日×時限：時限 => [曜日 => 出席率]。曜日は月〜金と、記録がある土日
         $weekdays = [1 => '月', 2 => '火', 3 => '水', 4 => '木', 5 => '金'];

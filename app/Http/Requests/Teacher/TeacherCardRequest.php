@@ -6,16 +6,16 @@ namespace App\Http\Requests\Teacher;
 
 use App\Http\Requests\Concerns\ReadsCheckinMeta;
 use App\Models\StudentCard;
-use App\Models\Subject;
 use App\Models\Teacher;
-use App\Services\Checkin\SubjectLessonCache;
-use Carbon\CarbonImmutable;
+use App\Services\SchoolPeriods;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // 先生の受付で入校証がかざされたとき（Teacher\CheckinController::card）に送られてくる値のチェック
 //   担当の授業かは、ルートの ->can('takeAttendance', 'subject') で確かめ済み
+//   ここで確かめる時限は「学校の時限の設定（config/school.php の periods）にある時限か」だけ
+//   その日のその時限にこの授業があるかは、コントローラで判定に使う時刻（$occurred->at）の日で確かめる（CheckinController::gate()）
+//   （ここで今日の時間割と比べて 422 にすると、端末にためておいた受付が送り直されずに捨てられてしまうため）
 class TeacherCardRequest extends FormRequest
 {
     use ReadsCheckinMeta; // requestId()・capturedAt()
@@ -25,14 +25,13 @@ class TeacherCardRequest extends FormRequest
         return $this->user('teacher') instanceof Teacher;
     }
 
-    // 今日の時限は SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まないように）
     /** @return array<string, list<mixed>> */
-    public function rules(SubjectLessonCache $lessons): array
+    public function rules(SchoolPeriods $periods): array
     {
         return [
             'idm' => ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN],
-            // 何限の出席か（受付画面の URL の ?period= で送られてくる。今日この授業がある時限だけ）
-            'period' => ['required', 'integer', Rule::in($lessons->periodsOn($this->subject(), CarbonImmutable::now()->startOfDay()))],
+            // 何限の出席か（受付画面の URL の ?period= で送られてくる。学校の時限の設定にある時限だけ）
+            'period' => ['required', 'integer', Rule::in(array_keys($periods->periods))],
             // 入校証のみの受付か（受付画面で「入校証のみ」に切り替えたときに true が送られてくる）
             'card_only' => ['sometimes', 'boolean'],
             ...$this->checkinMetaRules(),
@@ -45,8 +44,8 @@ class TeacherCardRequest extends FormRequest
         return [
             'idm.required' => '入校証を読み取れませんでした。もう一度かざしてください。',
             'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
-            // 今日この時限にこの授業がない（祝日・休校・日曜・授業の期間の外・過去の年度の授業・全クラスが授業変更でやめた時限）
-            'period.in' => '今日のこの時限に、この授業はありません。出席は記録できません。',
+            // 時限の設定にない時限（URL を書き換えた・時限の設定を減らした）。送り直しても通らないので、画面を開き直してもらう
+            'period.in' => 'この時限は、学校の時限の設定にありません。ページを再読み込みしてください。',
             ...$this->checkinMetaMessages(),
         ];
     }
@@ -67,16 +66,5 @@ class TeacherCardRequest extends FormRequest
     public function cardOnly(): bool
     {
         return $this->boolean('card_only');
-    }
-
-    // URL の {subject}（ルートモデル結合で Subject になっている）
-    private function subject(): Subject
-    {
-        $subject = $this->route('subject');
-        if (! $subject instanceof Subject) {
-            throw new NotFoundHttpException();
-        }
-
-        return $subject;
     }
 }

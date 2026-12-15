@@ -33,19 +33,21 @@ trait UsesAcademicYear
 
     // 読み取り専用の年度なら、変更させない
     // （画面ではボタンを出していないが、開いたままの古い画面から送られた場合などのため）
-    protected function ensureEditable(AcademicYear $year): void
+    //   $today … 判定に使う「今日」（リクエストの最初に1回だけ取った時刻）。省くと today()（AcademicYear::isEditable()）
+    protected function ensureEditable(AcademicYear $year, ?CarbonInterface $today = null): void
     {
-        abort_unless($year->isEditable(), 403,
+        abort_unless($year->isEditable($today), 403,
             "{$year->label}は読み取り専用のため、変更できません。変更が必要なときは、管理者が年度の画面で編集を許可してください。");
     }
 
     // その日を含む年度が読み取り専用なら、変更させない（休校・振替・授業変更など、日付で決まるもの）
     // どの年度にも入らない日は、制限しない
-    protected function ensureDateEditable(CarbonInterface|string $date): void
+    //   $today … ensureEditable() と同じ
+    protected function ensureDateEditable(CarbonInterface|string $date, ?CarbonInterface $today = null): void
     {
         $year = AcademicYear::containing($date instanceof CarbonInterface ? $date : Carbon::parse($date));
         if ($year !== null) {
-            $this->ensureEditable($year);
+            $this->ensureEditable($year, $today);
         }
     }
 }

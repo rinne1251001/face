@@ -1,3 +1,4 @@
+@use('App\Enums\AttendanceStatus')
 @extends('layouts.app')
 @section('title', $subject->name.' の出席')
 @push('styles')
@@ -128,16 +129,14 @@
             @endunless
         </form>
 
-        <p>
-            <strong>{{ $date->format('Y年n月j日') }}（{{ $dayLabel }}）</strong>
-            @unless ($hasLesson)
-                <span>※ この日はこの授業の日ではありません（{{ $subject->schedule_label }}{{ $dayNote ? "／この日は{$dayNote}" : '' }}）。日付を確認してください。</span>
-            @endunless
-        </p>
+        
+        @unless ($hasLesson)
+            <p class="mt-12">※ この日はこの授業の日ではありません（{{ $subject->schedule_label }}{{ $dayNote ? "／この日は{$dayNote}" : '' }}）。日付を確認してください。</p>
+        @endunless
 
         {{-- その日に授業がなければ、ここまで（名簿などは出さない） --}}
         @if ($hasLesson)
-            <div class="table-container hc-list">
+            <div class="table-container hc-list mt-4">
                 {{-- 時限ごとの人数と、顔認証の受付時間 --}}
                 <table>
                     <caption>
@@ -149,20 +148,15 @@
                                 <div>
                                     <span>{{ $period }}限</span>
                                     {{-- 時刻は、その時限の受付時間（CheckinWindow。config/school.php の時限の時刻と opens_before から決まる） --}}
-                                    <p>
-                                        <span>顔認証の受付</span>
-                                        <span>出席：{{ $window->presentLabel() }}</span>
-                                        <span>遅刻：{{ $window->lateLabel() }}</span>
-                                    </p>
                                     @if ($taking !== $students->count())
                                         <span>（この時限を受ける生徒 {{ $taking }}人）</span>
                                     @endif
                                 </div>
                             </th>
-                            <td><div><span>出席</span><span>{{ $counts['present'] }}人</span></div></td>
+                            <td><div><span>出席 <span class="note">{{ $window->presentLabel() }}</span></span><span>{{ $counts['present'] }}人</span></div></td>
                         </tr>
                         <tr>
-                            <td><div><span>遅刻</span><span>{{ $counts['late'] }}人</span></div></td>
+                            <td><div><span>遅刻 <span class="note">{{ $window->lateLabel() }}</span></span><span>{{ $counts['late'] }}人</span></div></td>
                         </tr>
                         <tr>
                             <td><div><span>公欠</span><span>{{ $counts['excused'] }}人</span></div></td>
@@ -171,7 +165,7 @@
                             <td><div><span>欠席</span><span>{{ $counts['absent'] }}人</span></div></td>
                         </tr>
                         <tr>
-                            <td><div><span>未記録</span><span>{{ $counts['none'] }}人</span></div></td>
+                            <td><div><span>未記録</span><span>{{ $counts[AttendanceStatus::UNRECORDED] }}人</span></div></td>
                         </tr>
                     @endforeach
                 </table>
@@ -199,7 +193,7 @@
             @endif
 
             {{-- 変更したセルだけを送る（変えていないセルは送らないので、顔認証やほかの先生の記録を上書きしない。下の JavaScript） --}}
-            <form method="POST" action="{{ route('teacher.subjects.attendance.update', $subject) }}" id="subject-attendance" data-first-period="{{ $periods[0] }}">
+            <form class="mt-8" method="POST" action="{{ route('teacher.subjects.attendance.update', $subject) }}" id="subject-attendance" data-first-period="{{ $periods[0] }}">
                 @csrf
                 @method('PUT')
                 <input type="hidden" name="date" value="{{ $date->toDateString() }}">
@@ -248,7 +242,7 @@
                                             {{-- 最初は記録のとおり（記録がなければ「未記録」。受付が終わったコマは「欠席（記録なし）」）
                                                  反映できなかったときは、変更した値に戻す（data-original は記録のままなので、色も付く） --}}
                                             {{-- status は AttendanceStatus（enum）なので、選択肢と比べるときは ->value（文字列）にする --}}
-                                            @php($current = $attendance?->status?->value ?? 'none')
+                                            @php($current = AttendanceStatus::formValueOf($attendance?->status))
                                             @php($selected = old("statuses.{$student->id}.{$period}", $current))
                                             {{-- title … マウスを乗せると、記録方法（顔認証・手動とその先生）と時刻が出る --}}
                                             @php($recorded = $attendance ? $attendance->methodLabel().($attendance->method === \App\Enums\AttendanceMethod::Manual && $attendance->teacher ? "（{$attendance->teacher->name}）" : '').' '.$attendance->updated_at->format('n/j H:i') : null)
@@ -258,7 +252,7 @@
                                                     aria-label="{{ $student->name }} {{ $period }}限"
                                                     @if ($recorded) title="{{ $recorded }}" @endif
                                                     @disabled($lockReason !== null)>
-                                                <option value="none" @selected($selected === 'none')>{{ $summaries[$period]['absentIfMissing'] ? '欠席（記録なし）' : '未記録' }}</option>
+                                                <option value="{{ AttendanceStatus::UNRECORDED }}" @selected($selected === AttendanceStatus::UNRECORDED)>{{ $summaries[$period]['absentIfMissing'] ? '欠席（記録なし）' : '未記録' }}</option>
                                                 @foreach ($statusOptions as $value => $label)
                                                     <option value="{{ $value }}" @selected($selected === $value)>{{ $label }}</option>
                                                 @endforeach
@@ -284,7 +278,7 @@
 
                 @if ($lockReason === null)
                     @if ($students->isNotEmpty())
-                        <button class="btn" id="attendance-apply">反映</button>
+                        <button class="btn mt-4" id="attendance-apply">反映</button>
                     @endif
                 @else
                     <p>{{ $lockReason }}</p>
@@ -297,8 +291,6 @@
             @if ($away->isNotEmpty())
                 <p class="muted">休学中・退学のため、表に出していない生徒：{{ $away->pluck('name')->join('、') }}（欠席には数えません）</p>
             @endif
-
-            <p><a class="btn-action" href="{{ route('teacher.dashboard') }}">ホームへ戻る</a></p>
         @endif
     </div>
 </main>
@@ -307,6 +299,7 @@
 @push('scripts')
     <script>
         // 出欠の変更：変えたセルに色を付け、「反映」では変えたセルだけを送る
+        const UNRECORDED = @json(AttendanceStatus::UNRECORDED); // 未記録の選択肢の値（記録がないセル）
         const attendanceForm = document.getElementById('subject-attendance');
         const applyButton = document.getElementById('attendance-apply');
         if (attendanceForm && applyButton) {
@@ -351,7 +344,7 @@
             // 「記録がない生徒を全員、〜にする」：記録がないセルだけを変える（顔認証などで記録があるセルは、そのまま）
             bulkStatus?.addEventListener('change', () => {
                 if (bulkStatus.value === '') return;
-                selects.filter((select) => select.dataset.original === 'none').forEach((select) => { select.value = bulkStatus.value; });
+                selects.filter((select) => select.dataset.original === UNRECORDED).forEach((select) => { select.value = bulkStatus.value; });
                 rows.forEach(followFirst);
                 bulkStatus.value = '';
                 refresh();

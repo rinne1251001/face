@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Services\Retention\RecordPruning;
-use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -28,7 +27,7 @@ final readonly class TriggerRecordPruning
         $response = $next($request);
 
         if (! $request->routeIs(...self::SKIP_ROUTES)) {
-            $this->pruning->maybeTrigger(CarbonImmutable::now());
+            $this->pruning->maybeTrigger(); // いまの時刻は、RecordPruning が時計（ClockInterface）から取る
         }
 
         return $response;

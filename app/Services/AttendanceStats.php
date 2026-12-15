@@ -10,11 +10,13 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\StudentLeave;
 use App\Models\Subject;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Psr\Clock\ClockInterface;
 
 // 出席率の集計（教師の「分析」の画面と、授業の詳細で使う）
 //
@@ -33,6 +35,10 @@ use Illuminate\Support\Facades\DB;
 //   ・1コマずつではなく「1人 × 1授業 × 月 × 曜日 × 時限」（今日の分は別）ごとに、状態ごとのコマ数を数える（AttendanceRecord）
 //     画面で使うのは、生徒・授業・月・曜日・時限ごとの出席率と、今日の出欠の数だけなので、これで足りる
 //   ・受講生のクラスは、モデルを読み込まずに SQL 1本で求める（記録がない生徒を欠席に数えるため）
+//
+// 判定に使う「いま」（今日まで・今日の分・受付が終わったコマか）は、この集計で1回だけ取って覚えておく（now()）
+//   授業ごとに集計しても、同じ画面の中では同じ時刻で数える（授業によって「今日」や「受付が終わったか」が食い違わないように）
+//   同じ画面で「今日」を使うコントローラも、$stats->now() を使ってそろえる
 class AttendanceStats
 {
     // 目立たせる基準：出席率がこれより低い（%）
@@ -47,7 +53,18 @@ class AttendanceStats
     /** @var array<int, array{records: Collection<int, AttendanceRecord>, lessons: int}> 授業ID => その授業の集計（同じ画面の中で何度も計算しないように覚えておく） */
     private array $cache = [];
 
-    public function __construct(private SchoolCalendar $calendar) {}
+    private ?CarbonImmutable $now = null; // この集計で使う「いま」（最初に now() を呼んだときに1回だけ取る）
+
+    public function __construct(
+        private SchoolCalendar $calendar,
+        private ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+    ) {}
+
+    // この集計で使う「いま」（最初に呼んだときに1回だけ時計から取り、あとは同じ時刻を返す）
+    public function now(): CarbonImmutable
+    {
+        return $this->now ??= CarbonImmutable::instance($this->clock->now());
+    }
 
     // ---------- 出欠を集める ----------
 
@@ -114,7 +131,8 @@ class AttendanceStats
     private function build(Subject $subject): array
     {
         $year = $subject->academicYear;
-        $to = today()->min($year->end_date); // 今日まで（年度が終わっていれば、年度の終わりまで）
+        $now = $this->now();
+        $to = $now->startOfDay()->min($year->end_date); // 今日まで（年度が終わっていれば、年度の終わりまで）
         if ($to->lt($year->start_date)) {
             return ['records' => collect(), 'lessons' => 0]; // まだ始まっていない年度
         }
@@ -129,8 +147,7 @@ class AttendanceStats
         // 受講生の休学・退学の期間（1年分をまとめて読む。生徒ID => [[初日, 最終日], ...]）
         $away = StudentLeave::periodsFor(array_keys($classOf), $year->start_date, $to);
 
-        $today = today()->toDateString();
-        $now = now();
+        $today = $now->toDateString();
         /** @var array<string, array{student_id: int, date: string|null, month: string, weekday: int, period: int, present: int, late: int, excused: int, absent: int}> $tally */
         $tally = [];
         $lessons = 0;
@@ -360,10 +377,11 @@ class AttendanceStats
 
     // 表に出す月：今月から年度の最初の月まで（新しい順。'2026-11' => '11月', …, '2026-04' => '4月'）
     // 年度が終わっていれば年度の最後の月から、まだ始まっていなければ最初の月だけ
+    //   $today … 判定に使う「今日」（集計と同じ時刻にそろえるため、ふつうは $stats->now() を渡す）
     /** @return array<string, string> */
-    public static function monthsSoFar(AcademicYear $year): array
+    public static function monthsSoFar(AcademicYear $year, CarbonInterface $today): array
     {
-        $last = today()->min($year->end_date)->max($year->start_date)->format('Y-m');
+        $last = CarbonImmutable::instance($today)->startOfDay()->min($year->end_date)->max($year->start_date)->format('Y-m');
         $months = array_filter(self::yearMonths($year), fn (string $month) => $month <= $last, ARRAY_FILTER_USE_KEY);
 
         return array_reverse($months, true); // 新しい月を左に出す（キーの '2026-11' などはそのまま）

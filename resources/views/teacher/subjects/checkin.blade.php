@@ -139,7 +139,7 @@
              data-card-url="{{ route('teacher.checkin.card', [$subject, 'period' => $period]) }}"
              data-checkin-url="{{ route('teacher.checkin.store', [$subject, 'period' => $period]) }}"
              data-challenges-url="{{ route('teacher.checkin.challenges', $subject) }}"
-             data-server-time-ms="{{ now()->getTimestampMs() }}">
+             data-server-time-ms="{{ $serverTimeMs }}">
             <div class="page-header">
                 <h1>{{ $subject->name }}（{{ \App\Models\Subject::DAYS[$today->dayOfWeekIso] }}）{{ $period }}限出席受付（{{ $window->opensAt->format('G:i') }}~{{ $window->startsAt->format('G:i') }}）</h1>
                 <div>

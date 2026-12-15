@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Roster\SyncStudentSubjects;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -34,12 +35,10 @@ use Illuminate\View\View;
 // クラス・出席番号・学年・受講する授業は年度ごとに違うので、どの画面も「どの年度か」を ?year=2026 で受け取る
 //   （フォームでは hidden の year。指定がなければ今年度）
 // 過去の年度は読み取り専用。年度の画面で「編集を許可」したときだけ変更できる
+// 受講する授業と、授業ごとの教室の保存は SyncStudentSubjects（App\Actions\Roster）
 class StudentController extends Controller
 {
     use SortsList, UsesAcademicYear;
-
-    // 受講生ごとの教室（授業・生徒・曜日 => 教室）。生徒の画面の「受講する授業」の教室の列と、授業の画面の「生徒入力」で選ぶ
-    private const STUDENT_ROOMS = 'subject_student_rooms';
 
     // 顔写真での絞り込み（URL の ?faces= の値 => 選択肢の名前）
     //   good・fair・poor は登録品質（顔写真の一覧と同じ判定。FaceQuality::of()）
@@ -51,7 +50,10 @@ class StudentController extends Controller
         'poor' => '要再登録',
     ];
 
-    public function __construct(private FaceQuality $faceQuality) {}
+    public function __construct(
+        private FaceQuality $faceQuality,
+        private SyncStudentSubjects $syncSubjects, // 受講する授業と、授業ごとの教室（この年度の分だけ入れ替える）
+    ) {}
 
     // 一覧：選んだ年度に在籍している生徒だけを出す（卒業生は、過去の年度を選ぶと見える）
     // 検索・学科・学年・クラス・顔写真での絞り込み・並び替え
@@ -194,8 +196,7 @@ class StudentController extends Controller
         $student = DB::transaction(function () use ($year, $studentData, $enrollmentData, $subjectIds, $subjectRooms) {
             $student = Student::create($studentData);
             $student->enrollments()->create($enrollmentData + ['academic_year_id' => $year->id]);
-            $this->syncSubjects($student, $year, $subjectIds);
-            $this->saveSubjectRooms($student, $year, $subjectIds, $subjectRooms);
+            $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms);
 
             return $student;
         });
@@ -444,8 +445,7 @@ class StudentController extends Controller
         DB::transaction(function () use ($student, $enrollment, $year, $studentData, $enrollmentData, $subjectIds, $subjectRooms) {
             $student->update($studentData);
             $enrollment->update($enrollmentData);
-            $this->syncSubjects($student, $year, $subjectIds);
-            $this->saveSubjectRooms($student, $year, $subjectIds, $subjectRooms);
+            $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms);
         });
         // 照合の対象（有効/停止）が変わったときは、Student の observer が照合の索引（FaceIndex）の版を上げる
 
@@ -545,61 +545,6 @@ class StudentController extends Controller
         ])->values()->all();
     }
 
-    // 受講する授業を、この年度の分だけ入れ替える
-    // （$student->subjects()->sync() だと、ほかの年度の授業まで外れて、去年の受講の記録が消えてしまう）
-    /** @param  array<int, int>  $subjectIds */
-    private function syncSubjects(Student $student, AcademicYear $year, array $subjectIds): void
-    {
-        $student->subjects()->detach($year->subjects()->whereNotIn('id', $subjectIds)->pluck('id'));
-        $student->subjects()->syncWithoutDetaching($subjectIds);
-    }
-
-    // 受講する授業ごとの教室を、この年度の分だけ入れ直す（受講しなくなった授業の分も消える）
-    //   $input が null … 「教室」の列がない画面から送られた保存（教室は変えない）
-    //   受講する授業で、授業がある曜日で、その曜日の「教室と担当教師」の行にある教室だけを保存する
-    //   それ以外（「指定なし」・授業の時間割から消えた教室）は保存しない（画面では選べないので、エラーにはしない）
-    /**
-     * @param  array<int, int>  $subjectIds
-     * @param  array<mixed>|null  $input  授業ID => 曜日 => 教室ID
-     */
-    private function saveSubjectRooms(Student $student, AcademicYear $year, array $subjectIds, ?array $input): void
-    {
-        if ($input === null) {
-            return;
-        }
-
-        $subjects = Subject::with('schedules.rooms')
-            ->where('academic_year_id', $year->id)
-            ->whereIn('id', $subjectIds)
-            ->get()
-            ->keyBy('id');
-
-        $rows = [];
-        foreach ($input as $subjectId => $days) {
-            $subject = is_numeric($subjectId) ? $subjects->get((int) $subjectId) : null;
-            if ($subject === null || ! is_array($days)) {
-                continue;
-            }
-            foreach ($days as $day => $classroomId) {
-                if (! is_numeric($day) || ! is_numeric($classroomId)) {
-                    continue;
-                }
-                $schedule = $subject->schedules->firstWhere('day_of_week', (int) $day);
-                if ($schedule !== null && $schedule->rooms->contains('classroom_id', (int) $classroomId)) {
-                    $rows[] = ['subject_id' => $subject->id, 'student_id' => $student->id, 'day_of_week' => (int) $day, 'classroom_id' => (int) $classroomId];
-                }
-            }
-        }
-
-        DB::table(self::STUDENT_ROOMS)
-            ->where('student_id', $student->id)
-            ->whereIn('subject_id', $year->subjects()->pluck('id'))
-            ->delete();
-        if ($rows !== []) {
-            DB::table(self::STUDENT_ROOMS)->insert($rows);
-        }
-    }
-
     // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。入力エラーで戻ってきたときは、さっきの入力。そうでなければ、保存してある行
     /** @return array<int, array<int, int>> */
     private function subjectRoomsForForm(Student $student, AcademicYear $year, bool $hasOld): array
@@ -614,13 +559,7 @@ class StudentController extends Controller
                 }
             }
         } elseif ($student->exists) {
-            $rows = DB::table(self::STUDENT_ROOMS)
-                ->where('student_id', $student->id)
-                ->whereIn('subject_id', $year->subjects()->pluck('id'))
-                ->get();
-            foreach ($rows as $row) {
-                $rooms[(int) $row->subject_id][(int) $row->day_of_week] = (int) $row->classroom_id;
-            }
+            $rooms = $this->syncSubjects->savedRooms($student, $year);
         }
 
         return $rooms;
@@ -686,7 +625,7 @@ class StudentController extends Controller
             ],
             'subject_ids'     => ['nullable', 'array'], // 授業がまだ決まっていない時期もあるので、空でも可
             'subject_ids.*'   => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $year->id)],
-            // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。中身は saveSubjectRooms() で確かめる
+            // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。中身は保存するときに SyncStudentSubjects で確かめる
             'subject_rooms'   => ['nullable', 'array'],
         ], [
             'furigana.regex'           => 'フリガナは全角カタカナで入力してください。',

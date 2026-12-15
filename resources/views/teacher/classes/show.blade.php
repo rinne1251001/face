@@ -1,3 +1,4 @@
+@use('App\Enums\AttendanceStatus')
 @extends('layouts.app')
 @section('title', $schoolClass->name.' の出席状況')
 
@@ -87,12 +88,12 @@
                     <input type="date" name="date" value="{{ $date->toDateString() }}">
                 </div>
                 <a class="btn-action" href="{{ route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->copy()->addDay()->toDateString()]) }}">次の日 »</a>
-                @unless ($date->isToday())
+                @unless ($isToday) {{-- 今日かは、コントローラで1回だけ取った「今日」で決める --}}
                     <a class="btn-action" href="{{ route('teacher.classes.show', $schoolClass) }}">今日</a>
                 @endunless
             </form>
 
-            <p>
+            <p class="mt-4">
                 <strong>{{ $date->format('Y年n月j日') }}（{{ $dayLabel }}）</strong>
                 @if ($dayNote)<span class="warn">{{ $dayNote }}</span>@endif
             </p>
@@ -100,7 +101,7 @@
             @if ($students->isEmpty())
                 <p class="muted">このクラスには生徒がいません。</p>
             @elseif ($subjects->isEmpty())
-                <p class="muted">この日（{{ $dayLabel }}曜日）に、このクラスの生徒が受講する授業はありません。</p>
+                <p class="mt-12">この日（{{ $dayLabel }}曜日）に、このクラスの生徒が受講する授業はありません。</p>
             @else
                 {{-- 遅れて届いた打刻（回線が切れていて、端末にためておいたもの）。端末の時刻で判定しているので、先生が確かめる --}}
                 @if ($reviewCount > 0)
@@ -164,13 +165,13 @@
                                                      反映できなかったときは、変更した値に戻す（data-original は記録のままなので、色も付く） --}}
                                                 {{-- status は AttendanceStatus（enum）なので、選択肢と比べるときは ->value（文字列）にする --}}
                                                 @php($attendance = $attendances->get("{$student->id}-{$subject->id}-{$period}"))
-                                                @php($current = $attendance?->status?->value ?? 'none')
+                                                @php($current = AttendanceStatus::formValueOf($attendance?->status))
                                                 @php($selected = old("statuses.{$student->id}.{$subject->id}.{$period}", $current))
                                                 <select name="statuses[{{ $student->id }}][{{ $subject->id }}][{{ $period }}]"
                                                         data-original="{{ $current }}"
                                                         aria-label="{{ $student->name }} {{ $subject->name }} {{ $period }}限"
                                                         @disabled($lockReason !== null)>
-                                                    <option value="none" @selected($selected === 'none')>{{ in_array("{$subject->id}-{$period}", $closedLessons, true) ? '欠席（記録なし）' : '未記録' }}</option>
+                                                    <option value="{{ AttendanceStatus::UNRECORDED }}" @selected($selected === AttendanceStatus::UNRECORDED)>{{ in_array("{$subject->id}-{$period}", $closedLessons, true) ? '欠席（記録なし）' : '未記録' }}</option>
                                                     @foreach ($statusOptions as $value => $label)
                                                         <option value="{{ $value }}" @selected($selected === $value)>{{ $label }}</option>
                                                     @endforeach
@@ -191,7 +192,7 @@
                         <p class="warn">{{ $errors->first('statuses') ?: $errors->first('date') }}</p>
                     @endif
                     @if ($lockReason === null)
-                        <button class="btn" id="class-attendance-apply">反映</button>
+                        <button class="btn mt-4" id="class-attendance-apply">反映</button>
                     @else
                         <p class="muted">{{ $lockReason }}</p>
                     @endif
@@ -202,7 +203,6 @@
                 <p class="muted">休学中・退学のため、表に出していない生徒：{{ $away->pluck('name')->join('、') }}（欠席には数えません）</p>
             @endif
 
-            <p><a class="btn-action" href="{{ route('teacher.dashboard') }}">ホームへ戻る</a></p>
         </div>
     </main>
 @endsection

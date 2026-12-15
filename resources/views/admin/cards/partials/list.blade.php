@@ -6,8 +6,8 @@
         <thead>
             <tr>
                 {{-- key はコントローラーの applySort() に渡している列のキー --}}
-                @include('partials.sort-header', ['key' => 'student', 'label' => '生徒の名前'])
                 @include('partials.sort-header', ['key' => 'idm', 'label' => 'IDm'])
+                @include('partials.sort-header', ['key' => 'student', 'label' => '生徒'])
                 @include('partials.sort-header', ['key' => 'active', 'label' => '有効かどうか'])
                 <th>操作</th>
             </tr>
@@ -16,15 +16,21 @@
             @forelse ($cards as $card)
                 <tr>
                     {{-- 持ち主がまだいない入校証もある（入校証をかざして、はじめて登録されたものなど） --}}
-                    <td><a href="{{ route('admin.cards.show', $card) }}">{{ $card->student->name ?? '持ち主なし' }}</a></td>
-                    <td>{{ $card->idm }}</td>
+                    <td><a href="{{ route('admin.cards.show', $card) }}">{{ $card->idm }}</a></td>
+                    <td>
+                        @if ( $card->student->name )</a>
+                            <a href="{{ route('admin.students.show', $card) }}">{{ $card->student->name }}
+                        @else
+                            持ち主なし
+                        @endif
+                    </td>
                     <td>{{ $card->is_active ? '有効' : '停止中' }}</td>
                     <td>
-                        <a href="{{ route('admin.cards.edit', $card) }}">編集</a>
+                        <a class="edit-button" href="{{ route('admin.cards.edit', $card) }}">編集</a>
                         <form method="POST" action="{{ route('admin.cards.destroy', $card) }}" style="display:inline">
                             @csrf
                             @method('DELETE')
-                            <button type="submit" onclick="return confirm('本当に削除しますか？')">削除</button>
+                            <button class="delete-button" type="submit" onclick="return confirm('本当に削除しますか？')">削除</button>
                         </form>
                     </td>
                 </tr>

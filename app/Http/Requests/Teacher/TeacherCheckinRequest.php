@@ -8,17 +8,17 @@ use App\Actions\Checkin\FaceSubmission;
 use App\Http\Requests\Concerns\NormalizesEmbedding;
 use App\Http\Requests\Concerns\ReadsCheckinMeta;
 use App\Models\StudentCard;
-use App\Models\Subject;
 use App\Models\Teacher;
-use App\Services\Checkin\SubjectLessonCache;
-use Carbon\CarbonImmutable;
+use App\Services\SchoolPeriods;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // 先生の受付の顔認証（Teacher\CheckinController::store）に送られてくる値のチェック
 //   教室のカメラの CameraCheckinRequest と同じ項目に、何限の出席か（period）が加わる
 //   担当の授業かは、ルートの ->can('takeAttendance', 'subject') で確かめ済み
+//   ここで確かめる時限は「学校の時限の設定（config/school.php の periods）にある時限か」だけ
+//   その日のその時限にこの授業があるかは、コントローラで判定に使う時刻（$occurred->at）の日で確かめる（CheckinController::gate()）
+//   （ここで今日の時間割と比べて 422 にすると、端末にためておいた受付が送り直されずに捨てられてしまうため）
 class TeacherCheckinRequest extends FormRequest
 {
     use NormalizesEmbedding; // unitEmbedding()（特徴量の形は、入力のチェックのあとで確かめる）
@@ -29,17 +29,16 @@ class TeacherCheckinRequest extends FormRequest
         return $this->user('teacher') instanceof Teacher;
     }
 
-    // 今日の時限は SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まないように）
     /** @return array<string, list<mixed>> */
-    public function rules(SubjectLessonCache $lessons): array
+    public function rules(SchoolPeriods $periods): array
     {
         return [
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
             'embedding' => ['required', 'array'],             // 中身（次元数・数値か）は passedValidation()（NormalizesEmbedding）で確かめる
             'real' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：本物の顔らしさ（Human の antispoof）
             'live' => ['required', 'numeric', 'between:0,1'], // なりすまし対策：生きた顔らしさ（Human の liveness）
-            // 何限の出席か（受付画面の URL の ?period= で送られてくる。今日この授業がある時限だけ）
-            'period' => ['required', 'integer', Rule::in($lessons->periodsOn($this->subject(), CarbonImmutable::now()->startOfDay()))],
+            // 何限の出席か（受付画面の URL の ?period= で送られてくる。学校の時限の設定にある時限だけ）
+            'period' => ['required', 'integer', Rule::in(array_keys($periods->periods))],
             'idm' => ['nullable', 'string', 'regex:'.StudentCard::IDM_PATTERN],
             ...$this->checkinMetaRules(),
             ...$this->challengeRules(),
@@ -51,8 +50,8 @@ class TeacherCheckinRequest extends FormRequest
     {
         return [
             'idm.regex' => '入校証を正しく読み取れませんでした。もう一度かざしてください。',
-            // 今日この時限にこの授業がない（祝日・休校・日曜・授業の期間の外・過去の年度の授業・全クラスが授業変更でやめた時限）
-            'period.in' => '今日のこの時限に、この授業はありません。出席は記録できません。',
+            // 時限の設定にない時限（URL を書き換えた・時限の設定を減らした）。送り直しても通らないので、画面を開き直してもらう
+            'period.in' => 'この時限は、学校の時限の設定にありません。ページを再読み込みしてください。',
             // なりすまし対策の値がない（なりすまし対策を入れる前の古い画面から送られた）
             'real.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
             'live.required' => '画面が古いため受け付けできません。ページを再読み込みしてください。',
@@ -84,16 +83,5 @@ class TeacherCheckinRequest extends FormRequest
             challengeNonce: $this->challengeNonce(),
             challengeAction: $this->challengeAction(),
         );
-    }
-
-    // URL の {subject}（ルートモデル結合で Subject になっている）
-    private function subject(): Subject
-    {
-        $subject = $this->route('subject');
-        if (! $subject instanceof Subject) {
-            throw new NotFoundHttpException();
-        }
-
-        return $subject;
     }
 }

@@ -7,22 +7,20 @@ namespace App\Http\Controllers\Camera;
 use App\Actions\Checkin\FaceMatchStatus;
 use App\Actions\Checkin\MatchFace;
 use App\Actions\Checkin\RecordAttendance;
+use App\Actions\Checkin\ResolveCardTouch;
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
 use App\Enums\CheckinMode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Camera\CameraCheckinRequest;
 use App\Http\Resources\CheckinResource;
-use App\Models\Attendance;
 use App\Models\Camera;
-use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\CameraUnlock;
 use App\Services\Checkin\ChallengeIssuer;
-use App\Services\Checkin\CheckinOutcome;
 use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
@@ -150,7 +148,8 @@ class MatchController extends Controller
 
     // 入校証がかざされたとき：持ち主を調べて、顔認証に進めるかを返す
     // 入校証のみの受付のときは、顔認証をしないで、ここで出席を記録する
-    public function card(Request $request, RecordAttendance $record): JsonResponse
+    // 入校証の持ち主・記録済みか・顔認証へ進む返事は、先生の受付と共通の ResolveCardTouch（App\Actions\Checkin）
+    public function card(Request $request, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
         $camera = $this->camera($request);
@@ -175,27 +174,10 @@ class MatchController extends Controller
             return $stopped;
         }
 
-        // 1. 登録されている入校証か（先生の受付と同じ）
-        $card = StudentCard::with('student.currentEnrollment.schoolClass')
-            ->where('idm', StudentCard::normalizeIdm($validated['idm']))
-            ->first();
-        $student = $card?->student;
-
-        if ($card === null || $student === null) {
-            return CheckinResource::reply(CheckinReply::of(
-                CheckinResult::UnknownCard,
-                '登録されていない入校証です。管理者に登録を依頼してください。',
-            ));
-        }
-
-        // タッチの記録を残す（だれの入校証が、いつ、どのカメラでかざされたか。同じ request_id の再送では行を増やさない）
-        CardRead::recordTouch($card, $student->id, $requestId, $source);
-
-        if (! $card->is_active || ! $student->is_active) {
-            return CheckinResource::reply(CheckinReply::of(
-                CheckinResult::CardInactive,
-                $card->is_active ? "{$student->name} さんは停止中のため、受け付けできません。" : '使用停止中の入校証です。',
-            ));
+        // 1. 登録されている入校証か → タッチの記録を残す（どのカメラでかざされたか）→ 使える入校証・生徒か（先生の受付と同じ）
+        $student = $resolveCard->handle(StudentCard::normalizeIdm($validated['idm']) ?? '', $requestId, $source);
+        if ($student instanceof CheckinReply) {
+            return CheckinResource::reply($student);
         }
 
         // 2. この教室の、いまの授業の受講者か（受講者でなければ、顔認証には進まない）
@@ -213,18 +195,14 @@ class MatchController extends Controller
             return CheckinResource::reply(CheckinResponse::from($outcome));
         }
 
-        // 4. どの授業も記録済みなら、顔認証はしない
-        $recorded = $this->recordedFor($student, $slots, $occurred->at);
-        if (count($recorded) === count($slots)) {
-            return CheckinResource::reply(CheckinResponse::from(new CheckinOutcome($student, [], $recorded)));
+        // 4. どの授業も記録済みなら、顔認証はしない（その日の記録は SQL 1回で読む）
+        $already = $resolveCard->alreadyRecorded($student, $slots, $occurred->at);
+        if ($already !== null) {
+            return CheckinResource::reply($already);
         }
 
         // 5. 顔認証へ進む
-        return CheckinResource::reply(CheckinReply::of(
-            CheckinResult::Ready,
-            "{$student->name} さんの入校証です。カメラの正面に立ってください。",
-            $student,
-        ));
+        return CheckinResource::reply($resolveCard->ready($student));
     }
 
     // カメラの画面から特徴量を受け取り、照合して出席を記録する
@@ -546,28 +524,5 @@ class MatchController extends Controller
         $hint = 'この教室の今の授業の受講者ではありません';
 
         return CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint]);
-    }
-
-    // 記録済みの出席（授業と、その出席記録の組）
-    /**
-     * @param  list<LessonSlot>  $slots
-     * @return list<array{slot: LessonSlot, attendance: Attendance}>
-     */
-    private function recordedFor(Student $student, array $slots, CarbonImmutable $at): array
-    {
-        $recorded = [];
-        foreach ($slots as $slot) {
-            $attendance = Attendance::query()
-                ->where('student_id', $student->id)
-                ->where('subject_id', $slot->subject->id)
-                ->where('date', $at->toDateString())
-                ->where('period', $slot->period)
-                ->first();
-            if ($attendance !== null) {
-                $recorded[] = ['slot' => $slot, 'attendance' => $attendance];
-            }
-        }
-
-        return $recorded;
     }
 }

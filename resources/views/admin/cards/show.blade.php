@@ -5,8 +5,26 @@
     <main class="main">
         <div class="content-wrapper">
 
-            <p>この入校証の名前は{{ $card->idm }}</p>
+            <div class="page-header">
+                <h1>入校証（{{ $card->idm }}）</h1>
+            </div>
 
+            <div class="table-container">
+                <table border="1">
+                    <tr>
+                        <th>IDm</th>
+                        <td>{{ $card->idm }}</td>
+                    </tr>
+                    <tr>
+                        <th>生徒</th>
+                        <td>{{ $card->student->name ?? '持ち主なし' }}</td>
+                    </tr>
+                    <tr>
+                        <th>状態</th>
+                        <td>{{ $card->is_active ? '有効' : '停止中' }}</td>
+                    </tr>
+                </table>
+            </div>
 
         </div>
     <main>

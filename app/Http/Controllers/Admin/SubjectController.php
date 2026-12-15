@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Roster\SyncSubjectStudents;
 use App\Http\Controllers\Concerns\FiltersSubjects;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
@@ -11,7 +12,6 @@ use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
-use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
@@ -28,14 +28,14 @@ use Illuminate\View\View;
 
 // 授業は年度ごとに別のもの。一覧と追加は ?year=2026 の年度（なければ今年度）、編集はその授業の年度で行う
 // 過去の年度は読み取り専用（年度の画面で「編集を許可」したときだけ変更できる）
+// 受けるクラス・受講生・受講生ごとの教室の保存は SyncSubjectStudents（App\Actions\Roster）
 class SubjectController extends Controller
 {
-    // 受講生ごとの教室（授業・生徒・曜日 => 教室）。授業の画面の「生徒入力」で選ぶ
-    private const STUDENT_ROOMS = 'subject_student_rooms';
-
     use FiltersSubjects; // 期間・時限・受講生徒数での絞り込み（STUDENT_RANGES・termOptions() など。教師の担当授業一覧と共通）
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
+
+    public function __construct(private readonly SyncSubjectStudents $syncStudents) {}
 
     // 一覧（検索・期間・時限・学年・クラス・受講生徒数での絞り込み・並び替え）
     public function index(Request $request): Response|RedirectResponse
@@ -169,7 +169,7 @@ class SubjectController extends Controller
             $subject->teachers()->sync($teacherIds);
             $this->saveSchedules($subject, $schedules);
 
-            return [$subject, $this->saveStudents($subject, $classIds, $students)];
+            return [$subject, $this->syncStudents->handle($subject, $classIds, $students)];
         });
 
         return redirect()->route('admin.subjects.index', ['year' => $year->year])
@@ -201,7 +201,7 @@ class SubjectController extends Controller
             SubjectSchedule::where('subject_id', $subject->id)->delete();
             $this->saveSchedules($subject, $schedules);
 
-            return $this->saveStudents($subject, $classIds, $students);
+            return $this->syncStudents->handle($subject, $classIds, $students);
         });
 
         return redirect()->route('admin.subjects.index', ['year' => $year->year])
@@ -233,50 +233,6 @@ class SubjectController extends Controller
                 ->rooms()
                 ->createMany($schedule['rooms']);
         }
-    }
-
-    // 授業を受けるクラスを保存して、そのクラスの生徒を受講生にそろえる。新しく受講生になった人数を返す
-    //   ・選んだクラスに在籍している生徒は、全員この授業の受講生にする（すでに受講生の生徒はそのまま）
-    //   ・外したクラスの生徒は、受講生からも外す（出席記録は消えない）
-    //   ・クラスを選んでいない授業は何も変えない（受講生は「生徒」の画面で1人ずつ設定する）
-    /** @param array<int, int> $classIds */
-    private function syncClasses(Subject $subject, array $classIds): int
-    {
-        $changes = $subject->schoolClasses()->sync($classIds);
-
-        // クラスは年度ごとに別の行なので、クラスの在籍 ＝ その年度の、そのクラスの生徒
-        if ($changes['detached'] !== []) {
-            $subject->students()->detach(Enrollment::whereIn('school_class_id', $changes['detached'])->pluck('student_id'));
-        }
-        $added = $subject->students()->syncWithoutDetaching(Enrollment::whereIn('school_class_id', $classIds)->pluck('student_id'));
-
-        return count($added['attached']);
-    }
-
-    // 受講生と、受講生ごとの教室を保存する。[受講生になった人数, 受講生から外れた人数] を返す
-    //   $students が null … 「生徒入力」の欄がない保存（いままでどおり、選んだクラスの生徒を受講生にそろえる。syncClasses()）
-    //   そうでなければ … 「生徒入力」の表のとおりにする（表でチェックした生徒だけが受講生。クラスの生徒でも、チェックを外せば受講生にしない）
-    //                    受講生ごとの教室は、この授業の分を全部消してから入れ直す（外れた生徒・選ばなくなった曜日の分も消える）
-    /**
-     * @param  array<int, int>  $classIds
-     * @param  array{ids: array<int, int>, rooms: list<array{student_id: int, day_of_week: int, classroom_id: int}>}|null  $students
-     * @return array{0: int, 1: int}
-     */
-    private function saveStudents(Subject $subject, array $classIds, ?array $students): array
-    {
-        if ($students === null) {
-            return [$this->syncClasses($subject, $classIds), 0];
-        }
-
-        $subject->schoolClasses()->sync($classIds);
-        $changes = $subject->students()->sync($students['ids']);
-
-        DB::table(self::STUDENT_ROOMS)->where('subject_id', $subject->id)->delete();
-        foreach (array_chunk($students['rooms'], 500) as $chunk) {
-            DB::table(self::STUDENT_ROOMS)->insert(array_map(static fn (array $row): array => $row + ['subject_id' => $subject->id], $chunk));
-        }
-
-        return [count($changes['attached']), count($changes['detached'])];
     }
 
     // 保存のあとのメッセージに足す文（受講生が増えた・減ったとき）
@@ -343,6 +299,8 @@ class SubjectController extends Controller
 
     // 「生徒入力」の検索の候補：その年度に在籍している生徒と、いまの受講生（クラス名の順 → 学籍番号の順。クラス未定は最後）
     //   class_id … その年度のクラス（クラス未定なら null）。クラスを選んだときに、そのクラスの生徒を表に入れるのに使う
+    //   class    … その年度のクラス名。その年度に在籍していない受講生（卒業生など）は「在籍なし」
+    //              （保存すると入力のチェックで断られるので、表のどの生徒のチェックを外せばよいかがわかるように）
     /** @return array<int, array{id: int, name: string, furigana: string, number: string, class_id: int|null, class: string}> */
     private function studentOptions(AcademicYear $year, Subject $subject): array
     {
@@ -355,7 +313,8 @@ class SubjectController extends Controller
 
         return $students
             ->map(function (Student $student): array {
-                $class = $student->enrollments->first()?->schoolClass;
+                $enrollment = $student->enrollments->first(); // その年度の在籍（在籍していなければ null）
+                $class = $enrollment?->schoolClass;
 
                 return [
                     'id' => $student->id,
@@ -363,10 +322,10 @@ class SubjectController extends Controller
                     'furigana' => $student->furigana,
                     'number' => $student->student_number,
                     'class_id' => $class?->id,
-                    'class' => $class->name ?? '',
+                    'class' => $class->name ?? ($enrollment === null ? '在籍なし' : ''),
                 ];
             })
-            ->sortBy(fn (array $student) => [$student['class'] === '' ? "\u{FFFF}" : $student['class'], $student['number']])
+            ->sortBy(fn (array $student) => [$student['class_id'] === null ? "\u{FFFF}" : $student['class'], $student['number']])
             ->values()
             ->all();
     }
@@ -385,9 +344,7 @@ class SubjectController extends Controller
                 }
             }
         } elseif ($subject->exists) {
-            foreach (DB::table(self::STUDENT_ROOMS)->where('subject_id', $subject->id)->get() as $row) {
-                $rooms[(int) $row->student_id][(int) $row->day_of_week] = (int) $row->classroom_id;
-            }
+            $rooms = $this->syncStudents->savedRooms($subject);
         }
 
         return $rooms;
@@ -458,8 +415,9 @@ class SubjectController extends Controller
             // クラス（0個でもよい。複数可）。その授業の年度のクラスだけ
             'class_ids' => ['nullable', 'array'],
             'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $year->id)],
-            // 受講生（0人でもよい）。exists は配列のまま調べる（何百人いても SQL 1回）
-            'student_ids' => ['nullable', 'array', 'exists:students,id'],
+            // 受講生（0人でもよい）。その授業の年度に在籍している生徒だけ（卒業生・前の年度だけの生徒は受講生にしない）
+            //   exists は配列のまま調べる（何百人いても SQL 1回。在籍は生徒・年度ごとに1行なので、数えた数と人数を比べられる）
+            'student_ids' => ['nullable', 'array', Rule::exists('enrollments', 'student_id')->where('academic_year_id', $year->id)],
             'student_ids.*' => ['integer', 'distinct'],
             // 受講生ごとの教室（生徒ID => 曜日 => 教室ID）。中身は下の studentRoomRows() で確かめる
             'student_rooms' => ['nullable', 'array'],
@@ -506,6 +464,7 @@ class SubjectController extends Controller
             'end_date.before_or_equal' => "終了日は、{$year->label}（{$range}）の中から選んでください。",
             'schedules.*.rooms.*.school_class_id.in' => ':attributeは、上の「クラス」で選んだクラスにしてください。',
             'schedules.*.rooms.*.teacher_id.in' => ':attributeは、上の「担当教師」で選んだ教師から選んでください。',
+            'student_ids.exists' => "受講生に、{$year->label}に在籍していない生徒がいます。「生徒入力」の表で、その生徒のチェックを外してください。",
         ], $attributes);
 
         // クラス・担当教師のID（1つも選んでいなければ空の配列 → sync() で全部外れる）

@@ -6,7 +6,6 @@ namespace App\Console\Commands;
 
 use App\Services\Retention\RecordPruner;
 use App\Services\Retention\RecordPruning;
-use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 
 /**
@@ -27,7 +26,7 @@ final class PruneRecords extends Command
         $done = $pruner->run(is_numeric($budget) ? (float) $budget : null);
 
         if ($done) {
-            $pruning->markDone(CarbonImmutable::now());
+            $pruning->markDone(); // 消し終えた日は、RecordPruning が時計（ClockInterface）から取る
             $this->info('保持期間を過ぎた記録を消しました。');
         } else {
             $this->warn('時間内に消し終わりませんでした。残りは次に消します。');

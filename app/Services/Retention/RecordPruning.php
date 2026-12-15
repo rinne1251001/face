@@ -8,6 +8,7 @@ use App\Jobs\PruneExpiredRecords;
 use App\Services\SchoolPeriods;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Psr\Clock\ClockInterface;
 
 /**
  * 古い記録を1日1回消す（config/school.php の retention.prune）
@@ -27,6 +28,10 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
  *   queue          … キューのジョブで（queue:work を常に動かせる環境向け）
  *   lazy           … きっかけのリクエストの中で、少しずつ（残りは次のきっかけで続ける）
  *   どの方法でも、同時に消すのは1か所だけ（PruneExpiredRecords は ShouldBeUnique）
+ *
+ * いまの時刻は、コンストラクタで受け取る時計（PSR-20 の ClockInterface）から取る
+ *   リクエスト・ジョブ・コマンドの入口（maybeTrigger()・markDone()）で1回だけ取り、判定（isDue()・duringClasses()）には引数で渡す
+ *   判定は引数の時刻だけで決まるので、テストでは時計を固定しなくても、時刻を渡して確かめられる
  */
 final readonly class RecordPruning
 {
@@ -39,6 +44,7 @@ final readonly class RecordPruning
      * @param  array{0: int, 1: int}  $lottery  [当たり, 回数]
      * @param  array<string, float>  $budgets  mode ごとの、1回に消し続けてよい秒数
      * @param  SchoolPeriods  $periods  時限の時刻（授業の時間帯を求めるため）
+     * @param  ClockInterface  $clock  いまの時刻（テストでは、固定した時計を渡せる）
      */
     public function __construct(
         private CacheRepository $cache,
@@ -47,6 +53,7 @@ final readonly class RecordPruning
         private array $lottery,
         private array $budgets,
         SchoolPeriods $periods,
+        private ClockInterface $clock,
     ) {
         $starts = array_map(self::minutes(...), array_column($periods->periods, 'start'));
         $ends = array_map(self::minutes(...), array_column($periods->periods, 'end'));
@@ -59,13 +66,14 @@ final readonly class RecordPruning
     }
 
     // リクエストのたびに呼ぶ（くじに当たって、消す時期なら、mode に合わせて消し始める）
-    public function maybeTrigger(CarbonImmutable $now): void
+    //   いまの時刻は、くじに当たったときだけ、時計から1回取る
+    public function maybeTrigger(): void
     {
         [$chances, $outOf] = $this->lottery;
         if ($outOf < 1 || random_int(1, $outOf) > $chances) {
             return;
         }
-        if (! $this->isDue($now)) {
+        if (! $this->isDue($this->now())) {
             return;
         }
 
@@ -122,9 +130,15 @@ final readonly class RecordPruning
         return $hour * 60 + $minute;
     }
 
-    // 消し終えた（明日まで、リクエストからは消さない）
-    public function markDone(CarbonImmutable $now): void
+    // 消し終えた（明日まで、リクエストからは消さない）。消し終えた日は、時計から取った今日
+    public function markDone(): void
     {
-        $this->cache->forever(self::MARKER, $now->toDateString());
+        $this->cache->forever(self::MARKER, $this->now()->toDateString());
+    }
+
+    // いまの時刻（入口で1回だけ呼ぶ）
+    private function now(): CarbonImmutable
+    {
+        return CarbonImmutable::instance($this->clock->now());
     }
 }

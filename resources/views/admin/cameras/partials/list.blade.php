@@ -21,7 +21,7 @@
                     </td>
                     <td>{{ $camera->login_id }}</td>
                     <td>{{ $camera->can_login ? 'ログインできる' : 'ログイン不可' }}</td>
-                    <td><a class="btn-action" href="{{ route('admin.cameras.edit', $camera) }}">編集</a></td>
+                    <td><a class="edit-button" href="{{ route('admin.cameras.edit', $camera) }}">編集</a></td>
                 </tr>
             @empty
                 {{-- 絞り込んで0件のときと、まだ1台もないときで、文を変える --}}
