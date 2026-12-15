@@ -81,10 +81,11 @@
             </div>
 
             {{-- 日付の切り替え --}}
-            <form class="button-group" method="GET" action="{{ route('teacher.classes.show', $schoolClass) }}">
+            <form class="button-group" id="date-select-form" method="GET" action="{{ route('teacher.classes.show', $schoolClass) }}">
                 <a class="btn-action" href="{{ route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->copy()->subDay()->toDateString()]) }}">« 前の日</a>
-                <input type="date" name="date" value="{{ $date->toDateString() }}">
-                <button class="btn">表示</button>
+                <div class="input">
+                    <input type="date" name="date" value="{{ $date->toDateString() }}">
+                </div>
                 <a class="btn-action" href="{{ route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->copy()->addDay()->toDateString()]) }}">次の日 »</a>
                 @unless ($date->isToday())
                     <a class="btn-action" href="{{ route('teacher.classes.show', $schoolClass) }}">今日</a>
@@ -241,6 +242,15 @@
                 refresh();
             });
             refresh();
+        }
+
+        // カレンダーで日付を選んだら即座に画面を切り替える
+        const dateForm = document.getElementById('date-select-form');
+        const dateInput = dateForm?.querySelector('input[name="date"]');
+        if (dateForm && dateInput) {
+            dateInput.addEventListener('change', () => {
+                if (dateInput.value) dateForm.submit();
+            });
         }
     </script>
 @endpush

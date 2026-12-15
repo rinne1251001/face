@@ -113,12 +113,13 @@
         </div>
 
         {{-- 日付の切り替え（前・次の授業は、この授業がある日へ。祝日・休校・振替・変則授業・授業変更も反映。年度の中になければ出さない） --}}
-        <form class="button-group" method="GET" action="{{ route('teacher.subjects.attendance', $subject) }}">
+        <form class="button-group" id="date-select-form" method="GET" action="{{ route('teacher.subjects.attendance', $subject) }}">
             @if ($prevLessonDate)
                 <a class="btn-action" href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $prevLessonDate->toDateString()]) }}">« 前の授業</a>
             @endif
-            <input type="date" name="date" value="{{ $date->toDateString() }}">
-            <button class="btn">表示</button>
+            <div class="input">
+                <input type="date" name="date" value="{{ $date->toDateString() }}">
+            </div>
             @if ($nextLessonDate)
                 <a class="btn-action" href="{{ route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $nextLessonDate->toDateString()]) }}">次の授業 »</a>
             @endif
@@ -374,6 +375,14 @@
             });
             rows.forEach(followFirst);
             refresh();
+        }
+        // カレンダーで日付を選んだら即座に画面を切り替える
+        const dateForm = document.getElementById('date-select-form');
+        const dateInput = dateForm?.querySelector('input[name="date"]');
+        if (dateForm && dateInput) {
+            dateInput.addEventListener('change', () => {
+                if (dateInput.value) dateForm.submit();
+            });
         }
     </script>
 @endpush
