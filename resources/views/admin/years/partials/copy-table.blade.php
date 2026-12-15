@@ -7,7 +7,7 @@
     $classrooms ??= null;
     $columns = $classrooms === null ? 3 : 4; // 予備の行の「追加」ボタンは、全部の列にまたがる
 @endphp
-<div class="table-container ay-table-container no-border">
+<div class="table-container no-border">
     <table data-copy-table="{{ $field }}">
         <thead>
             <tr><th>コピー</th><th>{{ $label }}</th><th>学年</th>@if ($classrooms !== null)<th>ホームルームの教室</th>@endif</tr>
@@ -18,7 +18,10 @@
                     <td>
                         {{-- added … この行は送信の対象（予備の行と区別するための印） --}}
                         <input type="hidden" name="{{ $field }}[{{ $i }}][added]" value="1">
-                        <input type="checkbox" name="{{ $field }}[{{ $i }}][copy]" value="1" @checked(! empty($row['copy'])) aria-label="コピーする">
+                        <label class="checkbox">
+                            <input type="checkbox" name="{{ $field }}[{{ $i }}][copy]" value="1" @checked(! empty($row['copy'])) aria-label="コピーする">
+                            <svg><use href="#check" /></svg>
+                        </label>
                     </td>
                     <td>
                         <input type="text" name="{{ $field }}[{{ $i }}][name]" value="{{ $row['name'] ?? '' }}" maxlength="{{ $maxLength }}" aria-label="{{ $label }}">

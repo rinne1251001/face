@@ -38,6 +38,9 @@ class StudentController extends Controller
 {
     use SortsList, UsesAcademicYear;
 
+    // 受講生ごとの教室（授業・生徒・曜日 => 教室）。生徒の画面の「受講する授業」の教室の列と、授業の画面の「生徒入力」で選ぶ
+    private const STUDENT_ROOMS = 'subject_student_rooms';
+
     // 顔写真での絞り込み（URL の ?faces= の値 => 選択肢の名前）
     //   good・fair・poor は登録品質（顔写真の一覧と同じ判定。FaceQuality::of()）
     private const FACE_FILTERS = [
@@ -186,12 +189,13 @@ class StudentController extends Controller
     {
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
-        [$studentData, $enrollmentData, $subjectIds] = $this->validated($request, $year);
+        [$studentData, $enrollmentData, $subjectIds, $subjectRooms] = $this->validated($request, $year);
 
-        $student = DB::transaction(function () use ($year, $studentData, $enrollmentData, $subjectIds) {
+        $student = DB::transaction(function () use ($year, $studentData, $enrollmentData, $subjectIds, $subjectRooms) {
             $student = Student::create($studentData);
             $student->enrollments()->create($enrollmentData + ['academic_year_id' => $year->id]);
             $this->syncSubjects($student, $year, $subjectIds);
+            $this->saveSubjectRooms($student, $year, $subjectIds, $subjectRooms);
 
             return $student;
         });
@@ -435,12 +439,13 @@ class StudentController extends Controller
         $year = $this->yearOfStudent($request, $student);
         $this->ensureEditable($year);
         $enrollment = $this->enrollmentOrFail($student, $year);
-        [$studentData, $enrollmentData, $subjectIds] = $this->validated($request, $year, $student, $enrollment);
+        [$studentData, $enrollmentData, $subjectIds, $subjectRooms] = $this->validated($request, $year, $student, $enrollment);
 
-        DB::transaction(function () use ($student, $enrollment, $year, $studentData, $enrollmentData, $subjectIds) {
+        DB::transaction(function () use ($student, $enrollment, $year, $studentData, $enrollmentData, $subjectIds, $subjectRooms) {
             $student->update($studentData);
             $enrollment->update($enrollmentData);
             $this->syncSubjects($student, $year, $subjectIds);
+            $this->saveSubjectRooms($student, $year, $subjectIds, $subjectRooms);
         });
         // 照合の対象（有効/停止）が変わったときは、Student の observer が照合の索引（FaceIndex）の版を上げる
 
@@ -518,10 +523,11 @@ class StudentController extends Controller
     }
 
     // その年度の授業（時間割の順）
+    //   曜日ごとの「教室と担当教師」の行と教室も読み込む（受講する授業の「教室」の列で、選べる教室と自動の教室に使う）
     /** @return \Illuminate\Database\Eloquent\Collection<int, Subject> */
     private function subjectsOf(AcademicYear $year)
     {
-        return Subject::with('schedules')->where('subjects.academic_year_id', $year->id)->orderBySchedule()->get();
+        return Subject::with('schedules.rooms.classroom')->where('subjects.academic_year_id', $year->id)->orderBySchedule()->get();
     }
 
     // 受講する授業の検索の候補（partials.subject-picker の JS に渡す。時間割の順で、表に追加した行もこの順に並ぶ）
@@ -546,6 +552,78 @@ class StudentController extends Controller
     {
         $student->subjects()->detach($year->subjects()->whereNotIn('id', $subjectIds)->pluck('id'));
         $student->subjects()->syncWithoutDetaching($subjectIds);
+    }
+
+    // 受講する授業ごとの教室を、この年度の分だけ入れ直す（受講しなくなった授業の分も消える）
+    //   $input が null … 「教室」の列がない画面から送られた保存（教室は変えない）
+    //   受講する授業で、授業がある曜日で、その曜日の「教室と担当教師」の行にある教室だけを保存する
+    //   それ以外（「指定なし」・授業の時間割から消えた教室）は保存しない（画面では選べないので、エラーにはしない）
+    /**
+     * @param  array<int, int>  $subjectIds
+     * @param  array<mixed>|null  $input  授業ID => 曜日 => 教室ID
+     */
+    private function saveSubjectRooms(Student $student, AcademicYear $year, array $subjectIds, ?array $input): void
+    {
+        if ($input === null) {
+            return;
+        }
+
+        $subjects = Subject::with('schedules.rooms')
+            ->where('academic_year_id', $year->id)
+            ->whereIn('id', $subjectIds)
+            ->get()
+            ->keyBy('id');
+
+        $rows = [];
+        foreach ($input as $subjectId => $days) {
+            $subject = is_numeric($subjectId) ? $subjects->get((int) $subjectId) : null;
+            if ($subject === null || ! is_array($days)) {
+                continue;
+            }
+            foreach ($days as $day => $classroomId) {
+                if (! is_numeric($day) || ! is_numeric($classroomId)) {
+                    continue;
+                }
+                $schedule = $subject->schedules->firstWhere('day_of_week', (int) $day);
+                if ($schedule !== null && $schedule->rooms->contains('classroom_id', (int) $classroomId)) {
+                    $rows[] = ['subject_id' => $subject->id, 'student_id' => $student->id, 'day_of_week' => (int) $day, 'classroom_id' => (int) $classroomId];
+                }
+            }
+        }
+
+        DB::table(self::STUDENT_ROOMS)
+            ->where('student_id', $student->id)
+            ->whereIn('subject_id', $year->subjects()->pluck('id'))
+            ->delete();
+        if ($rows !== []) {
+            DB::table(self::STUDENT_ROOMS)->insert($rows);
+        }
+    }
+
+    // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。入力エラーで戻ってきたときは、さっきの入力。そうでなければ、保存してある行
+    /** @return array<int, array<int, int>> */
+    private function subjectRoomsForForm(Student $student, AcademicYear $year, bool $hasOld): array
+    {
+        $rooms = [];
+        if ($hasOld) {
+            foreach (Arr::wrap(old('subject_rooms')) as $subjectId => $days) {
+                foreach (Arr::wrap($days) as $day => $classroomId) {
+                    if (is_numeric($subjectId) && is_numeric($day) && is_numeric($classroomId)) {
+                        $rooms[(int) $subjectId][(int) $day] = (int) $classroomId;
+                    }
+                }
+            }
+        } elseif ($student->exists) {
+            $rows = DB::table(self::STUDENT_ROOMS)
+                ->where('student_id', $student->id)
+                ->whereIn('subject_id', $year->subjects()->pluck('id'))
+                ->get();
+            foreach ($rows as $row) {
+                $rooms[(int) $row->subject_id][(int) $row->day_of_week] = (int) $row->classroom_id;
+            }
+        }
+
+        return $rooms;
     }
 
     // フォーム画面に渡すデータ
@@ -576,6 +654,7 @@ class StudentController extends Controller
             'classes'            => $this->classesOf($year),
             'subjects'           => $subjects,
             'subjectOptions'     => $this->subjectOptions($subjects), // 受講する授業の検索の候補
+            'subjectRooms'       => $this->subjectRoomsForForm($student, $year, $hasOld), // 受講する授業ごとの教室
             'leaves'             => $leaves,
             'removableLeaveIds'  => $removableLeaveIds,
             'selectedSubjectIds' => array_map('intval', $hasOld
@@ -584,8 +663,8 @@ class StudentController extends Controller
         ];
     }
 
-    // [生徒の項目, 在籍の項目, 授業IDの配列] を返す
-    /** @return array{0: array<string, mixed>, 1: array<string, mixed>, 2: array<int, int>} */
+    // [生徒の項目, 在籍の項目, 授業IDの配列, 授業ごとの教室（「教室」の列がなければ null）] を返す
+    /** @return array{0: array<string, mixed>, 1: array<string, mixed>, 2: array<int, int>, 3: array<mixed>|null} */
     private function validated(Request $request, AcademicYear $year, ?Student $student = null, ?Enrollment $enrollment = null): array
     {
         $maxGrade = Department::maxYears($request->integer('department_id'));
@@ -607,6 +686,8 @@ class StudentController extends Controller
             ],
             'subject_ids'     => ['nullable', 'array'], // 授業がまだ決まっていない時期もあるので、空でも可
             'subject_ids.*'   => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $year->id)],
+            // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。中身は saveSubjectRooms() で確かめる
+            'subject_rooms'   => ['nullable', 'array'],
         ], [
             'furigana.regex'           => 'フリガナは全角カタカナで入力してください。',
             'grade.between'            => '学年は、学科の修業年限（:max年）までで選んでください。',
@@ -621,6 +702,7 @@ class StudentController extends Controller
             'attend_number'   => '出席番号',
             'subject_ids'     => '受講する授業',
             'subject_ids.*'   => '受講する授業',
+            'subject_rooms'   => '受講する授業の教室',
         ]);
 
         $studentData = Arr::only($data, ['name', 'furigana', 'student_number'])
@@ -633,6 +715,9 @@ class StudentController extends Controller
             'attend_number'   => $data['attend_number'] ?? null,
         ];
 
-        return [$studentData, $enrollmentData, array_map('intval', $data['subject_ids'] ?? [])];
+        // 教室の列がある画面（subject_rooms_listed）からの保存のときだけ、教室を入れ直す
+        $subjectRooms = $request->boolean('subject_rooms_listed') ? Arr::wrap($data['subject_rooms'] ?? []) : null;
+
+        return [$studentData, $enrollmentData, array_map('intval', $data['subject_ids'] ?? []), $subjectRooms];
     }
 }

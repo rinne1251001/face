@@ -13,6 +13,7 @@ use App\Models\Classroom;
 use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
+use App\Models\Student;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\Teacher;
@@ -29,6 +30,9 @@ use Illuminate\View\View;
 // 過去の年度は読み取り専用（年度の画面で「編集を許可」したときだけ変更できる）
 class SubjectController extends Controller
 {
+    // 受講生ごとの教室（授業・生徒・曜日 => 教室）。授業の画面の「生徒入力」で選ぶ
+    private const STUDENT_ROOMS = 'subject_student_rooms';
+
     use FiltersSubjects; // 期間・時限・受講生徒数での絞り込み（STUDENT_RANGES・termOptions() など。教師の担当授業一覧と共通）
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
@@ -158,18 +162,18 @@ class SubjectController extends Controller
     {
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
-        [$data, $schedules, $teacherIds, $classIds] = $this->validated($request, $year);
+        [$data, $schedules, $teacherIds, $classIds, $students] = $this->validated($request, $year);
 
-        [$subject, $added] = DB::transaction(function () use ($year, $data, $schedules, $teacherIds, $classIds) {
+        [$subject, $counts] = DB::transaction(function () use ($year, $data, $schedules, $teacherIds, $classIds, $students) {
             $subject = $year->subjects()->create($data);
             $subject->teachers()->sync($teacherIds);
             $this->saveSchedules($subject, $schedules);
 
-            return [$subject, $this->syncClasses($subject, $classIds)];
+            return [$subject, $this->saveStudents($subject, $classIds, $students)];
         });
 
         return redirect()->route('admin.subjects.index', ['year' => $year->year])
-            ->with('status', "「{$subject->name}（{$subject->schedule_label}）」を追加しました。".$this->addedMessage($added));
+            ->with('status', "「{$subject->name}（{$subject->schedule_label}）」を追加しました。".$this->studentsMessage($counts));
     }
 
     // 編集画面（読み取り専用の年度の授業なら、見るだけの画面になる）
@@ -187,9 +191,9 @@ class SubjectController extends Controller
     {
         $year = $subject->academicYear;
         $this->ensureEditable($year);
-        [$data, $schedules, $teacherIds, $classIds] = $this->validated($request, $year);
+        [$data, $schedules, $teacherIds, $classIds, $students] = $this->validated($request, $year);
 
-        $added = DB::transaction(function () use ($subject, $data, $schedules, $teacherIds, $classIds) {
+        $counts = DB::transaction(function () use ($subject, $data, $schedules, $teacherIds, $classIds, $students) {
             $subject->update($data);
             $subject->teachers()->sync($teacherIds); // 担当教師（一覧にない教師は外れる）
             // 曜日・時限は、いったん全部消して作り直す（出席記録は「授業・日付・時限」で残っているので消えない）
@@ -197,11 +201,11 @@ class SubjectController extends Controller
             SubjectSchedule::where('subject_id', $subject->id)->delete();
             $this->saveSchedules($subject, $schedules);
 
-            return $this->syncClasses($subject, $classIds);
+            return $this->saveStudents($subject, $classIds, $students);
         });
 
         return redirect()->route('admin.subjects.index', ['year' => $year->year])
-            ->with('status', '保存しました。'.$this->addedMessage($added));
+            ->with('status', '保存しました。'.$this->studentsMessage($counts));
     }
 
     public function destroy(Subject $subject): RedirectResponse
@@ -249,10 +253,44 @@ class SubjectController extends Controller
         return count($added['attached']);
     }
 
-    // 保存のあとのメッセージに足す文（クラスの生徒を受講生にしたとき）
-    private function addedMessage(int $added): string
+    // 受講生と、受講生ごとの教室を保存する。[受講生になった人数, 受講生から外れた人数] を返す
+    //   $students が null … 「生徒入力」の欄がない保存（いままでどおり、選んだクラスの生徒を受講生にそろえる。syncClasses()）
+    //   そうでなければ … 「生徒入力」の表のとおりにする（表でチェックした生徒だけが受講生。クラスの生徒でも、チェックを外せば受講生にしない）
+    //                    受講生ごとの教室は、この授業の分を全部消してから入れ直す（外れた生徒・選ばなくなった曜日の分も消える）
+    /**
+     * @param  array<int, int>  $classIds
+     * @param  array{ids: array<int, int>, rooms: list<array{student_id: int, day_of_week: int, classroom_id: int}>}|null  $students
+     * @return array{0: int, 1: int}
+     */
+    private function saveStudents(Subject $subject, array $classIds, ?array $students): array
     {
-        return $added > 0 ? "選んだクラスの生徒 {$added}人を受講生にしました。" : '';
+        if ($students === null) {
+            return [$this->syncClasses($subject, $classIds), 0];
+        }
+
+        $subject->schoolClasses()->sync($classIds);
+        $changes = $subject->students()->sync($students['ids']);
+
+        DB::table(self::STUDENT_ROOMS)->where('subject_id', $subject->id)->delete();
+        foreach (array_chunk($students['rooms'], 500) as $chunk) {
+            DB::table(self::STUDENT_ROOMS)->insert(array_map(static fn (array $row): array => $row + ['subject_id' => $subject->id], $chunk));
+        }
+
+        return [count($changes['attached']), count($changes['detached'])];
+    }
+
+    // 保存のあとのメッセージに足す文（受講生が増えた・減ったとき）
+    /** @param  array{0: int, 1: int}  $counts  [受講生になった人数, 受講生から外れた人数] */
+    private function studentsMessage(array $counts): string
+    {
+        [$added, $removed] = $counts;
+
+        return match (true) {
+            $added > 0 && $removed > 0 => "受講生を{$added}人追加し、{$removed}人外しました。",
+            $added > 0 => "受講生を{$added}人追加しました。",
+            $removed > 0 => "受講生を{$removed}人外しました。",
+            default => '',
+        };
     }
 
     // フォーム画面に渡すデータ（授業と、教師・クラス・教室の選択肢）
@@ -274,6 +312,10 @@ class SubjectController extends Controller
         $classIds = array_map('intval', $hasOld
             ? (array) old('class_ids', [])
             : ($subject->exists ? $subject->schoolClasses->pluck('id')->all() : []));
+        // 受講生（「生徒入力」の表でチェックが付いている生徒）
+        $studentIds = array_map('intval', $hasOld
+            ? (array) old('student_ids', [])
+            : ($subject->exists ? $subject->students()->pluck('students.id')->all() : []));
 
         return [
             'year' => $year,
@@ -292,7 +334,63 @@ class SubjectController extends Controller
                 'students' => $class->enrollments_count,  // 生徒の人数
             ])->values(),
             'rooms' => $this->roomsForForm($subject, $hasOld),
+            // 「生徒入力」の表（admin.subjects.partials.student-picker）
+            'studentOptions' => $this->studentOptions($year, $subject), // 検索の候補（クラスの生徒を表に入れるのにも使う）
+            'selectedStudentIds' => array_values(array_unique($studentIds)),
+            'studentRooms' => $this->studentRoomsForForm($subject, $hasOld), // 受講生ごとの教室
         ];
+    }
+
+    // 「生徒入力」の検索の候補：その年度に在籍している生徒と、いまの受講生（クラス名の順 → 学籍番号の順。クラス未定は最後）
+    //   class_id … その年度のクラス（クラス未定なら null）。クラスを選んだときに、そのクラスの生徒を表に入れるのに使う
+    /** @return array<int, array{id: int, name: string, furigana: string, number: string, class_id: int|null, class: string}> */
+    private function studentOptions(AcademicYear $year, Subject $subject): array
+    {
+        $students = Student::query()
+            ->where(fn ($query) => $query
+                ->whereHas('enrollments', fn ($e) => $e->where('academic_year_id', $year->id))
+                ->when($subject->exists, fn ($q) => $q->orWhereHas('subjects', fn ($s) => $s->whereKey($subject->id))))
+            ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
+            ->get(['id', 'name', 'furigana', 'student_number']);
+
+        return $students
+            ->map(function (Student $student): array {
+                $class = $student->enrollments->first()?->schoolClass;
+
+                return [
+                    'id' => $student->id,
+                    'name' => $student->name,
+                    'furigana' => $student->furigana,
+                    'number' => $student->student_number,
+                    'class_id' => $class?->id,
+                    'class' => $class->name ?? '',
+                ];
+            })
+            ->sortBy(fn (array $student) => [$student['class'] === '' ? "\u{FFFF}" : $student['class'], $student['number']])
+            ->values()
+            ->all();
+    }
+
+    // 受講生ごとの教室（生徒ID => 曜日 => 教室ID）。入力エラーで戻ってきたときは、さっきの入力。そうでなければ、保存してある行
+    /** @return array<int, array<int, int>> */
+    private function studentRoomsForForm(Subject $subject, bool $hasOld): array
+    {
+        $rooms = [];
+        if ($hasOld) {
+            foreach (Arr::wrap(old('student_rooms')) as $studentId => $days) {
+                foreach (Arr::wrap($days) as $day => $classroomId) {
+                    if (is_numeric($studentId) && is_numeric($day) && is_numeric($classroomId)) {
+                        $rooms[(int) $studentId][(int) $day] = (int) $classroomId;
+                    }
+                }
+            }
+        } elseif ($subject->exists) {
+            foreach (DB::table(self::STUDENT_ROOMS)->where('subject_id', $subject->id)->get() as $row) {
+                $rooms[(int) $row->student_id][(int) $row->day_of_week] = (int) $row->classroom_id;
+            }
+        }
+
+        return $rooms;
     }
 
     // 画面に出す「教室と担当教師」の行（曜日 => 行の配列）
@@ -330,8 +428,9 @@ class SubjectController extends Controller
         return ['school_class_id' => $id('school_class_id'), 'classroom_id' => $id('classroom_id'), 'teacher_id' => $id('teacher_id')];
     }
 
-    // [授業の項目, 曜日・時限（と教室・担当教師の行）の配列, 担当教師IDの配列, クラスIDの配列] を返す
-    /** @return array{array<mixed>, array<int, array{day_of_week: int, period_start: int, period_end: int, rooms: array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>, array<int, int>, array<int, int>} */
+    // [授業の項目, 曜日・時限（と教室・担当教師の行）の配列, 担当教師IDの配列, クラスIDの配列, 受講生（なければ null）] を返す
+    //   受講生 … 「生徒入力」の欄から送られてきたときだけ（students_listed）。[ids => 生徒IDの配列, rooms => 受講生ごとの教室の行]
+    /** @return array{array<mixed>, array<int, array{day_of_week: int, period_start: int, period_end: int, rooms: array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>, array<int, int>, array<int, int>, array{ids: array<int, int>, rooms: list<array{student_id: int, day_of_week: int, classroom_id: int}>}|null} */
     private function validated(Request $request, AcademicYear $year): array
     {
         $max = Subject::maxPeriod();
@@ -359,6 +458,11 @@ class SubjectController extends Controller
             // クラス（0個でもよい。複数可）。その授業の年度のクラスだけ
             'class_ids' => ['nullable', 'array'],
             'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $year->id)],
+            // 受講生（0人でもよい）。exists は配列のまま調べる（何百人いても SQL 1回）
+            'student_ids' => ['nullable', 'array', 'exists:students,id'],
+            'student_ids.*' => ['integer', 'distinct'],
+            // 受講生ごとの教室（生徒ID => 曜日 => 教室ID）。中身は下の studentRoomRows() で確かめる
+            'student_rooms' => ['nullable', 'array'],
         ];
         $attributes = [
             'name' => '授業名',
@@ -370,6 +474,9 @@ class SubjectController extends Controller
             'teacher_ids.*' => '担当教師',
             'class_ids' => 'クラス',
             'class_ids.*' => 'クラス',
+            'student_ids' => '受講生',
+            'student_ids.*' => '受講生',
+            'student_rooms' => '受講生の教室',
         ];
 
         // チェックした曜日の時限・教室・担当教師だけをチェックする（チェックしていない曜日の分は使わない）
@@ -416,7 +523,49 @@ class SubjectController extends Controller
             ->values()
             ->all();
 
-        return [Arr::only($data, ['name', 'grade', 'start_date', 'end_date']), $schedules, $teacherIds, $classIds];
+        // 受講生（「生徒入力」の欄がない画面から送られたときは null。受講生は、いままでどおりクラスで決める）
+        $students = null;
+        if ($request->boolean('students_listed')) {
+            $studentIds = array_values(array_unique(array_map('intval', (array) ($data['student_ids'] ?? []))));
+            $students = [
+                'ids' => $studentIds,
+                'rooms' => $this->studentRoomRows(Arr::wrap($data['student_rooms'] ?? []), $studentIds, $schedules),
+            ];
+        }
+
+        return [Arr::only($data, ['name', 'grade', 'start_date', 'end_date']), $schedules, $teacherIds, $classIds, $students];
+    }
+
+    // 受講生ごとの教室を、保存する行にそろえる
+    //   受講生（チェックした生徒）で、授業がある曜日で、その曜日の「教室と担当教師」の行にある教室だけを残す
+    //   それ以外（「指定なし」・時間割入力で消した教室・チェックを外した生徒）は保存しない（画面では選べないので、エラーにはしない）
+    /**
+     * @param  array<mixed>  $input  生徒ID => 曜日 => 教室ID
+     * @param  array<int, int>  $studentIds
+     * @param  array<int, array{day_of_week: int, period_start: int, period_end: int, rooms: array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>  $schedules
+     * @return list<array{student_id: int, day_of_week: int, classroom_id: int}>
+     */
+    private function studentRoomRows(array $input, array $studentIds, array $schedules): array
+    {
+        // 曜日 => その曜日に選べる教室ID
+        $roomsByDay = [];
+        foreach ($schedules as $schedule) {
+            $roomsByDay[$schedule['day_of_week']] = array_values(array_filter(array_column($schedule['rooms'], 'classroom_id')));
+        }
+
+        $rows = [];
+        foreach ($input as $studentId => $days) {
+            if (! is_numeric($studentId) || ! in_array((int) $studentId, $studentIds, true) || ! is_array($days)) {
+                continue;
+            }
+            foreach ($days as $day => $classroomId) {
+                if (is_numeric($day) && is_numeric($classroomId) && in_array((int) $classroomId, $roomsByDay[(int) $day] ?? [], true)) {
+                    $rows[] = ['student_id' => (int) $studentId, 'day_of_week' => (int) $day, 'classroom_id' => (int) $classroomId];
+                }
+            }
+        }
+
+        return $rows;
     }
 
     // 1つの曜日の「教室と担当教師」の行を、保存する形にそろえる

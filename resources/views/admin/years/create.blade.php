@@ -2,151 +2,10 @@
 @section('title', '年度更新')
 @push('styles')
 <style>
-    /* ステップ切り替え用のラジオボタン（画面には表示しない） */
-    .step-radio {
-        position: absolute;
-        top: 0;
-        left: 0;
-        opacity: 0;
-        pointer-events: none;
-    }
-
-    .progress {
-        display: flex;
-        padding: 0 1em; /* 両端のラベルがはみ出さないための余白 */
-        container-type: inline-size; /* ラベルの最大幅の計算（cqi）に使う */
-        padding-block: 20px;
-    }
-
-    .step-container {
-        display: flex;
-        align-items: flex-start;
-        width: 100%;
-        --step-color: var(--color-font-light);  /* 初期状態はすべて薄い色 */
-        --bar-fill: 0%;
-    }
-
-    /* 最後のステップはバーがないので、円の幅だけにする */
-    .step-container:last-child {
-        width: auto;
-    }
-
-    /* ステップの幅を円と同じにして、バーを円にぴったりつなげる */
-    .step {
-        flex-shrink: 0;
-        width: 40px;
-        cursor: pointer;
-    }
-
-    /* 円 */
-    .step span:nth-of-type(1) {
-        background-color: var(--step-color);
-        color: var(--color-bg);
-        width: 40px;
-        height: 40px;
-        border-radius: 50%;
-        display: grid;
-        place-content: center;
-        transition: background-color .3s .3s;
-    }
-
-    /* ラベル：円より広くてもよいので、円の中心に合わせて左右にはみ出させる */
-    .step span:nth-of-type(2) {
-        display: block;
-        width: max-content;
-        margin-top: 4px;
-        position: relative;
-        left: 50%;
-        translate: -50% 0;
-        /* 画面が狭くて隣と重なるときだけ <wbr> の位置で折り返す
-           最大幅 ＝（全体の幅 − 円1つ）÷ 5 ＝ 円と円の間隔（ステップが6つなので、間隔は5つ） */
-        max-width: calc((100cqi - 40px) / 5 - 4px);
-        word-break: keep-all;
-        text-align: center;
-        color: var(--step-color);
-        font-size: 0.9em;
-        transition: color .3s .3s;
-    }
-
-    .bar {
-        flex-shrink: 1;
-        height: 3px;
-        width: 100%;
-        margin-top: calc((40px - 3px) / 2); /* （円の高さ − バーの高さ）÷ 2 で円の上下中央に */
-        /* 薄い色の上に main 色を左寄せで重ね、その幅を 0% ⇔ 100% で変化させる */
-        background:
-            linear-gradient(var(--color-main), var(--color-main)) left / var(--bar-fill) 100% no-repeat,
-            var(--color-font-light);
-        transition: background-size .3s;
-    }
-
-    /* 現在のステップまでの円とラベルを main 色に */
-    #step1:checked ~ .progress .step-container:nth-child(-n+1),
-    #step2:checked ~ .progress .step-container:nth-child(-n+2),
-    #step3:checked ~ .progress .step-container:nth-child(-n+3),
-    #step4:checked ~ .progress .step-container:nth-child(-n+4),
-    #step5:checked ~ .progress .step-container:nth-child(-n+5),
-    #step6:checked ~ .progress .step-container:nth-child(-n+6) {
-        --step-color: var(--color-main);
-    }
-
-    /* 現在のステップより前のバーを main 色に */
-    #step2:checked ~ .progress .step-container:nth-child(-n+1),
-    #step3:checked ~ .progress .step-container:nth-child(-n+2),
-    #step4:checked ~ .progress .step-container:nth-child(-n+3),
-    #step5:checked ~ .progress .step-container:nth-child(-n+4),
-    #step6:checked ~ .progress .step-container:nth-child(-n+5) {
-        --bar-fill: 100%;
-    }
-
-    /* フォームを重ねて置き、はみ出した部分は見せない */
-    .form-container {
-        position: relative;
-        overflow: clip;
-    }
-
-    /* 現在より後ろのフォーム：右の外で待機（非表示） */
-    .form {
-        display: grid;
-        gap: 20px;
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        background-color: var(--color-bg);
-        translate: 100% 0;
-        visibility: hidden;
-        /* 横に動かす。消えるのは動き終わってから（0.4秒後） */
-        transition: translate .4s ease, visibility 0s .4s;
-    }
-
-    /* 現在より前のフォーム：左の外で待機（非表示） */
-    #step2:checked ~ .form-container .form:nth-child(-n+1),
-    #step3:checked ~ .form-container .form:nth-child(-n+2),
-    #step4:checked ~ .form-container .form:nth-child(-n+3),
-    #step5:checked ~ .form-container .form:nth-child(-n+4),
-    #step6:checked ~ .form-container .form:nth-child(-n+5) {
-        translate: -100% 0;
-    }
-
-    /* 現在のフォーム：中央に表示（高さもこのフォームに合わせる） */
-    #step1:checked ~ .form-container .form:nth-child(1),
-    #step2:checked ~ .form-container .form:nth-child(2),
-    #step3:checked ~ .form-container .form:nth-child(3),
-    #step4:checked ~ .form-container .form:nth-child(4),
-    #step5:checked ~ .form-container .form:nth-child(5),
-    #step6:checked ~ .form-container .form:nth-child(6) {
-        position: static;
-        translate: 0 0;
-        visibility: visible;
-        transition-delay: 0s; /* 表示はすぐに */
-    }
-
     .ay-input-container {
         display: grid;
         gap: 15px;
     }
-
 
     .add-btn {
         display: inline-block;
@@ -165,7 +24,7 @@
     }
 
     /* チェックボックス本体は見えなくする（Tab で選んで Space キーでも押せる） */
-    .ay- .add-toggle {
+    .add-toggle {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -240,36 +99,6 @@
     （.ay-table-container は overflow-x: auto なので、余白がないと候補が枠の中に隠れてしまう） */
     .ay-table-container:has(.search-container:focus-within li) {
         padding-bottom: 150px;
-    }
-
-    .confirm {
-        border-collapse: collapse;
-    }
-    .confirm td {
-        border-bottom: 1px solid var(--color-font-light);
-        padding: 10px 20px;
-    }
-    .confirm td:nth-child(2) {
-        text-align: right;
-        font-weight: bolder;
-    }
-
-    .btn-container {
-        display: flex;
-        justify-content: space-between;
-    }
-    .prev,
-    .next {
-        color: var(--color-bg);
-        padding: 5px 15px;
-        cursor: pointer;
-        user-select: none;
-    }
-    .prev {
-        background-color: var(--color-font-light);
-    }
-    .next {
-        background-color: var(--color-main);
     }
 
     /* 「動きを減らす」設定の人にはアニメーションしない */
@@ -373,7 +202,7 @@
                     </div>
                     <div class="btn-container">
                         <div></div>
-                        <label class="next" for="step2">次へ</label>
+                        <label class="btn" for="step2">次へ</label>
                     </div>
                 </div>
 
@@ -420,8 +249,8 @@
                         @endforeach
                     </div>
                     <div class="btn-container">
-                        <label class="prev" for="step1">前へ</label>
-                        <label class="next" for="step3">次へ</label>
+                        <label class="btn-white" for="step1">前へ</label>
+                        <label class="btn" for="step3">次へ</label>
                     </div>
                 </div>
 
@@ -444,8 +273,11 @@
                                         <td>
                                             {{-- listed … この画面に出ていた教師の印（出ていない教師は、登録しても何も変わらない） --}}
                                             <input type="hidden" name="teachers[{{ $teacher->id }}][listed]" value="1">
-                                            <input type="checkbox" name="teachers[{{ $teacher->id }}][copy]" value="1" @checked($teacherCopied($teacher->id))
-                                                aria-label="{{ $teacher->name }} 先生は新年度も続ける">
+                                            <label class="checkbox">
+                                                <input type="checkbox" name="teachers[{{ $teacher->id }}][copy]" value="1" @checked($teacherCopied($teacher->id))
+                                                    aria-label="{{ $teacher->name }} 先生は新年度も続ける">
+                                                <svg><use href="#check" /></svg>
+                                            </label>
                                         </td>
                                         <td class="text-cell">{{ $teacher->name }}</td>
                                         <td class="text-cell">{{ $teacher->login_id }}</td>
@@ -460,8 +292,8 @@
                         @endforeach
                     </div>
                     <div class="btn-container">
-                        <label class="prev" for="step2">前へ</label>
-                        <label class="next" for="step4">次へ</label>
+                        <label class="btn-white" for="step2">前へ</label>
+                        <label class="btn" for="step4">次へ</label>
                     </div>
                 </div>
 
@@ -488,8 +320,8 @@
                         'classrooms' => null, // 授業には「ホームルームの教室」の列を出さない（@include は外側の変数も見えるので、はっきり null にする）
                     ])
                     <div class="btn-container">
-                        <label class="prev" for="step4">前へ</label>
-                        <label class="next" for="step6">次へ</label>
+                        <label class="btn-white" for="step4">前へ</label>
+                        <label class="btn" for="step6">次へ</label>
                     </div>
                 </div>
 
@@ -509,8 +341,8 @@
                         <tr><td>授業数</td><td><span data-count="subjects">0</span>件</td></tr>
                     </table>
                     <div class="btn-container">
-                        <label class="prev" for="step5">前へ</label>
-                        <button type="submit" class="next">登録</button>
+                        <label class="btn-white" for="step5">前へ</label>
+                        <button type="submit" class="btn">登録</button>
                     </div>
                 </div>
             </div>

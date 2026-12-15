@@ -15,6 +15,25 @@
         color: var(--color-main);
         font-weight: bold;
     }
+
+    /* フィルハンドル（Excel のように、選んでいるマスの右下の四角を下へ引っ張ると、下の行に続きの値が入る。下の JS） */
+    #rows td { position: relative; }
+    /* 選んでいるマス（入力欄は枠なしなので、内側に線を引いて Excel の太枠のかわりにする） */
+    #rows td:focus-within :is(input, select) { box-shadow: inset 0 0 0 2px var(--color-main); }
+    .fill-handle {
+        position: absolute;
+        right: -4px;
+        bottom: -4px;
+        z-index: 2; /* 右と下のマスの入力欄より上に出す */
+        width: 8px;
+        height: 8px;
+        background-color: var(--color-main);
+        border: 1px solid var(--color-bg);
+        cursor: crosshair;
+        touch-action: none; /* タッチで引っ張ったときに、画面がスクロールしないように */
+    }
+    /* 引っ張っているあいだ、値が入るマス */
+    #rows td.fill-target :is(input, select) { background-color: var(--color-sub); }
 </style>
 @endpush
 @section('content')
@@ -34,7 +53,8 @@
         <p class="note mb-4">
             Excel で「名前・フリガナ・学籍番号・出席番号・クラス名」の順に並んだ範囲をコピーし、表の「名前」のマスを選んで Ctrl+V で貼り付けると一気に入力できます。<br>
             クラスと出席番号は、決まっていなければ空欄（未定）のままで登録できます。あとで生徒ごとに設定してください。<br>
-            名前と学籍番号が両方とも空の行は無視されます。1人でもエラーがあると、誰も登録されません。
+            名前と学籍番号が両方とも空の行は無視されます。1人でもエラーがあると、誰も登録されません。<br>
+            マスを選んで右下の四角を下へ引っ張ると、Excel と同じように下の行に続きの番号が入ります（数字で終わらない値とクラスは、同じ値が入ります）。
         </p>
 
         @if ($errors->any())
@@ -141,7 +161,7 @@
 
                 <div>
                     {{-- 受講する授業（partials.subject-picker）。チェックを付けた授業を、表の全員が受講する --}}
-                    @include('admin.students.partials.subject-picker', ['note' => 'チェックを付けた授業を、表の全員が受講します'])
+                    @include('admin.partials.subject-picker', ['note' => 'チェックを付けた授業を、表の全員が受講します'])
 
                     @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->flatten() as $message)
                         <p class="input-error">{{ $message }}</p>
@@ -190,6 +210,9 @@
     function addRow() {
         if (tbody.rows.length >= MAX_ROWS) return null;
         const tr = tbody.rows[0].cloneNode(true);
+        // 1行目にフィルハンドル（右下の四角）や、引っ張っているあいだの色があれば、コピーには入れない
+        tr.querySelectorAll('.fill-handle').forEach((el) => el.remove());
+        tr.querySelectorAll('.fill-target').forEach((td) => td.classList.remove('fill-target'));
         tr.querySelectorAll('input, select').forEach((el) => {
             el.value = '';
             el.classList.remove('invalid');
@@ -272,6 +295,90 @@
 
     document.getElementById('add-rows').addEventListener('click', () => {
         for (let i = 0; i < 10; i++) addRow();
+    });
+
+    // ---- フィルハンドル（Excel のように、選んでいるマスの右下の四角を下へ引っ張ると、下の行に続きの値が入る） ----
+    //   ・数字で終わる値は 1 ずつ増やす（学籍番号 2630012 → 2630013、出席番号 9 → 10。先頭の 0 の桁数はそのまま：0099 → 0100）
+    //   ・数字で終わらない値（名前・フリガナ）と、クラスは、同じ値を入れる
+    //   ・空のマスからは引っ張れない（下の行を、うっかり空にしないように）
+    //   ・表のいちばん下より下へ引っ張ると、行を増やしながら入れる（MAX_ROWS まで）
+    //   ・引っ張っている途中で Esc を押すと、やめる（何も入れない）
+    const handle = document.createElement('span');
+    handle.className = 'fill-handle';
+    handle.title = '下へ引っ張ると、下の行に続きの値が入ります';
+    handle.setAttribute('aria-hidden', 'true'); // マウス・タッチ用（キーボードでは、Excel からの貼り付けで入れる）
+    let fill = null; // 引っ張っているあいだ：{ field, value, isSelect, start（元のマスの行の番号）, end（どの行まで入れるか） }
+
+    // n 個先の値（'2630012' → '2630013'、'0099' → '0100'、'A-9' → 'A-10'。数字で終わらなければ、そのまま）
+    // 長い学籍番号でも桁あふれしないように BigInt で足す
+    function nth(value, n) {
+        const match = value.match(/^(.*?)(\d+)$/);
+        if (!match) return value;
+        const [, prefix, digits] = match;
+        return prefix + (BigInt(digits) + BigInt(n)).toString().padStart(digits.length, '0');
+    }
+
+    // 値が入るマスに色を付ける（元のマスの次の行から end の行まで）
+    function markFill() {
+        [...tbody.rows].forEach((tr, i) => {
+            cellOf(tr, fill.field).closest('td').classList.toggle('fill-target', i > fill.start && i <= fill.end);
+        });
+    }
+
+    // 引っ張り終わったら値を入れる（apply が false なら入れずにやめる）
+    function finishFill(apply) {
+        if (!fill) return;
+        if (apply) {
+            for (let i = fill.start + 1; i <= fill.end; i++) {
+                const el = cellOf(tbody.rows[i], fill.field);
+                el.value = fill.isSelect ? fill.value : nth(fill.value, i - fill.start); // クラス（select の値はID）は増やさない
+                el.classList.remove('invalid');
+            }
+        }
+        tbody.querySelectorAll('.fill-target').forEach((td) => td.classList.remove('fill-target'));
+        fill = null;
+    }
+
+    // マスを選んだら、そのマスの右下に四角を出す（表の外を選んだら消す）
+    tbody.addEventListener('focusin', (e) => {
+        if (!e.target.matches('input, select')) return;
+        e.target.closest('td').append(handle);
+        // 表が画面より横に長いと、右の端のマスの四角が、表の枠の外に隠れることがある。見えるところまで少しだけスクロールする
+        handle.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+    tbody.addEventListener('focusout', (e) => {
+        if (!fill && !tbody.contains(e.relatedTarget)) handle.remove();
+    });
+
+    handle.addEventListener('pointerdown', (e) => {
+        const td = handle.parentElement;
+        const el = td?.querySelector('input, select');
+        if (!el || el.value === '') return; // 空のマスからは引っ張れない
+        e.preventDefault(); // 選んでいるマスから、フォーカスが外れないようにする
+        handle.setPointerCapture(e.pointerId); // 四角の外へ動かしても、ここに pointermove が届くようにする
+        const start = td.closest('tr').sectionRowIndex;
+        fill = { field: fieldOf(el), value: el.value, isSelect: el.tagName === 'SELECT', start, end: start };
+    });
+    handle.addEventListener('mousedown', (e) => e.preventDefault()); // 念のため（フォーカスを動かさない）
+
+    handle.addEventListener('pointermove', (e) => {
+        if (!fill) return;
+        // 画面の下の端まで来たら、少しずつスクロールする
+        if (e.clientY > window.innerHeight - 40) window.scrollBy(0, 20);
+        // 表のいちばん下の行より下へ引っ張ったら、1行増やす（MAX_ROWS までは addRow() が止める）
+        if (e.clientY > tbody.rows[tbody.rows.length - 1].getBoundingClientRect().bottom) addRow();
+        // 指している行（元のマスより上なら、何も入れない）
+        let end = fill.start;
+        [...tbody.rows].forEach((tr, i) => {
+            if (i > fill.start && tr.getBoundingClientRect().top <= e.clientY) end = i;
+        });
+        fill.end = end;
+        markFill();
+    });
+    handle.addEventListener('pointerup', () => finishFill(true));
+    handle.addEventListener('pointercancel', () => finishFill(false));
+    document.addEventListener('keydown', (e) => {
+        if (fill && e.key === 'Escape') finishFill(false);
     });
 
     // クラスをまとめて設定：選んだら、すぐに表の全行のクラスに入れる（行ごとに選んであったクラスも上書きする）

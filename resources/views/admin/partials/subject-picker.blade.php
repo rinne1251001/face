@@ -1,15 +1,50 @@
-{{-- 受講する授業：授業名・曜日・学年で検索して選ぶと、下の表に1行ずつ追加される欄
-     （生徒の追加・編集の画面と、生徒の一斉追加の画面で使う。クラスの編集画面の「担当教師」と同じ動き）
+{{-- 授業を選ぶ欄：授業名・曜日・学年で検索して選ぶと、下の表に1行ずつ追加される
+     （生徒の追加・編集・一斉追加の「受講する授業」と、教師の追加・編集の「担当授業」で使う。クラスの編集画面の「担当教師」と同じ動き）
      表のチェックが付いている授業だけが subject_ids[] で送信される
      $year               … 年度（ラベルに出す）
-     $subjects           … その年度の授業（時間割の順。StudentController::subjectsOf()）
-     $subjectOptions     … 検索の候補（StudentController::subjectOptions()）
+     $subjects           … その年度の授業（時間割の順。schedules を読み込んでおく）。検索の候補も、ここから作る
      $selectedSubjectIds … 最初から表に出す授業の ID（チェックを付けた状態で出す）
      省略できるもの：
+     $label              … ラベル（省略すると「受講する授業（2026年度・未定なら空のまま）」）
+     $verb               … チェックの意味（省略すると「受講」。表の見出しと、読み上げの「〇〇を受講する」に使う）
      $note               … ラベルの横の説明
+     $withRooms          … true なら「教室」の列を出す（生徒の追加・編集の画面。授業がある曜日ごとに、その生徒の教室を選ぶ）
+                           選べるのは、その授業の時間割入力の「教室と担当教師」の行の教室。subject_rooms[授業ID][曜日] で送信する
+                           最初に入る教室（自動）：生徒のクラスの行の教室 → なければ、その曜日の教室が1つだけならその教室 → それもなければ「指定なし」
+                           自動で入った教室は、クラスを選び直すと一緒に変わる。手で選んだ教室（「指定なし」も）は、そのまま
+     $subjectRooms       … 保存してある教室（授業ID => 曜日 => 教室ID。$withRooms のときだけ使う）
+     $classSelect        … 生徒のクラスの選択欄の id（自動の教室に使う。省略すると 'school_class_id'）
+     $subjects に schedules.rooms.classroom を読み込んでおく（$withRooms のとき。StudentController::subjectsOf()）
      1つのページに1つだけ置く（入力欄・表の id が決まっているため。CSS と JS は1回だけ出す） --}}
+@php
+    $pickerVerb = $verb ?? '受講';
+    $pickerWithRooms = (bool) ($withRooms ?? false);
+    // 授業ID => 授業がある曜日ごとの [曜日, 曜日名, 選べる教室, クラスID => そのクラスの行の教室]（JS に渡す）
+    $pickerRooms = $pickerWithRooms
+        ? $subjects->mapWithKeys(fn ($subject) => [$subject->id => $subject->schedules->sortBy('day_of_week')->map(fn ($schedule) => [
+            'day' => $schedule->day_of_week,
+            'label' => \App\Models\Subject::DAYS[$schedule->day_of_week] ?? '',
+            'rooms' => $schedule->rooms->whereNotNull('classroom_id')->unique('classroom_id')
+                ->map(fn ($room) => ['id' => $room->classroom_id, 'name' => $room->classroom->name ?? ''])->values(),
+            'classRooms' => $schedule->rooms->whereNotNull('school_class_id')->whereNotNull('classroom_id')
+                ->mapWithKeys(fn ($room) => [$room->school_class_id => $room->classroom_id]),
+        ])->values()])
+        : collect();
+    $pickerSaved = $pickerWithRooms ? ($subjectRooms ?? []) : [];
+    // 検索の候補（JS に渡す。時間割の順で、表に追加した行もこの順に並ぶ）
+    $pickerOptions = $subjects->map(fn ($subject) => [
+        'id' => $subject->id,
+        'name' => $subject->name,
+        'schedule' => $subject->schedule_label, // 「月曜 1限・水曜 3〜5限」（決まっていなければ「不定期」）
+        'grade' => $subject->grade,
+    ])->values();
+@endphp
 <div class="input subject-picker">
-    <label for="subject-search">受講する授業（{{ $year->label }}・未定なら空のまま） @isset($note)<span class="optional-note">{{ $note }}</span>@endisset</label>
+    @if ($pickerWithRooms)
+        {{-- 教室の列がある印（これがない保存では、教室は変えない） --}}
+        <input type="hidden" name="subject_rooms_listed" value="1">
+    @endif
+    <label for="subject-search">{{ $label ?? '受講する授業（'.$year->label.'・未定なら空のまま）' }} @isset($note)<span class="optional-note">{{ $note }}</span>@endisset</label>
     <div class="input-search">
         {{-- name を付けないので、検索の文字そのものは送信されない --}}
         <input type="search" id="subject-search" placeholder="授業名・曜日・学年で検索" autocomplete="off"
@@ -20,15 +55,18 @@
     <div class="table-container subject-table">
         <table>
             <thead>
-                <tr><th>受講</th><th>授業名</th><th>曜日・時限</th><th>学年</th></tr>
+                <tr><th>{{ $pickerVerb }}</th><th>授業名</th><th>曜日・時限</th><th>学年</th>@if ($pickerWithRooms)<th>教室</th>@endif</tr>
             </thead>
-            <tbody id="subject-rows">
+            {{-- data-verb … JS で追加する行の読み上げ（「〇〇を担当する」など）に使う
+                 data-rooms … 「教室」の列を出すか。data-class-select … 自動の教室に使う、生徒のクラスの選択欄の id
+                 教室の列のマスは JS が作る（クラスを選び直したときに、自動の教室を入れ直すため） --}}
+            <tbody id="subject-rows" data-verb="{{ $pickerVerb }}" data-rooms="{{ $pickerWithRooms ? '1' : '0' }}" data-class-select="{{ $classSelect ?? 'school_class_id' }}">
                 {{-- 最初から表に出す授業（$selectedSubjectIds）。時間割の順 --}}
                 @foreach ($subjects->whereIn('id', $selectedSubjectIds) as $subject)
                     <tr data-id="{{ $subject->id }}">
                         <td>
                             <label class="checkbox">
-                                <input type="checkbox" name="subject_ids[]" value="{{ $subject->id }}" checked aria-label="{{ $subject->name }}を受講する">
+                                <input type="checkbox" name="subject_ids[]" value="{{ $subject->id }}" checked aria-label="{{ $subject->name }}を{{ $pickerVerb }}する">
                                 <svg><use href="#check" /></svg>
                             </label>
                         </td>
@@ -39,7 +77,7 @@
                 @endforeach
                 {{-- 行が1つもないときだけ出る（CSS の tbody:has(tr[data-id])） --}}
                 <tr class="empty-row">
-                    <td colspan="4">{{ $subjects->isEmpty() ? $year->label.'の授業が登録されていません' : 'まだ追加されていません' }}</td>
+                    <td colspan="{{ $pickerWithRooms ? 5 : 4 }}">{{ $subjects->isEmpty() ? $year->label.'の授業が登録されていません' : 'まだ追加されていません' }}</td>
                 </tr>
             </tbody>
         </table>
@@ -59,6 +97,11 @@
         .subject-table .empty-row td { color: var(--color-font-light); text-align: center; }
         /* チェックボックスは見えなくしてあるので、キーボードで選んでいるときは丸に枠を出す */
         .subject-table .checkbox:has(:focus-visible) svg { outline: 2px solid var(--color-main); outline-offset: 2px; }
+        /* 教室の列：授業がある曜日ごとに「月 [教室]」を縦に並べる */
+        .subject-table .room-cell { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; justify-content: start; }
+        .subject-table .room-cell select { border: 1.5px solid #ececf1; border-radius: 5px; padding: 4px 6px; max-width: 100%; }
+        .subject-table .room-cell select:is(:hover, :focus) { border-color: var(--color-main); }
+        .subject-table tr:has(input[type="checkbox"]:not(:checked)) .room-cell select { text-decoration: line-through; }
     </style>
 @endPushOnce
 
@@ -71,15 +114,85 @@
         //   ・送信されるのは、表のチェックが付いている授業だけ（subject_ids[]）
         //     チェックを外した行は薄くして残し、チェックを付け直せば元に戻る
         //     チェックを外した授業をもう一度検索して選んだときは、その行にチェックを付け直す
+        //   ・教室の列（data-rooms="1" のとき）：授業がある曜日ごとに、その生徒の教室を選ぶ（いちばん上の説明を参照）
         document.addEventListener('DOMContentLoaded', () => {
             const search = document.getElementById('subject-search');
             const results = document.getElementById('subject-results');
             const rows = document.getElementById('subject-rows'); // 表の tbody
             if (!search || !results || !rows) return;
 
-            const subjects = @json($subjectOptions); // [{ id, name, schedule, grade }]（時間割の順）
+            const subjects = @json($pickerOptions); // [{ id, name, schedule, grade }]（時間割の順）
+            const verb = rows.dataset.verb || '受講'; // チェックの意味（受講・担当）
             const order = new Map(subjects.map((s, i) => [s.id, i])); // 行を時間割の順に並べるための番号
             let active = -1; // ↑↓キーで選んでいる候補の番号（-1 はどれも選んでいない）
+
+            // ---- 教室の列 ----
+            const withRooms = rows.dataset.rooms === '1';
+            const subjectRooms = @json($pickerRooms); // { 授業ID: [{ day, label, rooms: [{ id, name }], classRooms: { クラスID: 教室ID } }] }
+            // 授業ID => { 曜日: 教室ID }（手で選んだ教室と、保存してあった教室。'' は手で「指定なし」を選んだ印）
+            //   ここにない授業・曜日は「自動」（autoRoom()。クラスを選び直すと、一緒に変わる）
+            const chosenRooms = new Map(Object.entries(@json($pickerSaved)).map(([id, days]) => [Number(id), { ...days }]));
+            // 「授業ID-曜日」：保存してあった教室を、自動の教室と比べ終わったマス（最初に表示したときに1回だけ比べる）
+            const settled = new Set();
+            const classSelect = document.getElementById(rows.dataset.classSelect || 'school_class_id'); // 生徒のクラス
+
+            // 自動で入れる教室（教室ID。なければ null）
+            //   1. 生徒のクラスの行（その授業の時間割入力の「教室と担当教師」で、そのクラスの行）の教室
+            //   2. その曜日に選べる教室が1つだけなら、その教室
+            function autoRoom(info) {
+                const classId = classSelect?.value ?? '';
+                if (classId !== '' && info.classRooms[classId] !== undefined) return Number(info.classRooms[classId]);
+                return info.rooms.length === 1 ? info.rooms[0].id : null;
+            }
+
+            // その行の「教室」のマスを作り直す
+            function renderRooms(tr) {
+                if (!withRooms) return;
+                tr.querySelector('.room-td')?.remove();
+                const id = Number(tr.dataset.id);
+                const td = document.createElement('td');
+                td.className = 'room-td';
+                const cell = document.createElement('div');
+                cell.className = 'room-cell';
+                const days = subjectRooms[id] ?? [];
+                const saved = chosenRooms.get(id) ?? {};
+
+                days.forEach((info) => {
+                    const label = document.createElement('span');
+                    label.textContent = info.label;
+                    if (info.rooms.length === 0) {
+                        // その曜日の教室を、授業の時間割入力でまだ1つも選んでいない
+                        const none = document.createElement('span');
+                        none.textContent = '－';
+                        none.title = '授業の画面の時間割入力で、この曜日の教室を選ぶと選べます';
+                        cell.append(label, none);
+                        return;
+                    }
+                    const select = document.createElement('select');
+                    select.name = `subject_rooms[${id}][${info.day}]`;
+                    select.dataset.day = info.day;
+                    select.setAttribute('aria-label', `${subjects.find((s) => s.id === id)?.name ?? ''} ${info.label}曜の教室`);
+                    select.append(new Option('指定なし', ''), ...info.rooms.map((room) => new Option(room.name, room.id)));
+
+                    const auto = autoRoom(info);
+                    const key = `${id}-${info.day}`;
+                    // 保存してあった教室が自動の教室と同じなら、「自動」に戻す（クラスを選び直したときに、一緒に変わるように）
+                    if (!settled.has(key) && Object.hasOwn(saved, info.day) && saved[info.day] !== '' && Number(saved[info.day]) === auto) {
+                        delete saved[info.day];
+                    }
+                    settled.add(key);
+
+                    const value = Object.hasOwn(saved, info.day) ? saved[info.day] : auto;
+                    select.value = value === null ? '' : String(value);
+                    // 選んであった教室が、授業の時間割から消えていたら、自動の教室を見せる
+                    if (select.selectedIndex < 0) select.value = auto === null ? '' : String(auto);
+                    select.disabled = !tr.querySelector('input[type="checkbox"]').checked; // 受講しない授業の教室は送らない
+                    cell.append(label, select);
+                });
+                if (days.length === 0) cell.append('－'); // 曜日が決まっていない授業（不定期）
+                td.append(cell);
+                tr.append(td);
+            }
 
             // 比べるための変換（全角・半角、大文字・小文字、空白、カタカナ → ひらがな をそろえる）
             const norm = (s) => String(s ?? '')
@@ -157,7 +270,7 @@
                 box.name = 'subject_ids[]';
                 box.value = subject.id;
                 box.checked = true;
-                box.setAttribute('aria-label', `${subject.name}を受講する`);
+                box.setAttribute('aria-label', `${subject.name}を${verb}する`);
                 const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
                 const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
                 use.setAttribute('href', '#check');
@@ -172,6 +285,7 @@
                     return td;
                 });
                 tr.append(...cells);
+                renderRooms(tr);
                 return tr;
             }
 
@@ -183,6 +297,7 @@
                 const row = rowOf(id);
                 if (row) {
                     row.querySelector('input[type="checkbox"]').checked = true;
+                    row.querySelectorAll('.room-cell select').forEach((select) => { select.disabled = false; });
                 } else {
                     // 時間割の順になる位置に入れる（後ろの行がなければ「まだ追加されていません」の行の前＝いちばん下）
                     const next = [...rows.querySelectorAll('tr[data-id]')]
@@ -214,7 +329,7 @@
                     const count = options().length;
                     setActive(active <= 0 ? count - 1 : active - 1); // いちばん上で↑なら、いちばん下へ
                 } else if (e.key === 'Enter') {
-                    e.preventDefault(); // Enter で生徒のフォームが送信されないようにする
+                    e.preventDefault(); // Enter でフォームが送信されないようにする
                     const list = options();
                     // ↑↓で選んだ候補、なければ（文字を入れているときだけ）いちばん上の候補を追加する
                     const target = list[active] ?? (search.value.trim() !== '' ? list[0] : null);
@@ -234,6 +349,26 @@
                 const li = e.target.closest('li[role="option"]');
                 if (li) add(Number(li.dataset.id));
             });
+
+            if (withRooms) {
+                // 表の中：チェックを付けた・外した（受講しない授業の教室は送らない）、教室を選んだ（手で選んだ教室として覚える）
+                rows.addEventListener('change', (e) => {
+                    const tr = e.target.closest('tr[data-id]');
+                    if (!tr) return;
+                    if (e.target.matches('input[type="checkbox"]')) {
+                        tr.querySelectorAll('.room-cell select').forEach((select) => { select.disabled = !e.target.checked; });
+                    } else if (e.target.matches('.room-cell select')) {
+                        const id = Number(tr.dataset.id);
+                        const saved = chosenRooms.get(id) ?? {};
+                        saved[e.target.dataset.day] = e.target.value === '' ? '' : Number(e.target.value);
+                        chosenRooms.set(id, saved);
+                    }
+                });
+                // クラスを選び直したら、自動の教室を入れ直す（手で選んだ教室は、そのまま）
+                classSelect?.addEventListener('change', () => rows.querySelectorAll('tr[data-id]').forEach(renderRooms));
+                // 最初の表示（Blade で並べた行に、教室のマスを足す）
+                rows.querySelectorAll('tr[data-id]').forEach(renderRooms);
+            }
         });
     </script>
 @endPushOnce

@@ -12,13 +12,13 @@ export const QUALITY = {
     maxYaw: 20,             // ④ 左右の向きの上限（度）
     maxPitch: 20,           // ④ 上下の向きの上限（度）
     maxRoll: 30,            // ④ 首のかしげの上限（度。これより小さい傾きは detector.rotation で直る）
-    maxSkinDiff: 15,        // ⑤ 頬・あごの色と、眉間の肌の色の差の上限（色味 Cb・Cr の距離）※判定：小さい→厳しい、大きい→緩い
-    minLipRedness: 4,       // ⑤ 唇の赤み（唇の Cr − 頬の Cr）の下限 ※判定：小さい→緩い、大きい→厳しい
+    maxSkinDiff: 20,        // ⑤ 頬・あごの色と、眉間の肌の色の差の上限（色味 Cb・Cr の距離）※判定：小さい→厳しい、大きい→緩い
+    minLipRedness: 2.5,       // ⑤ 唇の赤み（唇の Cr − 頬の Cr）の下限 ※判定：小さい→緩い、大きい→厳しい
     minEyeContrast: 18,     // ⑤ 目の周りの明暗のばらつき（明るさの標準偏差）の下限 ※判定：小さい→緩い、大きい→厳しい
     minEyeBrightness: 0.45, // ⑤ 目の周りの明るさ ÷ 眉間の明るさ の下限 ※判定：小さい→緩い、大きい→厳しい
     stableFrames: 3,        // カメラ映像で、続けて合格しないといけないフレーム数
     // ⑥ なりすまし対策（face-engine.js の checkFace() が使う）。サーバーの config/face.php の min_real・min_live と同じ値にする
-    minReal: 0.6,           // ⑥ 本物の顔らしさ（Human の antispoof。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
+    minReal: 0.5,           // ⑥ 本物の顔らしさ（Human の antispoof。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
     minLive: 0.6,           // ⑥ 生きた顔らしさ（Human の liveness。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
 };
 

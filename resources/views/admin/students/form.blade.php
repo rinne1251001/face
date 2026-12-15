@@ -135,7 +135,7 @@ hr {
 
                     {{-- 受講する授業（partials.subject-picker）。チェックを外して保存すると、その授業は外れる --}}
                     <div>
-                        @include('admin.students.partials.subject-picker', ['note' => 'チェックを外して保存すると外れます'])
+                        @include('admin.partials.subject-picker', ['note' => 'チェックを外して保存すると外れます', 'withRooms' => true])
 
                         @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->flatten() as $message)
                             <p class="input-error">{{ $message }}</p>
