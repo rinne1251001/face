@@ -6,8 +6,8 @@
         <div class="content-wrapper">
             <div class="page-header">
                 <h1>設定一覧</h1>
-                <a class="btn" href="{{ route('teacher.settings.password.edit') }}">パスワード設定</a>
             </div>
+            <a class="btn" href="{{ route('teacher.settings.password.edit') }}">パスワード設定</a>
         </div>
     </main>
 
