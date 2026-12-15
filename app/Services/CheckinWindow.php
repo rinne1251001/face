@@ -79,8 +79,19 @@ final class CheckinWindow
     // 画面表示用：「8:30〜9:00 は出席、9:01〜9:50 は遅刻」
     public function label(): string
     {
-        return $this->opensAt->format('G:i').'〜'.$this->startsAt->format('G:i').' は出席、'
-            .$this->startsAt->addMinute()->format('G:i').'〜'.$this->closesAt->format('G:i').' は遅刻';
+        return $this->presentLabel().' は出席、'.$this->lateLabel().' は遅刻';
+    }
+
+    // 画面表示用：出席になる時間「8:30〜9:00」（受付開始 〜 授業開始）
+    public function presentLabel(): string
+    {
+        return $this->opensAt->format('G:i').'〜'.$this->startsAt->format('G:i');
+    }
+
+    // 画面表示用：遅刻になる時間「9:01〜9:50」（授業開始の次の分 〜 授業終了。時刻は分で比べるので、開始の分までは出席）
+    public function lateLabel(): string
+    {
+        return $this->startsAt->addMinute()->format('G:i').'〜'.$this->closesAt->format('G:i');
     }
 
     // 秒を切り捨てた時刻（元の時刻は変えない）

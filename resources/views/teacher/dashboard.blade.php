@@ -3,22 +3,6 @@
 
 @push('styles')
     <style>
-        .teacher-card {
-            margin-bottom: 20px;
-        }
-
-        .teacher-card h2 {
-            margin: 0 0 10px;
-        }
-
-        .teacher-empty {
-            margin: 0;
-            padding: 16px;
-            border: 1px solid var(--color-font-light);
-            border-radius: 8px;
-            background: var(--color-bg);
-        }
-
         .teacher-table-wrapper {
             overflow-x: auto;
             border: 1px solid var(--color-font-light);
@@ -83,11 +67,11 @@
 
         {{-- 確認が必要な打刻（回線が切れていて、あとから届いたもの）。担当授業の、直近の分だけ。出席一覧で確認済みにすると消える --}}
         @if ($reviews->isNotEmpty())
-            <section class="teacher-card">
+            <section class="my-8">
                 <h2>要確認の打刻（直近{{ $reviewDays }}日）</h2>
                 <p class="muted">回線が切れていて、あとから届いた打刻です。出席一覧で出欠を確かめてください。</p>
-                <div class="teacher-table-wrapper">
-                    <table class="teacher-table">
+                <div class="table-container">
+                    <table>
                         <thead>
                             <tr><th>日付</th><th>授業名</th><th>件数</th><th>操作</th></tr>
                         </thead>
@@ -108,13 +92,11 @@
             </section>
         @endif
 
-        <section class="teacher-card">
-            <h2>今日の授業</h2>
-            @if ($todayRows->isEmpty())
-                <p class="muted teacher-empty">今日の担当授業はありません。</p>
-            @else
-                <div class="teacher-table-wrapper">
-                    <table class="teacher-table">
+        @if ($todayRows->isNotEmpty())
+            <section class="mt-8">
+                <h2>今日の授業</h2>
+                <div class="table-container">
+                    <table>
                         <thead>
                             <tr><th>時限</th><th>授業名</th><th>出席（遅刻を含む）</th><th>操作</th></tr>
                         </thead>
@@ -126,8 +108,8 @@
                                     <td>{{ $presentCounts["{$subject->id}-{$period}"] ?? 0 }} / {{ $subject->students_count }}人</td>
                                     <td>
                                         <div class="button-group">
-                                            <a class="btn-action" href="{{ route('teacher.checkin.show', [$subject, 'period' => $period]) }}">顔認証で出席を取る</a>
-                                            <a class="btn-action" href="{{ route('teacher.subjects.show', [$subject, 'period' => $period]) }}">出席一覧・手動登録</a>
+                                            <a class="edit-button" href="{{ route('teacher.checkin.show', [$subject, 'period' => $period]) }}">顔認証で出席を取る</a>
+                                            <a class="edit-button" href="{{ route('teacher.subjects.show', [$subject, 'period' => $period]) }}">出席一覧・手動登録</a>
                                         </div>
                                     </td>
                                 </tr>
@@ -135,16 +117,16 @@
                         </tbody>
                     </table>
                 </div>
-            @endif
-        </section>
+            </section>
+        @endif
 
-        <div class="page-header" id="my-classes">
+        <div class="page-header mt-16" id="my-classes">
             <h1>担当クラス</h1>
         </div>
 
         {{-- 受け持ちクラスの週のカレンダー（クラスごと。担当の先生にかかわらず、そのクラスが受ける授業） --}}
         @forelse ($classWeeks as ['label' => $label, 'week' => $week])
-            <section class="teacher-card">
+            <section>
                 <h2>{{ $label }}</h2>
                 @include('partials.week-calendar', [
                     'week' => $week,
@@ -154,11 +136,11 @@
                 ])
             </section>
         @empty
-            <p class="muted teacher-empty">この週の受け持ちクラスはありません。</p>
+            <p class="note">この週の担当クラスはありません。</p>
         @endforelse
 
         @if ($classes->isEmpty())
-            <p class="muted teacher-empty">担当クラスはありません。</p>
+            <p class="note">担当クラスはありません。</p>
         @endif
             
     </div>

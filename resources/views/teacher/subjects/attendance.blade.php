@@ -2,6 +2,19 @@
 @section('title', $subject->name.' の出席')
 @push('styles')
 <style>
+    .hc-list caption { text-align: left; }
+    .hc-list th > div,
+    .hc-list th > div p {
+        display: grid;
+    }
+    .hc-list th > div { gap: 7px; }
+    .hc-list th > div > span:first-child { font-size: 1.2em; }
+    .hc-list td div {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
     .list-table th a { color: var(--color-bg); }
     /* 名前とフリガナ：ルビ（rt）を「名前の上の行」として並べる
        ふつうのルビは行の上にはみ出して表示されるので、td の padding の中に入ってしまう
@@ -123,22 +136,47 @@
 
         {{-- その日に授業がなければ、ここまで（名簿などは出さない） --}}
         @if ($hasLesson)
-            {{-- 時限ごとの人数と、顔認証の受付時間 --}}
-            <p>受講者 {{ $students->count() }}人</p>
-            <ul>
-                @foreach ($summaries as $period => ['counts' => $counts, 'window' => $window, 'taking' => $taking])
-                    <li>
-                        <strong>{{ $period }}限</strong>
-                        出席 {{ $counts['present'] }}人 ／ 遅刻 {{ $counts['late'] }}人 ／ 公欠 {{ $counts['excused'] }}人 ／ 欠席 {{ $counts['absent'] }}人 ／ 未記録 {{ $counts['none'] }}人
-                        @if ($taking !== $students->count())
-                            <span class="muted">（この時限を受ける生徒 {{ $taking }}人）</span>
-                        @endif
-                        <br><span class="muted">顔認証の受付：{{ $window->label() }}</span>
-                    </li>
-                @endforeach
-            </ul>
+            <div class="table-container hc-list">
+                {{-- 時限ごとの人数と、顔認証の受付時間 --}}
+                <table>
+                    <caption>
+                        <p>受講者 {{ $students->count() }}人</p>
+                    </caption>
+                    @foreach ($summaries as $period => ['counts' => $counts, 'window' => $window, 'taking' => $taking])
+                        <tr>
+                            <th rowspan="5">
+                                <div>
+                                    <span>{{ $period }}限</span>
+                                    {{-- 時刻は、その時限の受付時間（CheckinWindow。config/school.php の時限の時刻と opens_before から決まる） --}}
+                                    <p>
+                                        <span>顔認証の受付</span>
+                                        <span>出席：{{ $window->presentLabel() }}</span>
+                                        <span>遅刻：{{ $window->lateLabel() }}</span>
+                                    </p>
+                                    @if ($taking !== $students->count())
+                                        <span>（この時限を受ける生徒 {{ $taking }}人）</span>
+                                    @endif
+                                </div>
+                            </th>
+                            <td><div><span>出席</span><span>{{ $counts['present'] }}人</span></div></td>
+                        </tr>
+                        <tr>
+                            <td><div><span>遅刻</span><span>{{ $counts['late'] }}人</span></div></td>
+                        </tr>
+                        <tr>
+                            <td><div><span>公欠</span><span>{{ $counts['excused'] }}人</span></div></td>
+                        </tr>
+                        <tr>
+                            <td><div><span>欠席</span><span>{{ $counts['absent'] }}人</span></div></td>
+                        </tr>
+                        <tr>
+                            <td><div><span>未記録</span><span>{{ $counts['none'] }}人</span></div></td>
+                        </tr>
+                    @endforeach
+                </table>
+            </div>
 
-            <p class="muted">
+            <p class="note">
                 受付が終わっても顔認証をしなかった生徒は欠席になります。公欠と、受付時間の外の出欠は、下の表で変えて「反映」を押してください。
             </p>
 
