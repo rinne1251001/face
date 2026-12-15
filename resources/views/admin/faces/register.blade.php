@@ -20,6 +20,22 @@
             flex-wrap: wrap;
             gap: 6px;
         }
+        .thumbs {
+            border: 1px solid var(--color-main);
+            border-radius: 10px;
+            padding: 20px 30px;
+            margin-top: 5px;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr));
+            gap: 10px;
+        }
+        .thumbs img {
+            display: block;     /* 画像の下にすき間を作らない */
+            width: 100%;
+            aspect-ratio: 1;    /* 正方形にそろえる */
+            object-fit: cover;
+            border-radius: 6px;
+        }
     </style>
 @endpush
 @section('content')

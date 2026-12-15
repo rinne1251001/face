@@ -2,12 +2,43 @@
 @section('title', ($student->exists ? '生徒の編集' : '生徒の追加').'（'.$year->label.'）')
 @push('styles')
 <style>
-/* 読み取り専用の年度では、入力欄をまとめて押せなくする（fieldset の disabled）。欄と欄のあいだは 20px */
 .thumbs {
     border: 1px solid var(--color-main);
     border-radius: 10px;
-    padding: 10px 20px;
+    padding: 20px 30px;
     margin-top: 5px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr));
+    gap: 10px;
+}
+.thumbs figure {
+    position: relative; /* × の位置の基準 */
+    margin: 0;
+}
+.thumbs figure img {
+    display: block;     /* 画像の下にすき間を作らない */
+    width: 100%;
+    aspect-ratio: 1;    /* 正方形にそろえる */
+    object-fit: cover;
+    border-radius: 6px;
+}
+/* 写真の右上の × ボタン */
+.thumbs .photo-delete {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .55);
+    color: #fff;
+    font-size: 16px;
+    line-height: 1;
+}
+.thumbs .photo-delete:hover {
+    background: var(--color-accent);
 }
 hr {
     color: var(--color-main);
@@ -167,8 +198,8 @@ hr {
                             @forelse ($student->faceSamples as $sample)
                                 <figure>
                                     <img src="{{ route('admin.faces.image', $sample) }}" alt="">
-                                    {{-- form属性で外側のフォームと紐付け --}}
-                                    <button type="submit" form="delete-face-{{ $sample->id }}" class="delete" onclick="return confirm('この写真を削除しますか？')"></button>
+                                    {{-- form属性で外側のフォームと紐付け（写真の右上の ×） --}}
+                                    <button type="submit" form="delete-face-{{ $sample->id }}" class="photo-delete" aria-label="この写真を削除" title="削除" onclick="return confirm('この写真を削除しますか？')">×</button>
                                 </figure>
                             @empty
                                 <p>顔写真がまだありません</p>

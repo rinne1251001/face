@@ -18,7 +18,7 @@ export const QUALITY = {
     minEyeBrightness: 0.45, // ⑤ 目の周りの明るさ ÷ 眉間の明るさ の下限 ※判定：小さい→緩い、大きい→厳しい
     stableFrames: 3,        // カメラ映像で、続けて合格しないといけないフレーム数
     // ⑥ なりすまし対策（face-engine.js の checkFace() が使う）。サーバーの config/face.php の min_real・min_live と同じ値にする
-    minReal: 0.5,           // ⑥ 本物の顔らしさ（Human の antispoof。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
+    minReal: 0.45,           // ⑥ 本物の顔らしさ（Human の antispoof。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
     minLive: 0.6,           // ⑥ 生きた顔らしさ（Human の liveness。0〜1）の下限 ※判定：小さい→緩い、大きい→厳しい
 };
 

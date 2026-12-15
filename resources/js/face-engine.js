@@ -330,14 +330,21 @@ function drawDebug(ctx, W, H, check) {
 }
 
 // 顔の周辺を正方形に切り出して JPEG の data URL にする
+//   正方形は映像の中に収める（はみ出すと、その部分が黒く写るため）
 export function cropFace(input, box, size = 224) {
     const [x, y, w, h] = box;
-    const side = Math.max(w, h) * 1.5;
+    const srcW = input.videoWidth || input.naturalWidth || input.width;
+    const srcH = input.videoHeight || input.naturalHeight || input.height;
+
+    // 顔の1.5倍。ただし映像の短い辺より大きくはしない
+    const side = Math.min(Math.max(w, h) * 1.5, srcW, srcH);
+    // 顔を中心にしつつ、映像の外に出ないように左上をずらす
+    const sx = Math.min(Math.max(x + w / 2 - side / 2, 0), srcW - side);
+    const sy = Math.min(Math.max(y + h / 2 - side / 2, 0), srcH - side);
+
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
-    canvas.getContext('2d').drawImage(
-        input, x + w / 2 - side / 2, y + h / 2 - side / 2, side, side, 0, 0, size, size,
-    );
+    canvas.getContext('2d').drawImage(input, sx, sy, side, side, 0, 0, size, size);
     return canvas.toDataURL('image/jpeg', 0.9);
 }
 

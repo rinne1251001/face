@@ -15,7 +15,7 @@ const resetBtn = document.getElementById('resetBtn');
 const thumbs = document.getElementById('thumbs');
 
 const TARGET = 5;      // 撮影枚数
-const MIN_SAVE = 3;    // 登録に必要な最低枚数
+const MIN_SAVE = TARGET;    // 登録に必要な最低枚数
 const INTERVAL = 1000; // 撮影間隔（ミリ秒）
 // 登録時は1人だけ写っていることを条件にし、③④⑤ の基準も厳しくする（face-quality.js の STRICT）
 const ANALYZE_OPTIONS = { requireSingle: true, strict: true };
@@ -54,9 +54,13 @@ async function save() {
     setStatus('送信しています…');
     try {
         const res = await postJson(root.dataset.storeUrl, { model_version: MODEL_VERSION, samples });
-        setStatus(`${res.saved}枚を登録しました（合計 ${res.total} 枚）。`);
+        setStatus(`${res.saved}枚を登録しました（合計 ${res.total} 枚）。生徒の詳細へ移ります…`);
         samples = [];
         thumbs.innerHTML = '';
+        // 登録できたら、生徒の詳細へ移る（完了のメッセージは移った先で出る）
+        if (res.redirect) {
+            location.assign(res.redirect);
+        }
     } catch (e) {
         setStatus('登録に失敗しました：' + e.message);
         saveBtn.disabled = false;

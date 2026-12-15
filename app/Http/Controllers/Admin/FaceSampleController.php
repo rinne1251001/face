@@ -65,6 +65,10 @@ class FaceSampleController extends Controller
         '5-' => ['label' => '5回以上', 'min' => 5, 'max' => null],
     ];
 
+    // 1回の登録で撮る枚数（登録するたびに、それまでの写真を全部消して、この枚数に入れ替える）
+    //   resources/js/face-register.js の TARGET と同じ数にする
+    private const SAMPLES_PER_REGISTRATION = 5;
+
     public function __construct(
         private FaceQuality $quality,
         private FaceImageStore $images, // 顔写真のファイル（暗号化して保存する。推測できないフォルダ名）
@@ -441,14 +445,20 @@ class FaceSampleController extends Controller
 
     // クライアントから送信された複数の顔サンプルデータを保存
     //   写真は JPEG かを確かめて読み直し（EXIF などのメタデータを落とす）、暗号化してから置く（FaceImageStore）
+    //   古い写真の行を消すのと新しい写真の行を作るのは、同じトランザクションでする（途中で失敗したら、古い写真が残る）
+    //   古い写真のファイルは、確定したあとで消す。新しい写真のファイルは、失敗したら消す
+    //   行は1枚ずつ消す・作る（FaceIndexObserver が動いて、照合の版が上がる。まとめて delete() すると動かない）
     public function store(Request $request, Student $student): JsonResponse
     {
         $data = $request->validate([
             'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
-            'samples' => ['required', 'array', 'min:1', 'max:'.config('face.max_samples_per_request')],
+            'samples' => ['required', 'array', 'size:'.self::SAMPLES_PER_REGISTRATION],
             'samples.*.embedding' => ['required', 'array'],
             'samples.*.image' => ['required', 'string', 'max:3000000'],
-        ], ['model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。']);
+        ], [
+            'model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。',
+            'samples.size' => '顔写真は'.self::SAMPLES_PER_REGISTRATION.'枚そろえて登録してください。撮り直してください。',
+        ]);
 
         // すべて検証してから保存する
         $prepared = [];
@@ -459,9 +469,21 @@ class FaceSampleController extends Controller
             ];
         }
 
-        $paths = [];
+        $paths = [];    // 新しく置いた写真のファイル（失敗したら消す）
+        $oldPaths = []; // それまでの写真のファイル（確定したら消す）
         try {
-            DB::transaction(function () use ($prepared, $student, $data, &$paths) {
+            DB::transaction(function () use ($prepared, $student, $data, &$paths, &$oldPaths) {
+                // 同じ生徒の登録が同時に2つ来ても、入れ替えが混ざらないように、生徒の行をロックする
+                Student::query()->whereKey($student->id)->lockForUpdate()->first();
+
+                // それまでの写真を消す（どのモデルの写真も全部）
+                foreach ($student->faceSamples()->get(['id', 'student_id', 'image_path']) as $old) {
+                    if ($old->image_path !== null) {
+                        $oldPaths[] = $old->image_path;
+                    }
+                    $old->delete();
+                }
+
                 foreach ($prepared as $p) {
                     $path = $this->images->put($student->id, $p['jpeg']);
                     $paths[] = $path;
@@ -473,15 +495,23 @@ class FaceSampleController extends Controller
                         'model_version' => $data['model_version'],
                     ]);
                 }
+
+                // 古い写真のファイルは、確定したあとで消す（失敗して巻き戻ったときに、写真だけが消えないように）
+                DB::afterCommit(fn () => $this->images->delete($oldPaths));
             });
         } catch (\Throwable $e) {
-            $this->images->delete($paths); // DB保存に失敗したら画像も消す
+            $this->images->delete($paths); // DB保存に失敗したら、新しく置いた画像を消す（古い写真はそのまま）
             throw $e;
         }
 
+        // 登録が終わったら、生徒の詳細へ移る（送信は JavaScript なので、移る先の URL を返して、画面側で移る）
+        $saved = count($prepared);
+        session()->flash('status', "顔写真を{$saved}枚登録しました。");
+
         return response()->json([
-            'saved' => count($prepared),
-            'total' => $student->faceSamples()->count(),
+            'saved' => $saved,
+            'total' => $saved,
+            'redirect' => route('admin.students.show', $student),
         ]);
     }
 

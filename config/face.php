@@ -16,7 +16,7 @@ return [
 
     // なりすまし対策（Human の antispoof・liveness。0〜1 で、1 に近いほど本物の顔）
     //   ブラウザの face-quality.js の minReal・minLive と同じ値にする。初期値は仮なので、教室で実測して決める
-    'min_real' => (float) env('FACE_MIN_REAL', 0.5),
+    'min_real' => (float) env('FACE_MIN_REAL', 0.45),
     'min_live' => (float) env('FACE_MIN_LIVE', 0.6),
 
     // 顔が似ている生徒どうしの紐づけ（App\Services\Face\FaceLookalikes。face_lookalikes）
