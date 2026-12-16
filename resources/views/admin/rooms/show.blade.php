@@ -5,6 +5,17 @@
     <div class="content-wrapper">
         <div class="page-header">
             <h1>{{ $room->name }}</h1>
+            <div>
+                <a class="btn" href="{{ route('admin.rooms.edit', $room) }}">編集</a>
+
+                    <form action="{{ route('admin.rooms.destroy', $room) }}" method="POST" style="display: inline;">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+                    </form>
+
+                <a class="btn" href="{{ route('admin.rooms.index') }}">← 教室一覧に戻る</a>
+            </div>
         </div>
         <div class="table-container">
             <table border="1">

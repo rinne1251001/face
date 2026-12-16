@@ -7,6 +7,17 @@
 
             <div class="page-header">
                 <h1>入校証（{{ $card->idm }}）</h1>
+                <div>
+                    <a class="btn" href="{{ route('admin.teachers.edit', $teacher) }}">編集</a>
+
+                        <form action="{{ route('admin.teachers.destroy', $teacher) }}" method="POST" style="display: inline;">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+                        </form>
+
+                    <a class="btn" href="{{ route('admin.teachers.index') }}">← 教師一覧に戻る</a>
+                </div>
             </div>
 
             <div class="table-container">

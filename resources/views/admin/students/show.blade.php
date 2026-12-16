@@ -32,6 +32,11 @@
                 <div>
                     {{-- 表示している年度の在籍を編集する --}}
                     <a class="btn" href="{{ route('admin.students.edit', [$student, 'year' => $academicYear?->year]) }}">編集</a>
+                    <form action="{{ route('admin.students.destroy', [$student, 'year' => $academicYear?->year]) }}" method="POST" style="display: inline;">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="btn btn-danger" onclick="return confirm('削除してもよろしいですか？')">削除</button>
+                    </form>
                 </div>
             </div>
             <div class="table-container">

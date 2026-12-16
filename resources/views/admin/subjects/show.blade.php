@@ -6,9 +6,17 @@
             <div class="page-header">
                 <h1>{{ $subject->name }}（{{ $subject->academicYear?->year }}年度）</h1>
                 <div>
-                    <a class="btn" href="{{ route('admin.subjects.index', ['year' => $subject->academicYear?->year]) }}">← 授業一覧に戻る</a>
+                        <a class="btn" href="{{ route('admin.subjects.edit', $subject) }}">編集</a>
+
+                            <form action="{{ route('admin.subjects.destroy', $subject) }}" method="POST" style="display: inline;">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+                            </form>
+
+                        <a class="btn" href="{{ route('admin.subjects.index', ['year' => $subject->academicYear?->year]) }}">← 授業一覧に戻る</a>
+                    </div>
                 </div>
-            </div>
             <div class="table-container">
                 <table>
                     <tr>
