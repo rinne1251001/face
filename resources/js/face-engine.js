@@ -11,6 +11,13 @@ const DEBUG = new URLSearchParams(location.search).has('face-debug');
 const MIN_FACE_PX = 120; // 顔の幅の最小ピクセル数
 const MIN_SCORE = 0.6;   // 検出の信頼度の下限
 const MAX_FACES = 3;     // 同時に検出する顔の数（一番大きい顔を照合対象にする）
+// 後ろに人が写っていても、照合・登録するのは手前の1人（いちばん大きい顔）だけ
+//   ほかの顔の面積が、いちばん大きい顔のこの割合以上なら、どちらが本人か決められないので「1人だけ写してください」にする
+//   （0.6 … 顔の幅でおよそ 0.77 倍。並んで立っている2人は断り、1歩以上うしろの人は気にしない）
+const AMBIGUOUS_AREA = 0.6;
+// 登録のとき：顔写真として切り取る正方形（cropBox()）に、ほかの顔がこの割合以上入っていたら登録しない
+//   （ほかの顔の枠の面積のうち、正方形に入っている割合。枠の角が少しかかるくらいは気にしない）
+const CROP_OVERLAP = 0.1;
 const REQUIRED_MODELS = ['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness'];
 const GPU_BACKENDS = ['webgl', 'humangl', 'webgpu'];
 const COLORS = { ok: '#16a34a', warn: '#f59e0b', ng: '#dc2626', other: '#9ca3af' };
@@ -188,9 +195,10 @@ export function startPreview(video, options = {}) {
 }
 
 // 顔を検出し、一番大きい顔の品質をチェックする。カメラ映像なら枠線も描く
-//   requireSingle … 1人だけ写っていることを条件にする（登録のとき）
-//   strict        … ③④⑤ の基準を厳しくする（登録のとき。face-quality.js の STRICT）
-export async function analyze(input, { requireSingle = false, strict = false } = {}) {
+//   後ろに人が写っていても、いちばん大きい顔だけを調べる（同じくらいの大きさの顔があれば「1人だけ写してください」）
+//   singleInCrop … 顔写真として切り取る範囲に、ほかの人が入っていないことを条件にする（登録のとき）
+//   strict       … ③④⑤ の基準を厳しくする（登録のとき。face-quality.js の STRICT）
+export async function analyze(input, { singleInCrop = false, strict = false } = {}) {
     const { result, frame } = await detect(input);
     const faces = result.face ?? [];
     const area = (f) => f.box[2] * f.box[3];
@@ -201,7 +209,7 @@ export async function analyze(input, { requireSingle = false, strict = false } =
 
     const rules = qualityRules(strict);
     // ⑥ なりすまし対策は、カメラ映像のときだけ調べる（管理画面の照合テストで、画像ファイルを調べるときは調べない）
-    let check = checkFace(result, target, requireSingle, frame, rules, input instanceof HTMLVideoElement);
+    let check = checkFace(result, target, singleInCrop, frame, rules, input instanceof HTMLVideoElement);
     // カメラ映像は、続けて合格したときだけ ok にする（1コマだけの偶然の合格を防ぐ）
     if (input instanceof HTMLVideoElement) check = holdUntilStable(check, rules.stableFrames);
     if (DEBUG && !(overlay && input === overlay.video)) console.log('face-debug', check.reason || '合格', describeQuality(check.quality));
@@ -209,13 +217,26 @@ export async function analyze(input, { requireSingle = false, strict = false } =
     return check;
 }
 
-function checkFace(result, t, requireSingle, frame, rules, checkSpoof) {
+function checkFace(result, t, singleInCrop, frame, rules, checkSpoof) {
     const face = result.face?.[t] ?? null;
     const fail = (reason, short, quality = null) => ({ ok: false, reason, short, face, quality });
 
     if (result.error) return fail('検出エラー：' + result.error, 'エラー');
     if (!face) return fail('顔が見つかりません。', '');
-    if (requireSingle && result.face.length > 1) return fail('カメラに写るのは1人だけにしてください。', '1人だけ写してください');
+
+    // ほかに写っている顔（検出の信頼度が低いもの … 顔ではないかもしれないもの は数えない）
+    const others = result.face.filter((f, i) => i !== t && (f.score ?? 0) >= MIN_SCORE);
+    // いちばん大きい顔と同じくらいの大きさの顔がある → どちらを照合・登録すればいいか分からない
+    if (others.some((f) => boxArea(f.box) >= boxArea(face.box) * AMBIGUOUS_AREA)) {
+        return fail('カメラに写るのは1人だけにしてください。', '1人だけ写してください');
+    }
+    // 登録のとき：顔写真に入る範囲に、ほかの人の顔が入っている
+    if (singleInCrop) {
+        const crop = cropBox(face.box, frame.width, frame.height);
+        if (others.some((f) => overlapRatio(f.box, crop) >= CROP_OVERLAP)) {
+            return fail('カメラに写るのは1人だけにしてください（顔写真に入る範囲に、ほかの人が写っています）。', '1人だけ写してください');
+        }
+    }
     if (face.score < MIN_SCORE) return fail('顔がはっきり写っていません。明るい場所で試してください。', '不鮮明');
     if (face.box[2] < MIN_FACE_PX) return fail('もう少しカメラに近づいてください。', '近づいてください');
 
@@ -237,7 +258,8 @@ function checkFace(result, t, requireSingle, frame, rules, checkSpoof) {
 
     if (!face.embedding?.length) return fail('特徴量を取得できませんでした。', '読み取り失敗', quality);
 
-    return { ok: true, reason: '', short: '認識中', face, embedding: Array.from(face.embedding), spoof, quality };
+    // frame … 調べた1コマ（登録では、この1コマから顔写真を切り取る。調べたあとに人が入ってきても写らないように）
+    return { ok: true, reason: '', short: '認識中', face, embedding: Array.from(face.embedding), spoof, quality, frame };
 }
 
 // 続けて need 回合格するまでは「確認中」にしておく
@@ -329,19 +351,32 @@ function drawDebug(ctx, W, H, check) {
     lines.forEach((line, i) => ctx.fillText(line, 6, top + i * lh));
 }
 
-// 顔の周辺を正方形に切り出して JPEG の data URL にする
-//   正方形は映像の中に収める（はみ出すと、その部分が黒く写るため）
-export function cropFace(input, box, size = 224) {
-    const [x, y, w, h] = box;
-    const srcW = input.videoWidth || input.naturalWidth || input.width;
-    const srcH = input.videoHeight || input.naturalHeight || input.height;
+// 枠 [x, y, 幅, 高さ] の面積
+const boxArea = ([, , w, h]) => w * h;
 
-    // 顔の1.5倍。ただし映像の短い辺より大きくはしない
+// 枠 a のうち、枠 b に入っている部分の割合（0〜1）
+function overlapRatio(a, b) {
+    const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+    const h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+    return w > 0 && h > 0 && boxArea(a) > 0 ? (w * h) / boxArea(a) : 0;
+}
+
+// 顔写真として切り取る正方形 [x, y, 一辺, 一辺]（映像の大きさ srcW × srcH の中の位置）
+//   顔の 1.5 倍。ただし映像の中に収める（はみ出すと、その部分が黒く写るため）
+//   cropFace() と、登録のときの「切り取る範囲にほかの人が入っていないか」（checkFace()）で同じ正方形を使う
+export function cropBox(box, srcW, srcH) {
+    const [x, y, w, h] = box;
     const side = Math.min(Math.max(w, h) * 1.5, srcW, srcH);
-    // 顔を中心にしつつ、映像の外に出ないように左上をずらす
     const sx = Math.min(Math.max(x + w / 2 - side / 2, 0), srcW - side);
     const sy = Math.min(Math.max(y + h / 2 - side / 2, 0), srcH - side);
+    return [sx, sy, side, side];
+}
 
+// 顔の周辺を正方形に切り出して JPEG の data URL にする（切り取る範囲は cropBox()）
+export function cropFace(input, box, size = 224) {
+    const srcW = input.videoWidth || input.naturalWidth || input.width;
+    const srcH = input.videoHeight || input.naturalHeight || input.height;
+    const [sx, sy, side] = cropBox(box, srcW, srcH);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     canvas.getContext('2d').drawImage(input, sx, sy, side, side, 0, 0, size, size);

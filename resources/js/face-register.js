@@ -17,8 +17,25 @@ const thumbs = document.getElementById('thumbs');
 const TARGET = 5;      // 撮影枚数
 const MIN_SAVE = TARGET;    // 登録に必要な最低枚数
 const INTERVAL = 1000; // 撮影間隔（ミリ秒）
-// 登録時は1人だけ写っていることを条件にし、③④⑤ の基準も厳しくする（face-quality.js の STRICT）
-const ANALYZE_OPTIONS = { requireSingle: true, strict: true };
+// 登録時は、顔写真に入る範囲にほかの人が写っていないことを条件にし、③④⑤ の基準も厳しくする（face-quality.js の STRICT）
+//   後ろに人が写っていても、切り取る範囲の外なら登録できる（face-engine.js の analyze() の singleInCrop）
+const ANALYZE_OPTIONS = { singleInCrop: true, strict: true };
+// 1枚目と同じ人とみなす類似度（コサイン類似度）。後ろの人と入れ替わって、別の人の写真が混ざらないようにする
+//   本人と認めるしきい値（config/face.php の threshold。FACE_MATCH_THRESHOLD）と同じにする
+const SAME_PERSON = 0.75;
+
+// 2つの特徴量のコサイン類似度（1 に近いほど同じ顔）
+function cosine(a, b) {
+    let dot = 0;
+    let na = 0;
+    let nb = 0;
+    for (let i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        na += a[i] * a[i];
+        nb += b[i] * b[i];
+    }
+    return na > 0 && nb > 0 ? dot / Math.sqrt(na * nb) : 0;
+}
 
 const setStatus = (text) => { statusEl.textContent = text; };
 let samples = [];
@@ -35,7 +52,14 @@ async function capture() {
             await sleep(200);
             continue;
         }
-        const image = cropFace(video, r.face.box);
+        // 1枚目と別の人の顔なら使わない（後ろの人が前に出てきた、など）
+        if (samples.length > 0 && cosine(samples[0].embedding, r.embedding) < SAME_PERSON) {
+            setStatus('別の人の顔が写りました。登録する本人だけが、カメラの正面に立ってください。');
+            await sleep(200);
+            continue;
+        }
+        // 調べたのと同じ1コマから切り取る（調べたあとに、ほかの人が入ってきても写らないように）
+        const image = cropFace(r.frame, r.face.box);
         samples.push({ embedding: r.embedding, image });
         thumbs.insertAdjacentHTML('beforeend', `<img src="${image}" alt="">`);
         setStatus(`${samples.length} / ${TARGET} 枚撮影しました。少しずつ顔の角度や表情を変えてください。`);

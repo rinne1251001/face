@@ -10,6 +10,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.4",
+        "ext-gd": "*",
         "azuyalabs/yasumi": "^2.12",
         "laravel/framework": "^13.17",
         "laravel/tinker": "^3.0"
