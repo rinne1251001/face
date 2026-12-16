@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $action
  * @property int|null $camera_id
  * @property int|null $teacher_id
+ * @property string|null $login_key 発行したログインの目印（ChallengeIssuer::loginKey()。まだ使われていない値を、ログインごとに数える・失効させる）
  * @property CarbonImmutable $issued_at
  * @property CarbonImmutable $expires_at
  * @property string|null $request_id 使った受付（null ならまだ使っていない）
@@ -28,7 +29,7 @@ class CheckinChallenge extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'issued_at', 'expires_at', 'request_id', 'used_at'];
+    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'login_key', 'issued_at', 'expires_at', 'request_id', 'used_at'];
 
     /** @return array<string, string> */
     protected function casts(): array

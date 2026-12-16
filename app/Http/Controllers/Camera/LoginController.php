@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Camera;
 use App\Http\Controllers\Controller;
 use App\Services\Auth\LoginAttempts;
 use App\Services\CameraUnlock;
+use App\Services\Checkin\ChallengeIssuer;
+use App\Services\Checkin\CheckinTime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -61,12 +63,15 @@ class LoginController extends Controller
     // ログアウトするときも、パスワードを入れる（生徒がログアウトできないように。CameraUnlock を参照）
     // カメラの画面からは JavaScript で送られてくるので、ログイン画面の URL を JSON で返す
     // カメラのログインだけを終わらせる（session()->invalidate() はしない。カメラのセッションは別のクッキー：UseCameraSessionCookie）
-    public function logout(Request $request, CameraUnlock $unlock): RedirectResponse|JsonResponse
+    // このログインで出した使い捨ての値のうち、まだ使われていないものは失効させる（ChallengeIssuer::revokeLogin()）
+    //   （カメラの画面は、ログアウトのあとで端末にためた値を消している。サーバーでも数えないようにして、次のログインで値をもらえるようにする）
+    public function logout(Request $request, CameraUnlock $unlock, ChallengeIssuer $issuer, CheckinTime $checkinTime): RedirectResponse|JsonResponse
     {
         /** @var \App\Models\Camera $camera */
         $camera = $request->user('camera');
         $unlock->check($request, $camera);
 
+        $issuer->revokeLogin(['camera_id' => $camera->id], $request->session(), 'camera', $checkinTime->now());
         $camera->resetCheckinState(); // 受付の状態は、ふだんの受付に戻す
         Auth::guard('camera')->logout();
         $request->session()->regenerate(true); // 前のセッションID の行は消す

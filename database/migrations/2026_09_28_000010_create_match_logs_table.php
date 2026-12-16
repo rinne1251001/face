@@ -58,6 +58,9 @@ return new class extends Migration
             $table->string('action', 20); // turn_left / turn_right / nod（config/school.php の checkin.challenge.actions）
             $table->foreignId('camera_id')->nullable()->constrained('cameras')->cascadeOnDelete();
             $table->foreignId('teacher_id')->nullable()->constrained('teachers')->cascadeOnDelete();
+            // 発行したログインの目印（ChallengeIssuer::loginKey()。セッションに入れた乱数。ログインし直すと変わる）
+            //   まだ使われていない値を、ログインごとに数える・ログアウトのときに失効させる
+            $table->char('login_key', 32)->nullable();
             // NOT NULL の時刻は dateTime にする（MySQL の explicit_defaults_for_timestamp が OFF だと、
             // NOT NULL の timestamp に既定値が自動で付き、2つ目以降は '0000-00-00' になって作れない）
             $table->dateTime('issued_at', 3);
@@ -65,11 +68,11 @@ return new class extends Migration
             $table->uuid('request_id')->nullable(); // 使った受付（null ならまだ使っていない）
             $table->timestamp('used_at', 3)->nullable();
             $table->index('expires_at'); // 期限切れを消すとき
-            // 端末ごとの「まだ使われていない値」を数えるとき（ChallengeIssuer::issue()）
-            //   where camera_id = ? and teacher_id is null and request_id is null and expires_at > ?
-            //   外部キーの索引（camera_id だけ）では、使い終わった値（保持期間の7日分）まで読んでしまう
-            $table->index(['camera_id', 'request_id', 'expires_at'], 'checkin_challenges_camera_unused_index');
-            $table->index(['teacher_id', 'request_id', 'expires_at'], 'checkin_challenges_teacher_unused_index');
+            // ログインごとの「まだ使われていない値」を数える・失効させるとき（ChallengeIssuer::issue()・revokeLogin()）
+            //   where camera_id = ? and teacher_id is null and login_key = ? and request_id is null and expires_at > ?
+            //   外部キーの索引（camera_id だけ）では、使い終わった値（保持期間の7日分）や、ほかのログインの分まで読んでしまう
+            $table->index(['camera_id', 'login_key', 'request_id', 'expires_at'], 'checkin_challenges_camera_unused_index');
+            $table->index(['teacher_id', 'login_key', 'request_id', 'expires_at'], 'checkin_challenges_teacher_unused_index');
         });
 
         // 受付で送られた特徴量（使い回しの検知だけに使う。App\Services\Face\ReplayGuard）

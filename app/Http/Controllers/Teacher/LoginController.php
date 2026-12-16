@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
+use App\Models\Teacher;
 use App\Services\Auth\LoginAttempts;
+use App\Services\Checkin\ChallengeIssuer;
+use App\Services\Checkin\CheckinTime;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -60,8 +63,15 @@ class LoginController extends Controller
     // 教師のログインだけを終わらせる（session()->invalidate() はしない）
     //   同じブラウザで管理者としてログインしていても、そちらは消さない。
     //   セッションID と CSRF トークンは作り直す（ログアウトの前の値を使い回させない）
-    public function logout(Request $request): RedirectResponse
+    //   このログインで受付の画面に出した使い捨ての値のうち、まだ使われていないものは失効させる（ChallengeIssuer::revokeLogin()）
+    //   （ブラウザにためた値は、ログアウトのときに app.js が消している。サーバーでも数えないようにして、次のログインで値をもらえるようにする）
+    public function logout(Request $request, ChallengeIssuer $issuer, CheckinTime $checkinTime): RedirectResponse
     {
+        $teacher = $request->user('teacher');
+        if ($teacher instanceof Teacher) {
+            $issuer->revokeLogin(['teacher_id' => $teacher->id], $request->session(), 'teacher', $checkinTime->now());
+        }
+
         Auth::guard('teacher')->logout();
         $request->session()->regenerate(true); // 前のセッションID の行は消す
         $request->session()->regenerateToken();

@@ -6,13 +6,19 @@ namespace App\Services\Checkin;
 
 use App\Models\CheckinChallenge;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Support\Facades\DB;
 
 /**
  * 受付ごとにサーバーが発行する使い捨ての値（nonce）と、顔認証のときに求める動作（config/school.php の checkin.challenge）
  *   ・端末は回線が切れても受付を続けられるよう、pool_size 個までためておき（batch 個ずつもらう）、顔認証1回につき1つ使う
- *   ・端末ごとに、まだ使われていない値は max_unused 個までしか発行しない（セッションを盗まれても、表をふくらませられないように）
+ *   ・ログインごとに、まだ使われていない値は max_unused 個までしか発行しない（セッションを盗まれても、表をふくらませられないように）
+ *     ログインは、セッションに入れた目印（loginKey()）で見分ける。同じ先生でも、ログインし直せば 0 から数える
+ *     （ログアウトするとブラウザにためた値は消えるが、サーバーでは期限まで「まだ使われていない値」に数えられるため、
+ *       先生ごとに数えると、ログアウトとログインを繰り返すうちに上限に届いて、値をもらえなくなる）
  *     同じ端末の補充が同時に来ても上限を超えないように、端末（カメラ・先生）の行をロックしてから数えて発行する
+ *   ・ログアウトしたら、そのログインに出した、まだ使われていない値を失効させる（revokeLogin()）
+ *     ほかの端末・ほかのログインに出した値はそのまま使える（教室のタブレットの受付を止めない）
  *   ・発行したカメラ（または先生）だけが使える。顔を撮った時刻が、発行から ttl_seconds 秒のうちでなければ断る
  *   ・使ったら request_id を入れる。同じ request_id の再送は通し、別の受付での使い回しは断る
  *   ・求める動作（首を左右に向ける・うなずく）ができたかは、端末（face-checkin.js）が確かめる。
@@ -20,6 +26,10 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class ChallengeIssuer
 {
+    // ログインごとの目印を入れておくセッションの名前（後ろにガード名を付ける。先生と管理者は同じセッションを使うため）
+    //   セッションID は、同じブラウザで管理者としてログインしたときなどにも変わるので使わない（目印はセッションの中身なので、変わっても引き継がれる）
+    private const LOGIN_KEY = 'checkin_challenge_login.';
+
     /** @param  list<string>  $actions */
     public function __construct(
         private bool $enabled,
@@ -28,7 +38,7 @@ final readonly class ChallengeIssuer
         private array $actions,
         private int $captureGraceSeconds, // 発行より何秒前に撮った顔まで受け付けるか（入校証をかざしたあとで、値をもらい足したとき）
         private int $poolSize,            // 端末にためておく数（画面の data-challenge-pool で face-checkin.js に渡す）
-        private int $maxUnused,           // 端末ごとに、まだ使われていない値をいくつまで発行するか
+        private int $maxUnused,           // ログインごとに、まだ使われていない値をいくつまで発行するか
     ) {}
 
     public function enabled(): bool
@@ -43,12 +53,34 @@ final readonly class ChallengeIssuer
     }
 
     /**
+     * このログインの目印（セッションになければ作って入れる）。issue() に渡す
+     *   ログインのたびに作り直す必要はない：ログアウトすると revokeLogin() で消えるので、次のログインで新しく作られる
+     *   ログアウトしないでセッションが切れたときも、新しいセッションには目印がないので、新しく作られる
+     *
+     * @param  string  $guard  'teacher' または 'camera'
+     */
+    public function loginKey(Session $session, string $guard): string
+    {
+        $key = $session->get(self::LOGIN_KEY.$guard);
+        if (is_string($key) && $key !== '') {
+            return $key;
+        }
+
+        $key = bin2hex(random_bytes(16));
+        $session->put(self::LOGIN_KEY.$guard, $key);
+
+        return $key;
+    }
+
+    /**
      * まとめて発行する
+     *   まだ使われていない値は、このログイン（$loginKey）に出した分だけを数える
      *
      * @param  array{camera_id: int}|array{teacher_id: int}  $owner
+     * @param  string  $loginKey  このログインの目印（loginKey()）
      * @return list<array{nonce: string, action: string, expires_at: string}>
      */
-    public function issue(array $owner, CarbonImmutable $now): array
+    public function issue(array $owner, string $loginKey, CarbonImmutable $now): array
     {
         if (! $this->enabled()) {
             return [];
@@ -56,14 +88,15 @@ final readonly class ChallengeIssuer
 
         // 数えてから発行するまでの間に、同じ端末のほかの補充が発行しないように、端末の行をロックする
         //   （ロックするのはその端末の1行だけ。ログインの確認などの読み取りは待たされない）
-        return DB::transaction(function () use ($owner, $now): array {
+        return DB::transaction(function () use ($owner, $loginKey, $now): array {
             $this->lockOwner($owner);
 
-            // まだ使われていない（期限も切れていない）値が多すぎるときは、発行する数を減らす（0 個のこともある）
+            // このログインに出した、まだ使われていない（期限も切れていない）値が多すぎるときは、発行する数を減らす（0 個のこともある）
             //   索引 checkin_challenges_camera_unused_index・checkin_challenges_teacher_unused_index で数える
             $unused = CheckinChallenge::query()
                 ->where('camera_id', $owner['camera_id'] ?? null)
                 ->where('teacher_id', $owner['teacher_id'] ?? null)
+                ->where('login_key', $loginKey)
                 ->whereNull('request_id')
                 ->where('expires_at', '>', $now)
                 ->count();
@@ -80,6 +113,7 @@ final readonly class ChallengeIssuer
                     'action' => $this->actions[random_int(0, count($this->actions) - 1)],
                     'camera_id' => $owner['camera_id'] ?? null,
                     'teacher_id' => $owner['teacher_id'] ?? null,
+                    'login_key' => $loginKey,
                     'issued_at' => $now,
                     'expires_at' => $expiresAt,
                 ];
@@ -92,6 +126,32 @@ final readonly class ChallengeIssuer
                 'expires_at' => $expiresAt->toIso8601ZuluString('millisecond'),
             ], $rows);
         });
+    }
+
+    /**
+     * ログアウトのとき：このログインに出した、まだ使われていない値を失効させて、目印をセッションから消す。失効させた数を返す
+     *   ログアウトの前（ガードの logout() を呼ぶ前）に呼ぶ
+     *   ほかの端末・ほかのログインに出した値はそのまま（教室のタブレットなどの受付は止めない）
+     *   行は消さずに、期限を今にする（あとから記録をたどれるように。期限切れの値は、retention_days 日たったら消える）
+     *   今より前に撮った顔の受付（ログアウトの前に端末にためた受付）は、期限の中なので、もし届いても受け付ける（consume()）
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $owner
+     * @param  string  $guard  'teacher' または 'camera'（loginKey() と同じ）
+     */
+    public function revokeLogin(array $owner, Session $session, string $guard, CarbonImmutable $now): int
+    {
+        $key = $session->pull(self::LOGIN_KEY.$guard);
+        if (! is_string($key) || $key === '') {
+            return 0; // このログインでは、値をもらっていない
+        }
+
+        return CheckinChallenge::query()
+            ->where('camera_id', $owner['camera_id'] ?? null)
+            ->where('teacher_id', $owner['teacher_id'] ?? null)
+            ->where('login_key', $key)
+            ->whereNull('request_id')
+            ->where('expires_at', '>', $now)
+            ->update(['expires_at' => $now]);
     }
 
     /**

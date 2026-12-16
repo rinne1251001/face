@@ -122,7 +122,12 @@ class MatchController extends Controller
     {
         return response()->json([
             'enabled' => $issuer->enabled(),
-            'challenges' => $issuer->issue(['camera_id' => $this->camera($request)->id], $this->checkinTime->now()),
+            // まだ使われていない値は、このログインの分だけを数える（ログアウトとログインを繰り返しても、もらえなくならないように）
+            'challenges' => $issuer->issue(
+                ['camera_id' => $this->camera($request)->id],
+                $issuer->loginKey($request->session(), 'camera'),
+                $this->checkinTime->now(),
+            ),
         ]);
     }
 

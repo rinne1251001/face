@@ -105,7 +105,12 @@ class CheckinController extends Controller
 
         return response()->json([
             'enabled' => $issuer->enabled(),
-            'challenges' => $issuer->issue(['teacher_id' => $teacher->id], $this->checkinTime->now()),
+            // まだ使われていない値は、このログインの分だけを数える（ログアウトとログインを繰り返しても、もらえなくならないように）
+            'challenges' => $issuer->issue(
+                ['teacher_id' => $teacher->id],
+                $issuer->loginKey($request->session(), 'teacher'),
+                $this->checkinTime->now(),
+            ),
         ]);
     }
 
