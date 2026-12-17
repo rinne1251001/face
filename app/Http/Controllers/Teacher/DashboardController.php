@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Enums\AttendanceStatus;
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
@@ -15,6 +16,7 @@ use App\Services\LessonPlaces;
 use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
@@ -24,21 +26,27 @@ use Illuminate\View\View;
 //   授業ごとのクラスは SubjectClassMap（SQL 1本）で求め、受け持ちクラスのカレンダーは、そのクラスに関係する授業だけを読む
 class DashboardController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     // ?date=2026-11-24 で、その日を含む週のカレンダー（省略すると今週）
     public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
 
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $today = today();
 
         $yearId = AcademicYear::currentOrNewest()?->id; // 担当授業・受け持ちクラスは今年度の分だけ出す
 
+        // 今日の授業の「出席 / 受講生」の受講生（授業の年度に在籍している生徒だけ。今日、休学中・退学済みの生徒は数えない）
+        //   attendingOn は Student のローカルスコープ（scopeAttendingOn）。withCount の中の Builder は型がわからないので scopes() で呼ぶ
+        $countStudents = static function (Builder $students) use ($today): void {
+            Subject::enrolledStudentsOnly()($students);
+            $students->scopes(['attendingOn' => [$today]]);
+        };
         $subjects = $classMap->apply($teacher->subjects()
             ->where('subjects.academic_year_id', $yearId)
             ->with(['academicYear', 'schedules'])
-            // 今日の授業の「出席 / 受講生」の受講生（今日、休学中・退学済みの生徒は数えない）
-            ->withCount(['students' => fn ($students) => $students->attendingOn($today)])
+            ->withCount(['students' => $countStudents])
             ->orderBySchedule()
             ->get());
 

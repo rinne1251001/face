@@ -20,6 +20,8 @@ final readonly class LivenessCheck
         $this->minLive = $minLive ?? config()->float('face.min_live', 0.6);
     }
 
+    // #[\NoDiscard] … 戻り値を使わずに呼ぶと、PHP 8.5 が警告を出す（判定の結果を見落とさないように）
+    #[\NoDiscard('なりすまし対策の判定結果を見ないと、判定を飛ばしてしまいます')]
     public function passes(float $real, float $live): bool
     {
         return $real >= $this->minReal && $live >= $this->minLive;

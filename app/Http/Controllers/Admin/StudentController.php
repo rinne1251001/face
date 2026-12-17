@@ -16,11 +16,13 @@ use App\Models\Student;
 use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\Face\FaceImageStore;
+use App\Services\Face\FaceIndexVersion;
 use App\Services\Face\FaceQuality;
 use App\Services\SubjectClassMap;
 use App\Services\LessonPlaces;
 use App\Services\WeekTimetable;
 use App\Support\Like;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,6 +33,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 生徒の一覧・追加・編集・削除（管理者のみ）
 // クラス・出席番号・学年・受講する授業は年度ごとに違うので、どの画面も「どの年度か」を ?year=2026 で受け取る
@@ -51,9 +54,13 @@ class StudentController extends Controller
         'poor' => '要再登録',
     ];
 
+    // 一括登録で、1回の INSERT に入れる行数（1回の SQL が長くなりすぎないように）
+    private const BULK_CHUNK = 500;
+
     public function __construct(
         private FaceQuality $faceQuality,
         private SyncStudentSubjects $syncSubjects, // 受講する授業と、授業ごとの教室（この年度の分だけ入れ替える）
+        private ClockInterface $clock,             // いまの時刻（一覧の「今日」・一括登録の作成日時。テストでは固定した時計を結びつけられる）
     ) {}
 
     // 一覧：選んだ年度に在籍している生徒だけを出す（卒業生は、過去の年度を選ぶと見える）
@@ -83,11 +90,13 @@ class StudentController extends Controller
             $faces = '';
         }
 
+        $today = CarbonImmutable::instance($this->clock->now())->startOfDay(); // このリクエストの「今日」は1回だけ取る（ClockInterface）
+
         $query = Student::query()
             // その年度の在籍（クラス・出席番号）も一緒に読み込む。ビューでは $student->enrollmentFor($year) で使う
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
             // 今日にかかっている休学・退学（状態の列に「休学中」「退学」と出す）
-            ->with(['leaves' => fn ($leave) => $leave->covering(today())])
+            ->with(['leaves' => fn ($leave) => $leave->covering($today)])
             ->withCount('faceSamples')
             // その年度に在籍している生徒だけ
             // 学科・学年・クラスは年度ごとの在籍に記録しているので、その年度の在籍で絞り込む
@@ -208,7 +217,7 @@ class StudentController extends Controller
                 ->with('status', '生徒を登録しました。続けて顔写真を登録してください。');
         }
 
-        return redirect()->route('admin.students.show', ['year' => $year->year])
+        return redirect()->route('admin.students.show', [$student, 'year' => $year->year])
             ->with('status', "{$student->name} さんを登録しました。顔写真は一覧の「顔を登録」から後で登録できます。");
     }
 
@@ -314,7 +323,7 @@ class StudentController extends Controller
 
     // 一斉追加の保存（1人でもエラーがあれば、誰も登録しない）
     // 学科と学年は全員共通。クラスと出席番号は、行ごとに入れても空（未定）のままでもよい
-    public function bulkStore(Request $request): RedirectResponse
+    public function bulkStore(Request $request, FaceIndexVersion $faceVersion): RedirectResponse
     {
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
@@ -398,23 +407,67 @@ class StudentController extends Controller
         });
 
         $data = $validator->validate();
-        $subjectIds = array_map('intval', $data['subject_ids'] ?? []);
+        $subjectIds = array_values(array_unique(array_map('intval', $data['subject_ids'] ?? [])));
         $isActive = $request->boolean('is_active');
+        $now = CarbonImmutable::instance($this->clock->now());
 
-        DB::transaction(function () use ($year, $data, $subjectIds, $isActive) {
-            foreach ($data['students'] as $row) {
-                $student = Student::create(Arr::only($row, ['name', 'furigana', 'student_number']) + [
+        // 1行ずつ create() すると、200人で約600回の SQL を1つのトランザクションの中で流すことになる
+        // （その間、生徒・在籍の表の行をロックし続ける）。まとめて INSERT して、SQL を数回にする
+        //   生徒 → 学籍番号で ID を読み直す → 在籍 → 受講する授業（student_subject） の順に、BULK_CHUNK 行ずつ
+        //   insert() はモデルのイベントを通らないので、モデルがしていたことをここでする
+        //     ・created_at・updated_at（Eloquent が入れていた）
+        //     ・照合の対象から外す生徒の deactivated_at（Student::booted() が入れていた）
+        //     ・照合の索引の版を上げる（FaceIndexObserver::created() がしていた。1回の登録で1回だけ）
+        DB::transaction(function () use ($year, $data, $subjectIds, $isActive, $now, $faceVersion): void {
+            $rows = $data['students'];
+
+            foreach (array_chunk($rows, self::BULK_CHUNK) as $chunk) {
+                Student::query()->insert(array_map(static fn (array $row): array => [
+                    'name' => $row['name'],
+                    'furigana' => $row['furigana'],
+                    'student_number' => $row['student_number'],
                     'is_active' => $isActive,
-                ]);
-                $student->enrollments()->create([
-                    'academic_year_id' => $year->id,
-                    'department_id'    => $data['department_id'], // 学科は在籍（年度ごと）に記録する
-                    'grade'            => $data['grade'],
-                    'school_class_id'  => $row['school_class_id'] ?? null,
-                    'attend_number'    => $row['attend_number'] ?? null,
-                ]);
-                $student->subjects()->sync($subjectIds); // 新しい生徒なので、ほかの年度の授業は付いていない
+                    'deactivated_at' => $isActive ? null : $now,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $chunk));
             }
+
+            // 学籍番号 => 生徒ID（学籍番号は一意。いま入れた行を、このトランザクションの中で読み直す）
+            $ids = [];
+            foreach (array_chunk(array_column($rows, 'student_number'), self::BULK_CHUNK) as $numbers) {
+                $ids += Student::query()->whereIn('student_number', $numbers)->pluck('id', 'student_number')
+                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->all();
+            }
+
+            foreach (array_chunk($rows, self::BULK_CHUNK) as $chunk) {
+                Enrollment::query()->insert(array_map(static fn (array $row): array => [
+                    'student_id' => $ids[$row['student_number']],
+                    'academic_year_id' => $year->id,
+                    'department_id' => $data['department_id'], // 学科は在籍（年度ごと）に記録する
+                    'grade' => $data['grade'],
+                    'school_class_id' => $row['school_class_id'] ?? null,
+                    'attend_number' => $row['attend_number'] ?? null,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $chunk));
+            }
+
+            // 受講する授業（新しい生徒なので、ほかの年度の授業は付いていない。全員に同じ授業）
+            if ($subjectIds !== []) {
+                $pairs = [];
+                foreach ($ids as $studentId) {
+                    foreach ($subjectIds as $subjectId) {
+                        $pairs[] = ['student_id' => $studentId, 'subject_id' => $subjectId];
+                    }
+                }
+                foreach (array_chunk($pairs, self::BULK_CHUNK) as $chunk) {
+                    DB::table('student_subject')->insert($chunk);
+                }
+            }
+
+            $faceVersion->bump();
         });
 
         $count = count($data['students']);
@@ -469,7 +522,15 @@ class StudentController extends Controller
                 .'の記録があるため、削除できません。照合から外すだけなら「照合の対象にする」のチェックを外してください。');
         }
 
-        // 生徒を消してから（顔データ・在籍・受講授業・出席記録は外部キー制約で一緒に削除される）、
+        // 出席記録がある生徒は削除しない（授業の削除と同じ。出席記録は監査のために残す）
+        //   データベースでも attendances.student_id を restrictOnDelete にしてあるので、ここを通らない削除も断られる
+        //   間違えて登録した生徒（まだ一度も出席を取っていない生徒）だけを削除できる
+        if ($student->attendances()->exists()) {
+            return back()->with('error', "{$student->name} さんには出席記録があるため、削除できません。"
+                .'照合から外すだけなら「照合の対象にする」のチェックを外してください。');
+        }
+
+        // 生徒を消してから（顔データ・在籍・受講授業は外部キー制約で一緒に削除される）、
         // 確定したあとで顔写真のファイルとフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
         // （照合の索引（FaceIndex）は、Student の observer が版を上げる）
         // 写真は、行に入っているパスで消す（生体データ用の鍵（FACE_DATA_KEY）を変えて、フォルダ名の求め方が変わっていても消せるように。FaceImageStore）

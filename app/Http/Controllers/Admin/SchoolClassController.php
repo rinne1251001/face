@@ -141,7 +141,7 @@ class SchoolClassController extends Controller
             return $schoolClass;
         });
 
-        return redirect()->route('admin.classes.show', ['year' => $year->year])
+        return redirect()->route('admin.classes.show', [$schoolClass, 'year' => $year->year])
             ->with('status', "「{$schoolClass->name}」を追加しました。");
     }
 
@@ -237,7 +237,7 @@ class SchoolClassController extends Controller
             $schoolClass->teachers()->sync($teacherIds);
         });
 
-        return redirect()->route('admin.classes.show', ['year' => $year->year])->with('status', '保存しました。');
+        return redirect()->route('admin.classes.show', [$schoolClass, 'year' => $year->year])->with('status', '保存しました。');
     }
 
     public function destroy(SchoolClass $schoolClass): RedirectResponse

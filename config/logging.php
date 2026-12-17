@@ -73,6 +73,16 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // 受付の監査ログ（App\Services\Checkin\CheckinAudit）。使い捨ての値で断った受付などを、ふつうのログとは別のファイルに残す
+        //   偽の値を送り続けられていないかを、あとから調べられるように（照合ログ match_logs には残らない受付）
+        'checkin' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/checkin.log'),
+            'level' => 'info',
+            'max_files' => env('LOG_CHECKIN_DAYS', 90),
+            'replace_placeholders' => true,
+        ],
+
         'monthly' => [
             'driver' => 'monthly',
             'path' => storage_path('logs/laravel.log'),

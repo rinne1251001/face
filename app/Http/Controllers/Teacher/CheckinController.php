@@ -9,15 +9,14 @@ use App\Actions\Checkin\MatchFace;
 use App\Actions\Checkin\RecordAttendance;
 use App\Actions\Checkin\ResolveCardTouch;
 use App\Enums\AttendanceMethod;
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Teacher\TeacherCardRequest;
 use App\Http\Requests\Teacher\TeacherCheckinRequest;
 use App\Http\Resources\CheckinResource;
 use App\Models\Student;
 use App\Models\StudentCard;
-use App\Models\StudentLeave;
 use App\Models\Subject;
-use App\Models\Teacher;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
@@ -29,6 +28,7 @@ use App\Services\Checkin\SubjectLessonCache;
 use App\Services\CheckinWindow;
 use App\Services\Face\FaceIndex;
 use App\Services\Face\FaceLookalikes;
+use App\Services\LessonRoster;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -51,13 +51,18 @@ use Throwable;
 // なりすまし対策・使い捨ての値・照合・照合ログは、カメラの受付と共通の MatchFace（App\Actions\Checkin）
 //   照合の相手は、この授業の受講者と、そのそっくりさん（FaceLookalikes）だけ。全校では探さない
 // 今日の時限とクラスは SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まない）
+// この生徒がこの時限にこの授業を受けるか（受講者・休学中か・クラスの授業変更）と、受講者の一覧・人数は LessonRoster で決める
+//   （出席一覧の表・教室のカメラの受付と同じ判定。受講生とクラスもキャッシュから読む）
 // request_id は必須（ReadsCheckinMeta）。記録した出席・タッチの記録には、受付をした先生（recorded_by_teacher_id）も残す（監査のため）
 class CheckinController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師。ルートの auth:teacher で確かめ済み）
+
     public function __construct(
         private readonly CheckinTime $checkinTime,
         private readonly SubjectLessonCache $subjectLessons,
         private readonly FaceLookalikes $lookalikes, // 顔が似ている生徒どうしの紐づけ（照合の候補に足す）
+        private readonly LessonRoster $roster,       // この時限にこの授業を受ける生徒（受講の判定）
     ) {}
 
     // 受付の画面（カメラと、入校証リーダー）
@@ -67,9 +72,7 @@ class CheckinController extends Controller
         $now = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る（受付の記録と同じ時計：CheckinTime）
         $today = $now->startOfDay();
         $period = $subject->periodOrFirst($request->query('period'), $today); // ?period=数字 で何限の受付かを指定
-        // この時限にこの授業を受けるクラス（クラスごとの授業変更を反映。今日この授業がなければ空）
         $periodsToday = $this->subjectLessons->periodsOn($subject, $today);
-        $classIds = $periodsToday !== [] ? $this->subjectLessons->classIdsOn($subject, $today, $period) : [];
 
         return view('teacher.subjects.checkin', [
             'subject' => $subject,
@@ -79,15 +82,12 @@ class CheckinController extends Controller
             'periods' => $subject->periodsFor($today), // 切り替えられる時限
             'wrongDay' => $periodsToday === [], // 今日はこの授業がない（祝日・休校・曜日違い）
             'dayNote' => $calendar->dayNote($today),            // 例：祝日（文化の日）
-            // 受講者の人数（クラスの授業変更で、この時限に受けないクラスの生徒と、休学中・退学済みの生徒は数えない。クラスが未定の生徒は数える）
-            'studentCount' => $classIds !== []
-                ? $subject->students()
-                    ->whereHas('enrollments', fn ($e) => $e
-                        ->where('academic_year_id', $subject->academic_year_id)
-                        ->where(fn ($e) => $e->whereIn('school_class_id', $classIds)->orWhereNull('school_class_id')))
-                    ->attendingOn($today)
-                    ->count()
-                : $subject->students()->attendingOn($today)->count(),
+            // 受講者の人数（LessonRoster。受付で受け付ける生徒と同じ数え方）
+            //   この時限に授業があれば、この時限を受ける生徒（クラスの授業変更で受けないクラスの生徒と、休学中・退学済みの生徒は数えない）
+            //   今日この時限に授業がなければ（祝日・休校・曜日違い）、その日に通っている受講生全員
+            'studentCount' => count(in_array($period, $periodsToday, true)
+                ? $this->roster->takersOn($subject, $today, $period)
+                : $this->roster->studentsOn($subject, $today)),
             'recordedCount' => $this->recordedCount($subject, $period, $today),
             'challengePool' => $issuer->poolSize(), // 使い捨ての値を、端末に何個までためておくか
             // サーバーの現在時刻（UNIX時刻のミリ秒）。端末が自分の時計とのずれを知るために使う（教室のカメラの lessons() の server_time_ms と同じ）
@@ -99,8 +99,7 @@ class CheckinController extends Controller
     // 画面を開いたときに呼ばれるので、返事を返したあとで照合の準備もする（prepareFaces()。画面は待たない）
     public function challenges(Request $request, Subject $subject, ChallengeIssuer $issuer, FaceIndex $faceIndex): JsonResponse
     {
-        /** @var Teacher $teacher ルートの auth:teacher と ->can() で確かめ済み */
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request); // ルートの auth:teacher と ->can() で確かめ済み
         defer(fn () => $this->prepareFaces($subject, $faceIndex));
 
         return response()->json([
@@ -120,8 +119,7 @@ class CheckinController extends Controller
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
 
-        /** @var Teacher $teacher ルートの auth:teacher と ->can() で確かめ済み */
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request); // ルートの auth:teacher と ->can() で確かめ済み
         $source = ['teacher_id' => $teacher->id]; // 記録した端末（出席・タッチの記録に残す）
 
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
@@ -170,8 +168,7 @@ class CheckinController extends Controller
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
 
-        /** @var Teacher $teacher ルートの auth:teacher と ->can() で確かめ済み */
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request); // ルートの auth:teacher と ->can() で確かめ済み
         $source = ['teacher_id' => $teacher->id]; // だれの受付か（照合ログ・出席の記録に残す）
 
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
@@ -247,14 +244,11 @@ class CheckinController extends Controller
     }
 
     // この授業の受講者（照合の候補は、これにそっくりさんを足したもの）。その日に休学中・退学済みの生徒は入れない
+    //   LessonRoster のキャッシュから読む（受付のたびに受講生の SQL を出さない）
     /** @return list<int> */
     private function rosterIds(Subject $subject, CarbonImmutable $at): array
     {
-        return array_values($subject->students()
-            ->attendingOn($at)
-            ->pluck('students.id')
-            ->map(static fn (mixed $id): int => (int) $id)
-            ->all());
+        return array_keys($this->roster->studentsOn($subject, $at));
     }
 
     // 照合の準備（challenges() の返事を返したあと）
@@ -333,28 +327,13 @@ class CheckinController extends Controller
     //     （入校証＋顔認証で顔が一致しないときは、MatchFace が mismatch を返すので、ここには来ない）
     private function notEnrolled(Subject $subject, Student $student, int $period, OccurredAt $occurred): ?CheckinReply
     {
+        // 受講者でない・その日に休学中か退学済み・クラスの授業変更でこの時限を受けないクラス（LessonRoster::takes()）
+        if ($this->roster->takes($student, $subject, $occurred->at->startOfDay(), $period)) {
+            return null;
+        }
+
         $hint = 'この時限のこの授業の受講者ではありません';
-        $reply = CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint]);
 
-        // この授業の受講者ではない
-        if (! $subject->students()->whereKey($student->id)->exists()) {
-            return $reply;
-        }
-
-        // その日に休学中・退学済み（受講者でないときと同じ返事にする）
-        if (StudentLeave::isAway($student->id, $occurred->at)) {
-            return $reply;
-        }
-
-        // 受講者だが、クラスの授業変更で、この時限はこの授業を受けないクラスの生徒
-        // （生徒のクラスは、この授業の年度の在籍で決まる。クラスが未定の生徒は止めない）
-        $date = $occurred->at->startOfDay();
-        $classIds = $this->subjectLessons->classIdsOn($subject, $date, $period);
-        $classId = $student->enrollmentFor($subject->academicYear)?->school_class_id;
-        if ($this->subjectLessons->periodsOn($subject, $date) !== [] && $classIds !== [] && $classId !== null && ! in_array($classId, $classIds, true)) {
-            return $reply;
-        }
-
-        return null;
+        return CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint]);
     }
 }

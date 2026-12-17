@@ -104,9 +104,9 @@ class ClassroomController extends Controller
     // 新規作成保存処理
     public function store(Request $request): RedirectResponse
     {
-        Classroom::create($this->validated($request));
+        $room = Classroom::create($this->validated($request));
 
-        return redirect()->route('admin.rooms.show')->with('status', '教室を追加しました。');
+        return redirect()->route('admin.rooms.show', $room)->with('status', '教室を追加しました。');
     }
     // 詳細画面
     // 教室の詳細と、この教室で行う授業の1週間のカレンダー（?date= でその日の週）
@@ -142,7 +142,7 @@ class ClassroomController extends Controller
     {
         $room->update($this->validated($request, $room));
 
-        return redirect()->route('admin.rooms.show')->with('status', '保存しました。');
+        return redirect()->route('admin.rooms.show', $room)->with('status', '保存しました。');
     }
 
     // 削除処理

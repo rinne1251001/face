@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Teacher;
 
-use App\Http\Controllers\Concerns\FiltersSubjects;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Models\Classroom;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\SubjectScheduleRoom;
-use App\Models\Teacher;
+use App\Queries\Concerns\FiltersSubjects;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
@@ -26,6 +26,7 @@ use Illuminate\View\View;
 // 担当授業
 class SubjectController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     use FiltersSubjects; // 期間・時限・受講生徒数での絞り込み（管理者の授業一覧と共通）
     use SortsList; // applySort()
     use UsesAcademicYear; // findYear()
@@ -35,8 +36,7 @@ class SubjectController extends Controller
     //   教室は、授業の曜日ごとに登録した教室（同じ授業でも、曜日やクラスで教室が違うことがある）
     public function index(Request $request): Response
     {
-        /** @var Teacher $teacher */
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $year = $this->findYear($request); // 年度が1つもなければ null（授業も0件）
 
         // この教師が担当している、この年度の授業（絞り込みの選択肢と、一覧の元）
@@ -67,7 +67,7 @@ class SubjectController extends Controller
 
         $query = $mine()
             ->with(['schedules.rooms.classroom', 'schoolClasses' => fn ($c) => $c->orderBy('name')])
-            ->withCount('students') // 受講生徒数（$subject->students_count で使える。並び替えにも使う）
+            ->withCount(['students' => Subject::enrolledStudentsOnly()]) // 受講生徒数（授業の年度に在籍している生徒だけ。並び替えにも使う）
             // キーワード：授業名・クラス名
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
                 ->whereRaw(Like::sql('subjects.name'), [Like::contains($q)])
@@ -127,8 +127,13 @@ class SubjectController extends Controller
         // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
         $now = $stats->now(); // このリクエストの「今」は1回だけ取る
         $today = $now->startOfDay();
-        // students.enrollments.schoolClass … 生徒のクラス、academicYear … 期間を調べるため
-        $subject->load(['academicYear', 'schedules', 'students.enrollments.schoolClass']);
+        // students … 受講生（授業の年度に在籍している生徒だけ。受付・出席一覧と同じ）。enrollments.schoolClass … 生徒のクラス
+        // academicYear … 期間を調べるため
+        $subject->load([
+            'academicYear',
+            'schedules',
+            'students' => fn ($students) => $students->enrolledIn($subject->academic_year_id)->with('enrollments.schoolClass'),
+        ]);
         $year = $subject->academicYear;
 
         // クラスごとの受講生徒数（この授業の年度の在籍で数える）。例：['1T1' => 16, '1T2' => 3, '未定' => 1]

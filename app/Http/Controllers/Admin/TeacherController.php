@@ -155,7 +155,7 @@ class TeacherController extends Controller
             return $teacher;
         });
 
-        return redirect()->route('admin.teachers.show', ['year' => $year?->year])->with('status', "{$teacher->name} 先生を登録しました。");
+        return redirect()->route('admin.teachers.show', [$teacher, 'year' => $year?->year])->with('status', "{$teacher->name} 先生を登録しました。");
     }
 
     // 教師の詳細と、担当授業の1週間のカレンダー（教師のホームの「担当授業」と同じ。?date= でその日の週）
@@ -201,7 +201,7 @@ class TeacherController extends Controller
             $this->syncAssignments($teacher, $year, $classIds, $subjectIds);
         });
 
-        return redirect()->route('admin.teachers.show', ['year' => $year?->year])->with('status', '保存しました。');
+        return redirect()->route('admin.teachers.show', [$teacher, 'year' => $year?->year])->with('status', '保存しました。');
     }
 
     public function destroy(Teacher $teacher): RedirectResponse

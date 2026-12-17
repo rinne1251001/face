@@ -80,6 +80,7 @@ class CameraCheckinRequest extends FormRequest
             requestId: $this->requestId(),
             challengeNonce: $this->challengeNonce(),
             challengeAction: $this->challengeAction(),
+            ip: $this->ip(),
         );
     }
 }

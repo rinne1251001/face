@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Teacher;
 
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Models\Teacher;
 use Illuminate\Auth\SessionGuard;
@@ -15,6 +16,7 @@ use Illuminate\View\View;
 // 教師の設定
 class SettingController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     // 設定一覧画面
     public function index(): View
     {
@@ -42,8 +44,7 @@ class SettingController extends Controller
             'password' => '新しいパスワード',
         ]);
 
-        /** @var Teacher $teacher */
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         /** @var SessionGuard $guard */
         $guard = Auth::guard('teacher');
         // この端末で「ログイン状態を保持」を使っているか（使っていれば、新しいトークンでクッキーを出し直す）

@@ -234,6 +234,7 @@ class AttendanceStats
 
     /**
      * 受講生と、この授業の年度のクラス（クラスが未定なら null）。SQL 1本で求める
+     *   授業の年度に在籍している受講生だけ（出席一覧の表・受付と同じ。LessonRoster）
      *
      * @return array<int, int|null> 生徒ID => クラスID
      */
@@ -241,7 +242,7 @@ class AttendanceStats
     {
         $classOf = [];
         DB::table('student_subject')
-            ->leftJoin('enrollments', static fn (JoinClause $join): JoinClause => $join
+            ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
                 ->on('enrollments.student_id', '=', 'student_subject.student_id')
                 ->where('enrollments.academic_year_id', '=', $subject->academic_year_id))
             ->where('student_subject.subject_id', $subject->id)
@@ -259,6 +260,7 @@ class AttendanceStats
     //   ・その日に予定の授業がない（手動で記録しただけの）コマは、受講生全員
     //   ・クラス未定の生徒は、どのコマでも受けるものとする
     //   ・その日に休学中・退学済みの生徒は除く
+    //   クラスの条件は、出席一覧の表・受付と同じ LessonRoster::classTakes()（授業の年度に在籍していない生徒は、$classOf に入っていない）
     /**
      * @param  array<int, int|null>  $classOf  生徒ID => クラスID（studentClasses()）
      * @param  array<int, list<array{0: string, 1: string|null}>>  $away  生徒ID => 休学・退学の期間（StudentLeave::periodsFor()）
@@ -274,7 +276,7 @@ class AttendanceStats
             if (isset($away[$studentId]) && StudentLeave::covers($away[$studentId], $day)) {
                 continue;
             }
-            if ($classIds === [] || $classId === null || in_array($classId, $classIds, true)) {
+            if (LessonRoster::classTakes($classId, $classIds)) {
                 $ids[] = $studentId;
             }
         }

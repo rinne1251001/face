@@ -77,6 +77,14 @@ class Student extends Model
         return $this->hasMany(StudentLeave::class);
     }
 
+    // その年度に在籍している生徒だけに絞る（使い方：$subject->students()->enrolledIn($subject->academic_year_id)）
+    //   授業の受講生として扱う（受付・出席一覧・人数・分析に出す）のは、授業の年度に在籍している生徒だけ（LessonRoster と同じ）
+    /** @param  Builder<Student>  $query */
+    public function scopeEnrolledIn(Builder $query, int $academicYearId): void
+    {
+        $query->whereHas('enrollments', fn (Builder $enrollment) => $enrollment->where('academic_year_id', $academicYearId));
+    }
+
     // その日に、休学中でも退学済みでもない生徒だけに絞る（使い方：$subject->students()->attendingOn($date)）
     /** @param  Builder<Student>  $query */
     public function scopeAttendingOn(Builder $query, CarbonInterface $date): void

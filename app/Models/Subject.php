@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Observers\TimetableObserver;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -49,10 +50,32 @@ class Subject extends Model
         return $this->belongsTo(AcademicYear::class);
     }
 
+    // 受講生（student_subject の行すべて）
+    //   受付・出席一覧・人数・分析で「受講生」として扱うのは、このうち授業の年度に在籍している生徒だけ
+    //     1つの授業の生徒を読むとき … $subject->students()->enrolledIn($subject->academic_year_id)（Student::scopeEnrolledIn()）
+    //     授業の一覧で数えるとき   … withCount(['students' => Subject::enrolledStudentsOnly()])
+    //     受付・出席一覧の判定      … LessonRoster
     /** @return BelongsToMany<Student, $this> */
     public function students(): BelongsToMany
     {
         return $this->belongsToMany(Student::class);
+    }
+
+    /**
+     * 授業のクエリで受講生を数える・絞るときの条件：授業の年度に在籍している生徒だけ
+     *   使い方：Subject::query()->withCount(['students' => Subject::enrolledStudentsOnly()])
+     *           $query->whereHas('students', Subject::enrolledStudentsOnly(), '>=', 21)
+     *   外側のクエリの subjects.academic_year_id と比べるので、subjects から始めたクエリの中だけで使う
+     *   （1つの授業の生徒を読むときは、$subject->students()->enrolledIn($subject->academic_year_id)）
+     *
+     * @return Closure(Builder<Student>): void
+     */
+    public static function enrolledStudentsOnly(): Closure
+    {
+        return static function (Builder $students): void {
+            $students->whereHas('enrollments', static fn (Builder $enrollment) => $enrollment
+                ->whereColumn('enrollments.academic_year_id', 'subjects.academic_year_id'));
+        };
     }
 
     // 授業の画面で選んだクラス（0個以上）。選んだクラスの生徒は、保存のときに students() にも入る

@@ -13,10 +13,12 @@ use App\Models\MatchLog;
 use App\Services\Auth\LoginAttempts;
 use App\Services\CameraUnlock;
 use App\Services\Checkin\ChallengeIssuer;
+use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\ClassroomLessonCache;
 use App\Services\Checkin\SubjectLessonCache;
 use App\Services\ClassroomLessons;
+use App\Services\LessonRoster;
 use App\Services\Face\EmbeddingShape;
 use App\Services\Face\FaceDataEncrypter;
 use App\Services\Face\FaceImageStore;
@@ -38,6 +40,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
@@ -169,6 +172,11 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        // 受付の監査ログ（使い捨ての値で断った受付など。config/school.php の checkin.audit_log_channel）
+        $this->app->bind(CheckinAudit::class, fn (): CheckinAudit => new CheckinAudit(
+            Log::channel(config()->string('school.checkin.audit_log_channel', 'checkin')),
+        ));
+
         // 教室のカメラの受付：これより遅れて届いた受付は「端末にためておいた受付」（一時停止中でも断らない）
         $this->app->when(CameraMatchController::class)
             ->needs('$queuedAfterSeconds')
@@ -197,6 +205,15 @@ class AppServiceProvider extends ServiceProvider
             $app->make(TimetableVersion::class),
             $app->make(SubjectClassMap::class),
             config()->integer('school.cache.subject_lessons_ttl_seconds', 60),
+        ));
+
+        // 授業ごとの「その日の受講生とクラス」と、受講の判定（有効期限は config/school.php の cache.roster_ttl_seconds）
+        //   出席一覧の表・先生の受付・教室のカメラの受付（ClassroomAttendees）が、同じ判定を使う
+        $this->app->bind(LessonRoster::class, fn (Application $app): LessonRoster => new LessonRoster(
+            $app->make(LockedCache::class),
+            $app->make(TimetableVersion::class),
+            $app->make(SubjectLessonCache::class),
+            config()->integer('school.cache.roster_ttl_seconds', 60),
         ));
 
         // 保持期間を過ぎた記録を消す（config/school.php の retention）

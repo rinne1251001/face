@@ -171,17 +171,20 @@ final readonly class ChallengeIssuer
     }
 
     /**
-     * 使う（確かめて、この受付の request_id を入れる）。問題なければ null、だめならその理由
+     * 使う（確かめて、この受付の request_id を入れる）
+     *   結果は ChallengeCheck（passed() が false なら、failure に理由）。成功も値で返すので、戻り値を見ないと先へ進めない
+     *   #[\NoDiscard] … 戻り値を使わずに呼ぶと、PHP 8.5 が警告を出す（確認の結果を見落とさないように）
      *
      * @param  array{camera_id: int}|array{teacher_id: int}  $owner
      */
-    public function consume(?string $nonce, ?string $action, string $requestId, array $owner, OccurredAt $occurred): ?ChallengeFailure
+    #[\NoDiscard('使い捨ての値の確認結果（passed()）を見ないと、確認を飛ばしてしまいます')]
+    public function consume(?string $nonce, ?string $action, string $requestId, array $owner, OccurredAt $occurred): ChallengeCheck
     {
         if (! $this->enabled()) {
-            return null;
+            return ChallengeCheck::ok();
         }
         if ($nonce === null || $action === null) {
-            return ChallengeFailure::Missing;
+            return ChallengeCheck::failed(ChallengeFailure::Missing);
         }
 
         $challenge = CheckinChallenge::query()
@@ -190,10 +193,10 @@ final readonly class ChallengeIssuer
             ->when(isset($owner['teacher_id']), fn ($q) => $q->where('teacher_id', $owner['teacher_id'] ?? 0))
             ->first();
         if ($challenge === null) {
-            return ChallengeFailure::Unknown;
+            return ChallengeCheck::failed(ChallengeFailure::Unknown);
         }
         if (! hash_equals($challenge->action, $action)) {
-            return ChallengeFailure::WrongAction;
+            return ChallengeCheck::failed(ChallengeFailure::WrongAction);
         }
 
         // 顔を撮った時刻（端末の時刻。送られてこなければ届いた時刻）が、発行から期限までの間か
@@ -201,7 +204,7 @@ final readonly class ChallengeIssuer
         //   発行より captureGraceSeconds 秒前までは受け付ける
         $capturedAt = $occurred->clientCapturedAt ?? $occurred->receivedAt;
         if ($capturedAt->lt($challenge->issued_at->subSeconds($this->captureGraceSeconds)) || $capturedAt->gt($challenge->expires_at)) {
-            return ChallengeFailure::Expired;
+            return ChallengeCheck::failed(ChallengeFailure::Expired);
         }
 
         // まだ使われていなければ、この受付で使う（同時に2つの受付が使おうとしても、入れられるのは片方だけ）
@@ -210,12 +213,12 @@ final readonly class ChallengeIssuer
             ->whereNull('request_id')
             ->update(['request_id' => $requestId, 'used_at' => $occurred->receivedAt]);
         if ($claimed === 1) {
-            return null;
+            return ChallengeCheck::ok();
         }
 
         // 使われていた：同じ受付の再送なら通す
         $usedBy = CheckinChallenge::query()->whereKey($challenge->id)->value('request_id');
 
-        return $usedBy === $requestId ? null : ChallengeFailure::Used;
+        return $usedBy === $requestId ? ChallengeCheck::ok() : ChallengeCheck::failed(ChallengeFailure::Used);
     }
 }

@@ -17,6 +17,7 @@ final readonly class FaceSubmission
      * @param  string  $requestId  再送を見分けるキー（UUID）
      * @param  string|null  $challengeNonce  サーバーが発行した使い捨ての値（ChallengeIssuer）
      * @param  string|null  $challengeAction  端末が終えたと言う動作（turn_left など）
+     * @param  string|null  $ip  接続元の IP（受付の監査ログに残す。CheckinAudit）
      */
     public function __construct(
         public array $embedding,
@@ -26,5 +27,6 @@ final readonly class FaceSubmission
         public string $requestId,
         public ?string $challengeNonce = null,
         public ?string $challengeAction = null,
+        public ?string $ip = null,
     ) {}
 }

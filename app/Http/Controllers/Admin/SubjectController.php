@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\Roster\SyncSubjectStudents;
-use App\Http\Controllers\Concerns\FiltersSubjects;
+use App\Actions\Subjects\SubjectInput;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -17,7 +17,7 @@ use App\Models\Student;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\Teacher;
-use App\Support\Like;
+use App\Queries\SubjectSearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -29,9 +29,9 @@ use Illuminate\View\View;
 // 授業は年度ごとに別のもの。一覧と追加は ?year=2026 の年度（なければ今年度）、編集はその授業の年度で行う
 // 過去の年度は読み取り専用（年度の画面で「編集を許可」したときだけ変更できる）
 // 受けるクラス・受講生・受講生ごとの教室の保存は SyncSubjectStudents（App\Actions\Roster）
+// 一覧の検索・絞り込みは SubjectSearch（App\Queries）。送られてきた値は SubjectInput（App\Actions\Subjects）にそろえる
 class SubjectController extends Controller
 {
-    use FiltersSubjects; // 期間・時限・受講生徒数での絞り込み（STUDENT_RANGES・termOptions() など。教師の担当授業一覧と共通）
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
 
@@ -45,56 +45,16 @@ class SubjectController extends Controller
         }
         $year = $this->yearOrFail($request);
 
-        // 検索の文字（空のときや、URL をいじって文字以外が送られてきたときは絞り込まない）
-        // 空白（全角の空白も）で区切って、キーワードごとに分ける（例：「数学 山田」→ 両方に当てはまる授業だけ）
-        $input = $request->query('q');
-        $q = is_string($input) ? trim($input) : '';
-        $keywords = preg_split('/[\s　]+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-
-        // 期間：この年度の授業にある期間（選択肢のキー）だけ受け付ける。それ以外は「すべて」
-        $terms = $this->termOptions($year->subjects());
-        $term = $this->termChoice($request, $terms);
-        // 時限・学年：範囲の外や数字以外は 0（すべて）
-        $maxPeriod = Subject::maxPeriod();
-        $period = $this->periodChoice($request);
-        $maxGrade = Department::maxYears();
-        $grade = $request->integer('grade');
-        if ($grade < 1 || $grade > $maxGrade) {
-            $grade = 0;
-        }
-        // クラス：'none' ならクラスを選んでいない授業だけ。数字ならそのクラスの授業。どちらでもなければ 0（すべて）
-        $classId = $request->query('class_id') === 'none' ? 'none' : $request->integer('class_id');
-        // 受講生徒数：STUDENT_RANGES のキーだけ受け付ける。それ以外は「すべて」
-        $students = $this->studentsChoice($request);
-
-        $query = Subject::query()
+        // 検索・期間・時限・学年・クラス・受講生徒数での絞り込み（おかしな値は「すべて」にそろえる。SubjectSearch）
+        $search = new SubjectSearch($request, $year);
+        $query = $search->apply(Subject::query()
             ->where('subjects.academic_year_id', $year->id) // 選んでいる年度の授業だけ
             ->with([
                 'schedules',
                 'teachers' => fn ($q) => $q->orderBy('name'),
                 'schoolClasses' => fn ($q) => $q->orderBy('name'),
             ])
-            ->withCount('students') // 受講生徒数（$subject->students_count で使える。並び替えにも使う）
-            ->when($term !== '', fn ($w) => $this->whereTerm($w, $term))
-            // その時限を含む曜日がある授業（例：3限 → 「水曜 3〜5限」の授業も入る）
-            ->when($period > 0, fn ($w) => $this->wherePeriod($w, $period))
-            ->when($grade > 0, fn ($w) => $w->where('grade', $grade))
-            ->when($classId === 'none', fn ($w) => $w->doesntHave('schoolClasses'))
-            ->when(is_int($classId) && $classId > 0, fn ($w) => $w->whereHas('schoolClasses', fn ($c) => $c->whereKey($classId)));
-
-        // 受講生徒数で絞り込む（has('students', '>=', 21) …「受講生が21人以上いる授業」）
-        if ($students !== '') {
-            $this->whereStudentCount($query, $students);
-        }
-
-        // キーワードが、授業名・担当の教師の名前・クラス名のどれかに含まれる授業
-        foreach ($keywords as $keyword) {
-            $like = Like::contains($keyword); // 入力の % と _ は、その文字として探す
-            $query->where(fn ($w) => $w
-                ->whereRaw(Like::sql('name'), [$like])
-                ->orWhereHas('teachers', fn ($t) => $t->whereRaw(Like::sql('name'), [$like]))
-                ->orWhereHas('schoolClasses', fn ($c) => $c->whereRaw(Like::sql('name'), [$like])));
-        }
+            ->withCount(['students' => Subject::enrolledStudentsOnly()])); // 受講生徒数（授業の年度に在籍している生徒だけ。$subject->students_count で使える。並び替えにも使う）
 
         // 並び替え（何も指定がなければ時間割の順）
         [$sort, $direction] = $this->applySort($query, $request, $this->sortColumns(), 'schedule');
@@ -105,9 +65,6 @@ class SubjectController extends Controller
             ->paginate(config('app.per_page'))
             ->withQueryString();
 
-        // 何か1つでも絞り込んでいるか（「クリア」の表示に使う）
-        $filtering = $q !== '' || $term !== '' || $period > 0 || $grade > 0 || $classId !== 0 || $students !== '';
-
         // Ajax（見出しを押した並び替え）のときは、一覧の表の部分だけを返す
         $view = $request->ajax() ? 'admin.subjects.partials.list' : 'admin.subjects.index';
 
@@ -115,13 +72,10 @@ class SubjectController extends Controller
             ->view($view, [
                 'year' => $year,
                 'subjects' => $subjects,
-                // 絞り込みの選択肢
-                'terms' => $terms,                                                              // 期間（キー => 「4月1日 - 9月30日」「通年」）
-                'maxPeriod' => $maxPeriod,                                                      // 時限（1〜最後の時限）
-                'maxGrade' => $maxGrade,                                                        // 学年（1〜いちばん長い学科の年数）
-                'classes' => $year->schoolClasses()->orderBy('grade')->orderBy('name')->get(), // クラス（その年度のクラスだけ）
-                'studentRanges' => self::STUDENT_RANGES,                                        // 受講生徒数
-                ...compact('q', 'term', 'period', 'grade', 'classId', 'students', 'filtering', 'sort', 'direction'),
+                'classes' => $year->schoolClasses()->orderBy('grade')->orderBy('name')->get(), // クラスの選択肢（その年度のクラスだけ）
+                // 絞り込みの選択肢と、いま選んでいる値（terms・maxPeriod・maxGrade・studentRanges・q・term・period・grade・classId・students・filtering）
+                ...$search->viewData(),
+                ...compact('sort', 'direction'),
             ])
             // 同じ URL で「ページ全体」と「表だけ」を返し分けるので、ブラウザのキャッシュで混ざらないようにする
             ->header('Vary', 'X-Requested-With');
@@ -162,17 +116,17 @@ class SubjectController extends Controller
     {
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
-        [$data, $schedules, $teacherIds, $classIds, $students] = $this->validated($request, $year);
+        $input = $this->validated($request, $year);
 
-        [$subject, $counts] = DB::transaction(function () use ($year, $data, $schedules, $teacherIds, $classIds, $students) {
-            $subject = $year->subjects()->create($data);
-            $subject->teachers()->sync($teacherIds);
-            $this->saveSchedules($subject, $schedules);
+        [$subject, $counts] = DB::transaction(function () use ($year, $input): array {
+            $subject = $year->subjects()->create($input->attributes);
+            $subject->teachers()->sync($input->teacherIds);
+            $this->saveSchedules($subject, $input->schedules);
 
-            return [$subject, $this->syncStudents->handle($subject, $classIds, $students)];
+            return [$subject, $this->syncStudents->handle($subject, $input->classIds, $input->students)];
         });
 
-        return redirect()->route('admin.subjects.show', ['year' => $year->year])
+        return redirect()->route('admin.subjects.show', [$subject, 'year' => $year->year])
             ->with('status', "「{$subject->name}（{$subject->schedule_label}）」を追加しました。".$this->studentsMessage($counts));
     }
 
@@ -184,6 +138,9 @@ class SubjectController extends Controller
 
     public function show(Subject $subject): View
     {
+        // 生徒数は、授業の年度に在籍している受講生だけ（一覧・受付・出席一覧と同じ数え方）
+        $subject->loadCount(['students' => Subject::enrolledStudentsOnly()]);
+
         return view('admin.subjects.show', compact('subject'));
     }
 
@@ -191,20 +148,20 @@ class SubjectController extends Controller
     {
         $year = $subject->academicYear;
         $this->ensureEditable($year);
-        [$data, $schedules, $teacherIds, $classIds, $students] = $this->validated($request, $year);
+        $input = $this->validated($request, $year);
 
-        $counts = DB::transaction(function () use ($subject, $data, $schedules, $teacherIds, $classIds, $students) {
-            $subject->update($data);
-            $subject->teachers()->sync($teacherIds); // 担当教師（一覧にない教師は外れる）
+        $counts = DB::transaction(function () use ($subject, $input): array {
+            $subject->update($input->attributes);
+            $subject->teachers()->sync($input->teacherIds); // 担当教師（一覧にない教師は外れる）
             // 曜日・時限は、いったん全部消して作り直す（出席記録は「授業・日付・時限」で残っているので消えない）
             // 教室と担当教師の行（subject_schedule_rooms）は、外部キー制約で一緒に消える
             SubjectSchedule::where('subject_id', $subject->id)->delete();
-            $this->saveSchedules($subject, $schedules);
+            $this->saveSchedules($subject, $input->schedules);
 
-            return $this->syncStudents->handle($subject, $classIds, $students);
+            return $this->syncStudents->handle($subject, $input->classIds, $input->students);
         });
 
-        return redirect()->route('admin.subjects.show', ['year' => $year->year])
+        return redirect()->route('admin.subjects.show', [$subject, 'year' => $year->year])
             ->with('status', '保存しました。'.$this->studentsMessage($counts));
     }
 
@@ -224,12 +181,16 @@ class SubjectController extends Controller
     }
 
     // 曜日・時限と、その曜日の「教室と担当教師」の行を保存する
-    /** @param array<int, array{day_of_week: int, period_start: int, period_end: int, rooms: array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}> $schedules */
+    /** @param  list<array{day_of_week: int, period_start: int, period_end: int, rooms: list<array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>  $schedules  SubjectInput::$schedules */
     private function saveSchedules(Subject $subject, array $schedules): void
     {
         foreach ($schedules as $schedule) {
             $subject->schedules()
-                ->create(Arr::except($schedule, 'rooms'))
+                ->create([
+                    'day_of_week' => $schedule['day_of_week'],
+                    'period_start' => $schedule['period_start'],
+                    'period_end' => $schedule['period_end'],
+                ])
                 ->rooms()
                 ->createMany($schedule['rooms']);
         }
@@ -385,10 +346,9 @@ class SubjectController extends Controller
         return ['school_class_id' => $id('school_class_id'), 'classroom_id' => $id('classroom_id'), 'teacher_id' => $id('teacher_id')];
     }
 
-    // [授業の項目, 曜日・時限（と教室・担当教師の行）の配列, 担当教師IDの配列, クラスIDの配列, 受講生（なければ null）] を返す
+    // 送られてきた値を確かめて、保存する形（SubjectInput）にそろえる
     //   受講生 … 「生徒入力」の欄から送られてきたときだけ（students_listed）。[ids => 生徒IDの配列, rooms => 受講生ごとの教室の行]
-    /** @return array{array<mixed>, array<int, array{day_of_week: int, period_start: int, period_end: int, rooms: array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>, array<int, int>, array<int, int>, array{ids: array<int, int>, rooms: list<array{student_id: int, day_of_week: int, classroom_id: int}>}|null} */
-    private function validated(Request $request, AcademicYear $year): array
+    private function validated(Request $request, AcademicYear $year): SubjectInput
     {
         $max = Subject::maxPeriod();
         $maxGrade = Department::maxYears();
@@ -468,31 +428,43 @@ class SubjectController extends Controller
         ], $attributes);
 
         // クラス・担当教師のID（1つも選んでいなければ空の配列 → sync() で全部外れる）
-        $teacherIds = array_map('intval', (array) ($data['teacher_ids'] ?? []));
-        $classIds = array_map('intval', (array) ($data['class_ids'] ?? []));
+        $teacherIds = $this->numericIds($data['teacher_ids'] ?? []);
+        $classIds = $this->numericIds($data['class_ids'] ?? []);
 
-        $schedules = collect(Arr::array($data, 'days', [])) // Arr::array … 配列として取り出す（配列でなければ例外）
-            ->map(fn ($day) => [
-                'day_of_week' => (int) $day,
-                'period_start' => (int) $data['schedules'][$day]['period_start'],
-                'period_end' => (int) $data['schedules'][$day]['period_end'],
-                'rooms' => $this->roomRows(Arr::wrap($data['schedules'][$day]['rooms'] ?? []), $classIds),
-            ])
-            ->sortBy('day_of_week')
-            ->values()
-            ->all();
+        // 曜日・時限（チェックした曜日だけ。入力のチェックを通った値を、型の決まった取り出し方で読む）
+        $schedules = [];
+        foreach ($this->numericIds(Arr::array($data, 'days', [])) as $day) { // Arr::array … 配列として取り出す（配列でなければ例外）
+            $schedules[] = [
+                'day_of_week' => $day,
+                'period_start' => $request->integer("schedules.{$day}.period_start"),
+                'period_end' => $request->integer("schedules.{$day}.period_end"),
+                'rooms' => $this->roomRows(Arr::wrap($request->input("schedules.{$day}.rooms")), $classIds),
+            ];
+        }
+        usort($schedules, static fn (array $a, array $b): int => $a['day_of_week'] <=> $b['day_of_week']);
 
         // 受講生（「生徒入力」の欄がない画面から送られたときは null。受講生は、いままでどおりクラスで決める）
         $students = null;
         if ($request->boolean('students_listed')) {
-            $studentIds = array_values(array_unique(array_map('intval', (array) ($data['student_ids'] ?? []))));
+            $studentIds = array_values(array_unique($this->numericIds($data['student_ids'] ?? [])));
             $students = [
                 'ids' => $studentIds,
                 'rooms' => $this->studentRoomRows(Arr::wrap($data['student_rooms'] ?? []), $studentIds, $schedules),
             ];
         }
 
-        return [Arr::only($data, ['name', 'grade', 'start_date', 'end_date']), $schedules, $teacherIds, $classIds, $students];
+        return new SubjectInput(
+            attributes: [
+                'name' => $request->string('name')->toString(),
+                'grade' => $request->integer('grade'),
+                'start_date' => $request->filled('start_date') ? $request->string('start_date')->toString() : null,
+                'end_date' => $request->filled('end_date') ? $request->string('end_date')->toString() : null,
+            ],
+            schedules: $schedules,
+            teacherIds: $teacherIds,
+            classIds: $classIds,
+            students: $students,
+        );
     }
 
     // 受講生ごとの教室を、保存する行にそろえる
@@ -500,8 +472,8 @@ class SubjectController extends Controller
     //   それ以外（「指定なし」・時間割入力で消した教室・チェックを外した生徒）は保存しない（画面では選べないので、エラーにはしない）
     /**
      * @param  array<mixed>  $input  生徒ID => 曜日 => 教室ID
-     * @param  array<int, int>  $studentIds
-     * @param  array<int, array{day_of_week: int, period_start: int, period_end: int, rooms: array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>  $schedules
+     * @param  list<int>  $studentIds
+     * @param  list<array{day_of_week: int, period_start: int, period_end: int, rooms: list<array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>  $schedules
      * @return list<array{student_id: int, day_of_week: int, classroom_id: int}>
      */
     private function studentRoomRows(array $input, array $studentIds, array $schedules): array
@@ -532,8 +504,8 @@ class SubjectController extends Controller
     //   ・教室だけの行 … 教室か教師のどちらかを選んである行だけ（何も選んでいない行は保存しない）
     /**
      * @param  array<mixed>  $rows
-     * @param  array<int, int>  $classIds
-     * @return array<int, array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>
+     * @param  list<int>  $classIds
+     * @return list<array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>
      */
     private function roomRows(array $rows, array $classIds): array
     {
@@ -544,11 +516,11 @@ class SubjectController extends Controller
         $roomRows = $rows->filter(fn (array $row) => $row['school_class_id'] === null
             && ($row['classroom_id'] !== null || $row['teacher_id'] !== null));
 
-        return $classRows->concat($roomRows)->values()->all();
+        return array_values($classRows->concat($roomRows)->all());
     }
 
     // 送られてきた ID の配列から、数字だけを取り出す（URL やフォームをいじって文字や配列が送られてきても落ちないように）
-    /** @return array<int, int> */
+    /** @return list<int> */
     private function numericIds(mixed $input): array
     {
         return array_values(array_map('intval', array_filter(Arr::wrap($input), 'is_numeric')));

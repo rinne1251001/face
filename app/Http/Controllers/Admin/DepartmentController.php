@@ -53,7 +53,7 @@ class DepartmentController extends Controller
     {
         $department = Department::create($this->validated($request));
 
-        return redirect()->route('admin.departments.show')->with('status', "「{$department->name}」を追加しました。");
+        return redirect()->route('admin.departments.show', $department)->with('status', "「{$department->name}」を追加しました。");
     }
 
     public function show(Department $department): View
@@ -72,7 +72,7 @@ class DepartmentController extends Controller
     {
         $department->update($this->validated($request, $department));
 
-        return redirect()->route('admin.departments.show')->with('status', '保存しました。');
+        return redirect()->route('admin.departments.show', $department)->with('status', '保存しました。');
     }
 
     public function destroy(Department $department): RedirectResponse

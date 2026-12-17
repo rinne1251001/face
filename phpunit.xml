@@ -12,6 +12,12 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <!-- 時間がかかる負荷テスト（#[Group('load')]）は、ふだんは動かさない。動かすときは php artisan test の後ろに「グループ load」を指定する（tests/Feature/TeacherCheckinLoginCycleTest.php の説明を参照） -->
+    <groups>
+        <exclude>
+            <group>load</group>
+        </exclude>
+    </groups>
     <source>
         <include>
             <directory>app</directory>

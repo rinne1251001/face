@@ -7,6 +7,7 @@ namespace App\Actions\Checkin;
 use App\Models\MatchLog;
 use App\Models\Student;
 use App\Services\Checkin\ChallengeIssuer;
+use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\OccurredAt;
 use App\Services\Face\FaceIndex;
@@ -24,7 +25,7 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *        ・最初の送信と日付が違う・最初の送信から max_delayed_seconds より後に届いた
  *      （古い request_id に別の特徴量を付けて送り直し、照合・使い捨ての値・なりすまし対策を飛ばして出席にするのを防ぐ。
  *        端末の送信ボックスは、送り直しのときに同じ中身をそのまま送るので、正規の再送はすべての条件を満たす）
- *   1. サーバーが発行した使い捨ての値と動作（ChallengeIssuer）
+ *   1. サーバーが発行した使い捨ての値と動作（ChallengeIssuer）。断ったときは、受付の監査ログに残す（CheckinAudit。照合ログは書かない）
  *   2. なりすまし対策（LivenessCheck）
  *   3. 照合（入校証あり：持ち主と、比べる相手 verify ／ 入校証なし：候補の中だけ identifyAmong。どちらも全校では探さない）
  *      候補・比べる相手は、呼ぶ側が決める（いまの授業の受講者と、そのそっくりさん。FaceLookalikes::withLookalikes()）
@@ -40,13 +41,17 @@ final readonly class MatchFace
         private ReplayGuard $replay,
         private ChallengeIssuer $challenges,
         private CheckinTime $time,
+        private CheckinAudit $audit,
     ) {}
 
     /**
+     * #[\NoDiscard] … 戻り値（照合の結果）を使わずに呼ぶと、PHP 8.5 が警告を出す（一致したかを見落とさないように）
+     *
      * @param  Student|null  $cardOwner  入校証の持ち主（入校証を使わない受付なら null）
      * @param  list<int>  $candidateIds  入校証あり：持ち主と比べる相手（持ち主は含めない）／入校証なし：照合する候補（この中にいなければ unknown）
      * @param  array{teacher_id: int}|array{camera_id: int}  $source  だれの受付か（照合ログに入れる）
      */
+    #[\NoDiscard('照合の結果（status）を見ないと、本人か確かめずに記録してしまいます')]
     public function handle(FaceSubmission $face, ?Student $cardOwner, array $candidateIds, array $source, OccurredAt $occurred): FaceMatchOutcome
     {
         $submission = new SubmissionBinding($this->replay->fingerprint($face->embedding), $face->challengeNonce, $occurred);
@@ -58,10 +63,12 @@ final readonly class MatchFace
             return $this->fromExistingLog($existing, $cardOwner, $source, $submission);
         }
 
-        // 1. 使い捨ての値と動作（照合する前に断る。照合ログは書かない）
-        $failure = $this->challenges->consume($face->challengeNonce, $face->challengeAction, $face->requestId, $source, $occurred);
-        if ($failure !== null) {
-            return new FaceMatchOutcome(FaceMatchStatus::ChallengeFailed, null, null, $failure);
+        // 1. 使い捨ての値と動作（照合する前に断る。照合ログは書かず、受付の監査ログに残す）
+        $challenge = $this->challenges->consume($face->challengeNonce, $face->challengeAction, $face->requestId, $source, $occurred);
+        if (! $challenge->passed()) {
+            $this->audit->challengeFailed($challenge->failure, $face->requestId, $source, $face->challengeNonce, $face->ip);
+
+            return new FaceMatchOutcome(FaceMatchStatus::ChallengeFailed, null, null, $challenge->failure);
         }
 
         $scores = ['real_score' => $face->real, 'live_score' => $face->live, 'model_version' => $face->modelVersion];

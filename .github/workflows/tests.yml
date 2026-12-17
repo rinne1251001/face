@@ -1,0 +1,85 @@
+# テストと静的解析（push・プルリクエストのたびに GitHub Actions で動かす）
+#   phpstan        … PHPStan（level max。既存の指摘は phpstan-baseline.neon。新しいコードでは指摘を増やさない）
+#   tests-sqlite   … ふだんのテスト（phpunit.xml のとおり、SQLite のメモリ上の DB）
+#   tests-mariadb  … 同じテストを MariaDB で（本番と同じ種類の DB。READ COMMITTED・一意制約違反の読み直しなど、
+#                     MySQL・MariaDB だけの動きを確かめる。tests/Feature/Database/AttendanceWritesTest.php）
+#   時間がかかる負荷テスト（グループ load）は、phpunit.xml でふだんは外している
+name: tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PHP_VERSION: '8.5'
+  PHP_EXTENSIONS: gd, intl, mbstring, pdo_sqlite, pdo_mysql, bcmath, zip
+
+jobs:
+  phpstan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          coverage: none
+      - run: composer install --no-interaction --no-progress --prefer-dist
+      - run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
+
+  tests-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          coverage: none
+      - run: composer install --no-interaction --no-progress --prefer-dist
+      - run: cp .env.example .env && php artisan key:generate
+      - run: php artisan test
+
+  tests-mariadb:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_DATABASE: face_test
+          MARIADB_USER: face
+          MARIADB_PASSWORD: secret
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          coverage: none
+      - run: composer install --no-interaction --no-progress --prefer-dist
+      - run: cp .env.example .env && php artisan key:generate
+      # phpunit.xml の DB_CONNECTION=sqlite は、環境変数があればそちらが使われる（<env> は上書きしない）
+      - run: php artisan test
+        env:
+          DB_CONNECTION: mariadb
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: face_test
+          DB_USERNAME: face
+          DB_PASSWORD: secret

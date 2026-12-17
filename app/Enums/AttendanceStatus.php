@@ -39,6 +39,26 @@ enum AttendanceStatus: string
         return $labels;
     }
 
+    // 出欠の表（授業の出席一覧・担任のクラスの表）の選択肢の順（未記録 UNRECORDED は、表の先頭に別で出す）
+    //   出席 → 欠席 → 公欠 → 遅刻（よく使う順。cases() の順とは違う）
+    /** @return list<self> */
+    public static function tableOrder(): array
+    {
+        return [self::Present, self::Absent, self::Excused, self::Late];
+    }
+
+    // 出欠の表の選択肢（値 => 表示。tableOrder() の順）
+    /** @return array<string, string> */
+    public static function tableOptions(): array
+    {
+        $options = [];
+        foreach (self::tableOrder() as $status) {
+            $options[$status->value] = $status->label();
+        }
+
+        return $options;
+    }
+
     // 出欠の表から送られてくる値として受け付けるもの（4つの状態と、未記録）
     /** @return list<string> */
     public static function formValues(): array

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Concerns\ShowsWeekCalendar;
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Enrollment;
@@ -27,12 +28,13 @@ use Illuminate\View\View;
 // コントローラーが使い回されたとき（Octane など）に、前のリクエストの集計結果が残ってしまうため
 class AnalysisController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
 
     // 一覧画面：受け持ちクラスごとの月別の出席率と今日の出欠、担当授業ごとの月別の出席率
     public function index(Request $request, AttendanceStats $stats): View
     {
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $year = AcademicYear::currentOrNewest(); // 今年度の受け持ちクラス・担当授業だけ
         $classes = $teacher->schoolClasses()->where('school_classes.academic_year_id', $year?->id)->orderBy('name')->get();
         $subjects = $teacher->subjects()->where('subjects.academic_year_id', $year?->id)->with('schedules')->orderBySchedule()->get();
@@ -104,7 +106,7 @@ class AnalysisController extends Controller
     public function showStudent(Request $request, Student $student, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         // 今年度の受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $year = AcademicYear::currentOrNewest();
         abort_if($year === null, 404);
 
@@ -148,7 +150,8 @@ class AnalysisController extends Controller
     public function showSubject(Subject $subject, AttendanceStats $stats): View
     {
         // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
-        $students = $subject->students()->orderBy('student_number')->get();
+        // 受講生（授業の年度に在籍している生徒だけ。受付・出席一覧と同じ）
+        $students = $subject->students()->enrolledIn($subject->academic_year_id)->orderBy('student_number')->get();
         $records = $stats->forSubject($subject);
         $months = AttendanceStats::monthsSoFar($subject->academicYear, $stats->now());
 
@@ -201,8 +204,7 @@ class AnalysisController extends Controller
     /** @return array<int, int> */
     private function mySubjectIds(Request $request): array
     {
-        /** @var \App\Models\Teacher $teacher ルートの auth:teacher で確かめ済み */
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
 
         return $teacher->subjects()->pluck('subjects.id')->map(fn ($id): int => (int) $id)->all();
     }

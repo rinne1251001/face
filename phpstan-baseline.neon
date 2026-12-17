@@ -1,0 +1,1681 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Actions/Attendance/ConfirmReviews.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 3
+			path: app/Actions/Roster/SyncStudentSubjects.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 3
+			path: app/Actions/Roster/SyncSubjectStudents.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 1
+			path: app/Casts/EncryptedVector.php
+
+		-
+			message: '#^Method App\\Casts\\EncryptedVector\:\:get\(\) should return list\<float\>\|null but returns list\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Casts/EncryptedVector.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, Closure\(array\|bool\|float\|GMP\|int\|resource\|SimpleXMLElement\|string\|null\)\: float given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Casts/EncryptedVector.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Console/Commands/RebuildFaceLookalikes.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 2
+			path: app/Console/Commands/ReencryptFaceData.php
+
+		-
+			message: '#^Cannot access offset ''action'' on mixed\.$#'
+			identifier: offsetAccess.nonOffsetAccessible
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Cannot access offset ''grade'' on mixed\.$#'
+			identifier: offsetAccess.nonOffsetAccessible
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Cannot access property \$furigana on App\\Models\\Student\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Cannot access property \$name on App\\Models\\Student\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Cannot access property \$student_number on App\\Models\\Student\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Cannot access property \$years on App\\Models\\Department\|null\.$#'
+			identifier: property.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\AcademicYearController\:\:validated\(\) should return array\<string, mixed\> but returns array\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Parameter \#1 \$array of function array_values expects array\<mixed\>, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Parameter \#1 \$attributes of static method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\AcademicYear\>\:\:create\(\) expects array\<string, mixed\>, array given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Parameter \#1 \$records of method Illuminate\\Database\\Eloquent\\Relations\\HasOneOrMany\<App\\Models\\SchoolClass,App\\Models\\AcademicYear,Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\SchoolClass\>\>\:\:createMany\(\) expects iterable\<array\<string, mixed\>\>, list\<mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Parameter \#1 \$records of method Illuminate\\Database\\Eloquent\\Relations\\HasOneOrMany\<App\\Models\\Subject,App\\Models\\AcademicYear,Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\Subject\>\>\:\:createMany\(\) expects iterable\<array\<string, mixed\>\>, list\<mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Parameter \#3 \$action of static method App\\Models\\Enrollment\:\:decideNext\(\) expects string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/AcademicYearController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\CameraController\:\:validated\(\) should return array\<string, mixed\> but returns array\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/CameraController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/CameraController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Camera\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/CameraController.php
+
+		-
+			message: '#^Cannot call method where\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/CardMatchController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Http/Controllers/Admin/CardMatchController.php
+
+		-
+			message: '#^Parameter \#1 \$idm of static method App\\Models\\StudentCard\:\:normalizeIdm\(\) expects string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/CardMatchController.php
+
+		-
+			message: '#^Parameter \#1 \$string of function trim expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/CardMatchController.php
+
+		-
+			message: '#^Cannot call method orderBy\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ClassroomController.php
+
+		-
+			message: '#^Cannot call method where\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ClassroomController.php
+
+		-
+			message: '#^Cannot call method whereRaw\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ClassroomController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\ClassroomController\:\:validated\(\) should return array\<string, mixed\> but returns array\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/ClassroomController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ClassroomController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Classroom\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ClassroomController.php
+
+		-
+			message: '#^Cannot call method select\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/DepartmentController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Http/Controllers/Admin/DepartmentController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\DepartmentController\:\:validated\(\) should return array\<string, mixed\> but returns array\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/DepartmentController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/DepartmentController.php
+
+		-
+			message: '#^Argument of an invalid type mixed supplied for foreach, only iterables are supported\.$#'
+			identifier: foreach.nonIterable
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot access offset ''embedding'' on mixed\.$#'
+			identifier: offsetAccess.nonOffsetAccessible
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot access offset ''image'' on mixed\.$#'
+			identifier: offsetAccess.nonOffsetAccessible
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method from\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method orWhere\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 3
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method orWhereHas\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method orWhereRaw\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method orderBy\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method select\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method when\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 5
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method where\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 16
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method whereColumn\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 4
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method whereHas\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method whereNotNull\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 4
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot call method whereRaw\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 7
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Parameter \#1 \$dataUrl of method App\\Services\\Face\\FaceImageStore\:\:sanitizeDataUrl\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\MatchLog\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Student\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Part \$i \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 2
+			path: app/Http/Controllers/Admin/FaceSampleController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:ensureCanTry\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/LoginController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:failed\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/LoginController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:succeeded\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/LoginController.php
+
+		-
+			message: '#^Cannot call method addSeconds\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Cannot call method copy\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Cannot call method from\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Cannot call method subSecond\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Cannot call method where\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Cannot call method whereColumn\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Cannot call method whereRaw\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<Illuminate\\Database\\Eloquent\\Model\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/MatchController.php
+
+		-
+			message: '#^Binary operation "\." between ''変則授業：'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot access property \$label on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot access property \$name on App\\Models\\Subject\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot access property \$year on Illuminate\\Support\\Carbon\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot call method format\(\) on Illuminate\\Support\\Carbon\|null\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 14
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 11
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$attributes of method Illuminate\\Database\\Eloquent\\Model\:\:fill\(\) expects array\<string, mixed\>, array given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$data of method App\\Http\\Controllers\\Admin\\ScheduleController\:\:selectedDates\(\) expects array\<string, mixed\>, array given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$data of static method App\\Http\\Controllers\\Admin\\ScheduleController\:\:intOrNull\(\) expects array\<string, mixed\>, array given\.$#'
+			identifier: argument.type
+			count: 4
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$date of method App\\Http\\Controllers\\Admin\\ScheduleController\:\:ensureDateEditable\(\) expects Carbon\\CarbonInterface\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$from of method App\\Services\\SchoolCalendar\:\:holidaysBetween\(\) expects Carbon\\CarbonInterface, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$month of method App\\Http\\Controllers\\Admin\\ScheduleController\:\:monthCalendar\(\) expects Illuminate\\Support\\Carbon, Illuminate\\Support\\Carbon\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#1 \$time of static method Carbon\\Carbon\:\:parse\(\) expects Carbon\\Month\|Carbon\\WeekDay\|DateTimeInterface\|float\|int\|string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#2 \$operator of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\SpecialClass\>\:\:whereDate\(\) expects DateTimeInterface\|string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#2 \$to of method App\\Services\\SchoolCalendar\:\:holidaysBetween\(\) expects Carbon\\CarbonInterface, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#3 \$value of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\CalendarDay\>\:\:whereDate\(\) expects DateTimeInterface\|string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#3 \$value of static method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\CalendarDay\>\:\:whereDate\(\) expects DateTimeInterface\|string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Parameter \#3 \$week of method App\\Http\\Controllers\\Admin\\ScheduleController\:\:timetableDateOrFail\(\) expects string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/ScheduleController.php
+
+		-
+			message: '#^Cannot access property \$department on App\\Models\\Enrollment\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot access property \$id on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot access property \$name on App\\Models\\Department\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 3
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot access property \$year on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 3
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot call method whereIn\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\SchoolClassController\:\:validated\(\) should return array\{array\<string, mixed\>, list\<int\>\} but returns array\{array\<mixed, mixed\>, list\<int\>\}\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\SchoolClass\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Http\\Controllers\\Admin\\SchoolClassController\:\:ensureEditable\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Http\\Controllers\\Admin\\SchoolClassController\:\:formData\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#2 \$array of function array_map expects array, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Parameter \#2 \$year of method App\\Http\\Controllers\\Admin\\SchoolClassController\:\:validated\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SchoolClassController.php
+
+		-
+			message: '#^Cannot call method when\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 3
+			path: app/Http/Controllers/Admin/StudentCardController.php
+
+		-
+			message: '#^Cannot call method where\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 4
+			path: app/Http/Controllers/Admin/StudentCardController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\StudentCardController\:\:validated\(\) should return array\<string, mixed\> but returns array\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentCardController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentCardController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\StudentCard\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentCardController.php
+
+		-
+			message: '#^Anonymous function should return bool but returns mixed\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Binary operation "\." between mixed and ''の記録があるため、削除できません。照合…'' results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot access property \$id on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 3
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot access property \$year on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot call method add\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot call method errors\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot call method isEditable\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 2
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\StudentController\:\:validated\(\) should return array\{array\<string, mixed\>, array\<string, mixed\>, array\<int, int\>, array\<mixed\>\|null\} but returns array\{non\-empty\-array, array\{department_id\: mixed, grade\: mixed, school_class_id\: mixed, attend_number\: mixed\}, array\<int\>, array\<mixed\>\|null\}\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$array of function array_chunk expects array, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$array of function array_column expects array, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 4
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, Closure\(array\)\: array\{name\: mixed, furigana\: mixed, student_number\: mixed, is_active\: bool, deactivated_at\: Carbon\\CarbonImmutable\|null, created_at\: Carbon\\CarbonImmutable, updated_at\: Carbon\\CarbonImmutable\} given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, Closure\(array\)\: array\{student_id\: int, academic_year_id\: int\<0, max\>, department_id\: mixed, grade\: mixed, school_class_id\: mixed, attend_number\: mixed, created_at\: Carbon\\CarbonImmutable, updated_at\: Carbon\\CarbonImmutable\} given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<\(int\|string\),mixed\>\:\:filter\(\) expects \(callable\(mixed, int\|string\)\: bool\)\|null, Closure\(App\\Models\\StudentLeave\)\: bool given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<\(int\|string\),mixed\>\:\:first\(\) expects \(callable\(mixed, int\|string\)\: bool\)\|null, Closure\(App\\Models\\AcademicYear\)\: bool given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Student\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#1 \$value of function count expects array\|Countable, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Parameter \#2 \$array of function array_map expects array, mixed given\.$#'
+			identifier: argument.type
+			count: 4
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Possibly invalid array key type mixed\.$#'
+			identifier: offsetAccess.invalidOffset
+			count: 1
+			path: app/Http/Controllers/Admin/StudentController.php
+
+		-
+			message: '#^Cannot call method enrollments\(\) on App\\Models\\Student\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Cannot call method leaves\(\) on App\\Models\\Student\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Cannot call method update\(\) on App\\Models\\Student\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Parameter \#1 \$time of static method Carbon\\CarbonImmutable\:\:parse\(\) expects Carbon\\Month\|Carbon\\WeekDay\|DateTimeInterface\|float\|int\|string\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Parameter \#2 \$student of method App\\Http\\Controllers\\Admin\\StudentLeaveController\:\:backWithErrors\(\) expects App\\Models\\Student, App\\Models\\Student\|null given\.$#'
+			identifier: argument.type
+			count: 3
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Parameter \#2 \$student of method App\\Http\\Controllers\\Admin\\StudentLeaveController\:\:editUrl\(\) expects App\\Models\\Student, App\\Models\\Student\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Possibly invalid array key type mixed\.$#'
+			identifier: offsetAccess.invalidOffset
+			count: 1
+			path: app/Http/Controllers/Admin/StudentLeaveController.php
+
+		-
+			message: '#^Cannot access offset ''rooms'' on mixed\.$#'
+			identifier: offsetAccess.nonOffsetAccessible
+			count: 1
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Cannot access property \$year on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 3
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Subject\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Http\\Controllers\\Admin\\SubjectController\:\:ensureEditable\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Http\\Controllers\\Admin\\SubjectController\:\:formData\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Parameter \#2 \$year of method App\\Http\\Controllers\\Admin\\SubjectController\:\:validated\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/SubjectController.php
+
+		-
+			message: '#^Cannot call method orderBy\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Cannot call method orderBySchedule\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Cannot call method where\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 3
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Cannot call method whereRaw\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Cannot call method with\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Admin\\TeacherController\:\:validated\(\) should return array\{array\<string, mixed\>, array\<int, int\>, array\<int, int\>\} but returns array\{non\-empty\-array, array\<int\>, array\<int\>\}\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 4
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Parameter \#1 \$perPage of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Teacher\>\:\:paginate\(\) expects \(Closure\(int\)\: \(int\|null\)\)\|int\|null, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Parameter \#2 \$array of function array_map expects array, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Parameter \#2 \$yearIds of method App\\Http\\Controllers\\Admin\\TeacherController\:\:syncInYear\(\) expects Illuminate\\Support\\Collection\<int, int\>, Illuminate\\Support\\Collection\<\(int\|string\), mixed\> given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Admin/TeacherController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:ensureCanTry\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Camera/LoginController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:failed\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Camera/LoginController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:succeeded\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Camera/LoginController.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 1
+			path: app/Http/Controllers/Controller.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Http/Controllers/Teacher/AnalysisController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Teacher\\AnalysisController\:\:mySubjectIds\(\) should return array\<int, int\> but returns array\<int\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Teacher/AnalysisController.php
+
+		-
+			message: '#^Method App\\Http\\Controllers\\Teacher\\AnalysisController\:\:periodRows\(\) should return array\<int, array\{overall\: array\{rate\: int\|null, warning\: bool\}, months\: array\<string, array\{rate\: int\|null, warning\: bool\}\>\}\> but returns array\<array\{overall\: array\{rate\: int\|null, warning\: bool\}, months\: array\<string, array\{rate\: int\|null, warning\: bool\}\>\}\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Controllers/Teacher/AnalysisController.php
+
+		-
+			message: '#^Parameter \#1 \$year of static method App\\Services\\AttendanceStats\:\:monthsSoFar\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Teacher/AnalysisController.php
+
+		-
+			message: '#^Argument of an invalid type mixed supplied for foreach, only iterables are supported\.$#'
+			identifier: foreach.nonIterable
+			count: 2
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 2
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 1
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Parameter \#1 \$date of static method App\\Http\\Controllers\\Teacher\\AttendanceController\:\:day\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Http\\Controllers\\Teacher\\AttendanceController\:\:ensureEditable\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Teacher/AttendanceController.php
+
+		-
+			message: '#^Argument of an invalid type mixed supplied for foreach, only iterables are supported\.$#'
+			identifier: foreach.nonIterable
+			count: 3
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 4
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 1
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Parameter \#1 \$date of static method App\\Http\\Controllers\\Teacher\\ClassController\:\:day\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Http\\Controllers\\Teacher\\ClassController\:\:ensureEditable\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Part \$period \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Part \$studentId \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Part \$subjectId \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Http/Controllers/Teacher/ClassController.php
+
+		-
+			message: '#^Cannot access property \$label on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Teacher/DashboardController.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 3
+			path: app/Http/Controllers/Teacher/DashboardController.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 1
+			path: app/Http/Controllers/Teacher/DashboardController.php
+
+		-
+			message: '#^Parameter \#2 \$subjects of method App\\Services\\WeekTimetable\:\:build\(\) expects Illuminate\\Support\\Collection\<int, App\\Models\\Subject\>, Illuminate\\Support\\Collection\<int, mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/DashboardController.php
+
+		-
+			message: '#^Part \$row\-\>period \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Http/Controllers/Teacher/DashboardController.php
+
+		-
+			message: '#^Part \$row\-\>subject_id \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Http/Controllers/Teacher/DashboardController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:ensureCanTry\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/LoginController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:failed\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/LoginController.php
+
+		-
+			message: '#^Parameter \#2 \$loginId of method App\\Services\\Auth\\LoginAttempts\:\:succeeded\(\) expects string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/LoginController.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Teacher/SubjectController.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Http/Controllers/Teacher/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/SubjectController.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Models\\Student\:\:enrollmentFor\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Http/Controllers/Teacher/SubjectController.php
+
+		-
+			message: '#^Method App\\Http\\Middleware\\EnsureCameraCanLogin\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Middleware/EnsureCameraCanLogin.php
+
+		-
+			message: '#^Method App\\Http\\Middleware\\EnsureTeacherCanLogin\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Middleware/EnsureTeacherCanLogin.php
+
+		-
+			message: '#^Method App\\Http\\Middleware\\RestrictAdminIps\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Middleware/RestrictAdminIps.php
+
+		-
+			message: '#^Method App\\Http\\Middleware\\TriggerRecordPruning\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Middleware/TriggerRecordPruning.php
+
+		-
+			message: '#^Method App\\Http\\Middleware\\UseCameraSessionCookie\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Http/Middleware/UseCameraSessionCookie.php
+
+		-
+			message: '#^Cannot access property \$name on App\\Models\\SchoolClass\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Models/ClassLessonChange.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Models/Department.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 2
+			path: app/Models/MatchLog.php
+
+		-
+			message: '#^Parameter \#1 \$string of function strtoupper expects string, string\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Models/StudentCard.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 2
+			path: app/Models/StudentLeave.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 2
+			path: app/Models/StudentLeave.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Models/Subject.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Models/Subject.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 2
+			path: app/Models/Subject.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Models/Subject.php
+
+		-
+			message: '#^Parameter \#1 \$value of function count expects array\|Countable, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Models/Subject.php
+
+		-
+			message: '#^Parameter \#2 \$arrays of function array_diff expects an array of values castable to string, array\<mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Models/Subject.php
+
+		-
+			message: '#^Binary operation "\." between ''admin\:'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 2
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Binary operation "\." between ''camera\-lessons\:'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Binary operation "\." between ''camera\-queued\:'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Binary operation "\." between ''camera\:'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Binary operation "\." between ''teacher\-queued\:'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Binary operation "\." between ''teacher\:'' and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 2
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''floatval'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Providers/AppServiceProvider.php
+
+		-
+			message: '#^Cannot access property \$end_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Cannot access property \$start_date on App\\Models\\AcademicYear\|null\.$#'
+			identifier: property.nonObject
+			count: 4
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Cannot call method subMonth\(\) on Illuminate\\Support\\Carbon\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 9
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 2
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Method App\\Services\\AttendanceStats\:\:build\(\) should return array\{records\: Illuminate\\Support\\Collection\<int, App\\Services\\AttendanceRecord\>, lessons\: int\} but returns array\{records\: Illuminate\\Support\\Collection\<\(int\|string\), mixed\>, lessons\: 0\}\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Method App\\Services\\AttendanceStats\:\:forSubjects\(\) should return Illuminate\\Support\\Collection\<int, App\\Services\\AttendanceRecord\> but returns Illuminate\\Support\\Collection\<\(int\|string\), mixed\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/AttendanceStats.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 2
+			path: app/Services/CameraUnlock.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Services/ClassroomLessons.php
+
+		-
+			message: '#^Method App\\Services\\ClassroomLessons\:\:homerooms\(\) should return Illuminate\\Support\\Collection\<int, int\|null\> but returns Illuminate\\Support\\Collection\<\(int\|string\), mixed\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/ClassroomLessons.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 2
+			path: app/Services/Face/FaceDataEncrypter.php
+
+		-
+			message: '#^Binary operation "\+" between float and mixed results in an error\.$#'
+			identifier: binaryOp.invalid
+			count: 1
+			path: app/Services/Face/FaceIndex.php
+
+		-
+			message: '#^Method App\\Services\\Face\\FaceIndex\:\:decrypt\(\) should return array\<int, string\>\|null but returns array\<mixed, mixed\>\|null\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/Face/FaceIndex.php
+
+		-
+			message: '#^Parameter \#2 \$b of static method App\\Services\\Face\\FaceVector\:\:dot\(\) expects list\<float\>, list given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Services/Face/FaceIndex.php
+
+		-
+			message: '#^Parameter \#2 \$centroids of method App\\Services\\Face\\FaceIndex\:\:toMemory\(\) expects array\<int, string\>, mixed given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Services/Face/FaceIndex.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Services/Face/FaceIndexVersion.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Services/Face/FaceLookalikes.php
+
+		-
+			message: '#^Method App\\Services\\Face\\FaceLookalikes\:\:snapshot\(\) should return array\<int, string\>\|null but returns array\<mixed, mixed\>\|null\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/Face/FaceLookalikes.php
+
+		-
+			message: '#^Method App\\Services\\Face\\FaceLookalikes\:\:unpackAll\(\) should return array\<int, list\<float\>\> but returns array\<int, list\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/Face/FaceLookalikes.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Services/Face/FaceQuality.php
+
+		-
+			message: '#^Part \$row\-\>last_id \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Services/Face/FaceQuality.php
+
+		-
+			message: '#^Part \$row\-\>photos \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Services/Face/FaceQuality.php
+
+		-
+			message: '#^Part \$row\-\>student_id \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Services/Face/FaceQuality.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Cannot cast mixed to string\.$#'
+			identifier: cast.string
+			count: 2
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Method App\\Services\\LessonPlaces\:\:rowsOn\(\) should return Illuminate\\Support\\Collection\<int, App\\Models\\SubjectScheduleRoom\> but returns Illuminate\\Support\\Collection\<\(int\|string\), mixed\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function array_map expects \(callable\(mixed\)\: mixed\)\|null, ''intval'' given\.$#'
+			identifier: argument.type
+			count: 2
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Parameter \#1 \$year of method App\\Services\\ClassroomLessons\:\:homerooms\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Part \$row\-\>day_of_week \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Part \$row\-\>subject_id \(mixed\) of encapsed string cannot be cast to string\.$#'
+			identifier: encapsedStringPart.nonString
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Property App\\Services\\LessonPlaces\:\:\$classroomNames \(array\<int, string\>\|null\) does not accept array\<string\>\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Property App\\Services\\LessonPlaces\:\:\$teacherNames \(array\<int, string\>\|null\) does not accept array\<string\>\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: app/Services/LessonPlaces.php
+
+		-
+			message: '#^Argument of an invalid type mixed supplied for foreach, only iterables are supported\.$#'
+			identifier: foreach.nonIterable
+			count: 1
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Binary operation "\+\=" between \(float\|int\) and mixed results in an error\.$#'
+			identifier: assignOp.invalid
+			count: 2
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method count\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method delete\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method get\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method isNotEmpty\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method limit\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method prune\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Services/Retention/RecordPruner.php
+
+		-
+			message: '#^Cannot call method get\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 6
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Cannot call method groupBy\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Cannot call method keyBy\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Cannot call method toDateString\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Cannot call method whereDate\(\) on mixed\.$#'
+			identifier: method.nonObject
+			count: 2
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Parameter \#1 \$key of function array_key_exists expects int\|string, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Possibly invalid array key type mixed\.$#'
+			identifier: offsetAccess.invalidOffset
+			count: 3
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Property App\\Services\\SchoolCalendar\:\:\$days \(array\<string, App\\Models\\CalendarDay\|null\>\) does not accept array\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Property App\\Services\\SchoolCalendar\:\:\$lessonChanges \(array\<string, Illuminate\\Support\\Collection\<int, App\\Models\\ClassLessonChange\>\>\) does not accept non\-empty\-array\<mixed\>\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Property App\\Services\\SchoolCalendar\:\:\$specialClasses \(array\<string, Illuminate\\Support\\Collection\<int\|string, App\\Models\\SpecialClass\>\>\) does not accept non\-empty\-array\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: app/Services/SchoolCalendar.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 3
+			path: app/Services/SubjectClassMap.php
+
+		-
+			message: '#^Cannot cast mixed to int\.$#'
+			identifier: cast.int
+			count: 1
+			path: app/Services/TimetableVersion.php
+
+		-
+			message: '#^Method App\\Support\\OldInput\:\:from\(\) should return array\<string, mixed\> but returns array\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Support/OldInput.php
+
+		-
+			message: '#^Parameter \#1 \$array of static method Illuminate\\Support\\Arr\:\:except\(\) expects array, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Support/OldInput.php
+
+		-
+			message: '#^Parameter \#1 \$rules of static method App\\Support\\OldInput\:\:acceptsArray\(\) expects array\<int, mixed\>, mixed given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Support/OldInput.php

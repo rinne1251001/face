@@ -63,12 +63,17 @@ return [
 
         // 遅れて届いた打刻（needs_review）を、ダッシュボードに何日前の分まで出すか
         'review_days' => 7,
+
+        // 受付の監査ログを書くチャネル（config/logging.php の channels。CheckinAudit）
+        //   使い捨ての値で断った受付など、照合ログに残らない受付を残す。'null' にすると残さない
+        'audit_log_channel' => env('CHECKIN_AUDIT_LOG_CHANNEL', 'checkin'),
     ],
 
     // キャッシュ（App\Support\LockedCache を使う。作り直すのは1つのリクエストだけ）
     'cache' => [
         'room_lessons_ttl_seconds' => 60,    // 教室ごとの「その日の授業」（ClassroomLessonCache）
         'subject_lessons_ttl_seconds' => 60, // 授業ごとの「その日の時限とクラス」（SubjectLessonCache）
+        'roster_ttl_seconds' => 60,          // 授業ごとの「その日の受講生とクラス」（LessonRoster。受講生の追加・休学の登録は、この秒数で反映）
         'build_lock_seconds' => 10,          // 作り直しのロックを持っていられる秒数
         'build_wait_seconds' => 5,           // ほかのリクエストの作り直しを待つ秒数（過ぎたら自分で作る）
     ],

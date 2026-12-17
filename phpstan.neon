@@ -1,16 +1,19 @@
 includes:
     - vendor/larastan/larastan/extension.neon
     - vendor/nesbot/carbon/extension.neon
+    # level max にしたときに、すでにあった指摘（段階的に減らす）。新しく書いたコードの指摘は、ここに入れない
+    #   直したら、composer phpstan:baseline で作り直す（直した分の行が消える。残っている行と合わない行は reportUnmatchedIgnoredErrors で知らせる）
+    - phpstan-baseline.neon
 
 parameters:
     paths:
         - app/
         - routes/
-    level: 7
+    # いちばん厳しいレベル（null・mixed の扱いも確かめる）
+    level: max
     parseModelCastsMethod: true
-
-#    ignoreErrors:
-#        - '#PHPDoc tag @var#'
+    # baseline に入れた指摘が直ったら、エラーにして知らせる（baseline から消し忘れないように）
+    reportUnmatchedIgnoredErrors: true
 
 #    excludePaths:
 #        - ./*/*/FileToBeExcluded.php

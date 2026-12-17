@@ -65,7 +65,7 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
         // 時間割（祝日は自動。休校・振替・変則授業はここで登録する）
         Route::get('schedules', [Admin\ScheduleController::class, 'index'])->name('schedules.index');
         Route::get('schedules/create', [Admin\ScheduleController::class, 'create'])->name('schedules.create');
-        Route::post('schedule/days', [Admin\ScheduleController::class, 'storeDay'])->name('schedules.days.store');
+        Route::post('schedules/days', [Admin\ScheduleController::class, 'storeDay'])->name('schedules.days.store');
         Route::delete('schedules/days/{calendarDay}', [Admin\ScheduleController::class, 'destroyDay'])->name('schedules.days.destroy');
         Route::post('schedules/special-classes', [Admin\ScheduleController::class, 'storeSpecialClass'])->name('schedules.special-classes.store');
         Route::delete('schedules/special-classes/{specialClass}', [Admin\ScheduleController::class, 'destroySpecialClass'])->name('schedules.special-classes.destroy');

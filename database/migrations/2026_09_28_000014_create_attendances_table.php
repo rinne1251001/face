@@ -12,7 +12,8 @@ return new class extends Migration
     {
         Schema::create('attendances', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('student_id')->constrained()->cascadeOnDelete();
+            // 出席記録がある生徒・授業は削除させない（記録は監査のために残す。生徒は「照合の対象にする」を外して止める）
+            $table->foreignId('student_id')->constrained()->restrictOnDelete();
             $table->foreignId('subject_id')->constrained()->restrictOnDelete();
             $table->date('date');
             $table->unsignedTinyInteger('period');

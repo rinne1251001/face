@@ -8,15 +8,16 @@
             <div class="page-header">
                 <h1>入校証（{{ $card->idm }}）</h1>
                 <div>
-                    <a class="btn" href="{{ route('admin.teachers.edit', $teacher) }}">編集</a>
+                    {{-- 入校証の画面なので、入校証の編集・削除・一覧へ（以前は教師の画面のリンクのままで、$teacher がなく 500 になっていた） --}}
+                    <a class="btn" href="{{ route('admin.cards.edit', $card) }}">編集</a>
 
-                        <form action="{{ route('admin.teachers.destroy', $teacher) }}" method="POST" style="display: inline;">
+                        <form action="{{ route('admin.cards.destroy', $card) }}" method="POST" style="display: inline;">
                             @csrf
                             @method('DELETE')
                             <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
                         </form>
 
-                    <a class="btn" href="{{ route('admin.teachers.index') }}">← 教師一覧に戻る</a>
+                    <a class="btn" href="{{ route('admin.cards.index') }}">← 入校証一覧に戻る</a>
                 </div>
             </div>
 

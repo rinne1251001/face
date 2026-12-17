@@ -99,9 +99,9 @@ class CameraController extends Controller
     // 新規作成保存処理
     public function store(Request $request): RedirectResponse
     {
-        Camera::create($this->validated($request));
+        $camera = Camera::create($this->validated($request));
 
-        return redirect()->route('admin.cameras.show');
+        return redirect()->route('admin.cameras.show', $camera);
     }
 
     // 詳細画面
@@ -137,7 +137,7 @@ class CameraController extends Controller
         // store と同じ validated() を利用（パスワード空欄時は更新しない）
         $camera->update($this->validated($request, $camera));
 
-        return redirect()->route('admin.cameras.show');
+        return redirect()->route('admin.cameras.show', $camera);
     }
 
     // 削除処理

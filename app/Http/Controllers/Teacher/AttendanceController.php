@@ -9,13 +9,15 @@ use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\Student;
-use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
+use App\Services\LessonRoster;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -27,17 +29,19 @@ use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
 
 // 担当授業の出席一覧と、教師による手動での出席登録（表の select で変えて「反映」）
-// 判定に使う「いま」は、1回のリクエストで1回だけ取る（$now。今日は $now の 0 時）。担任のクラスの表（ClassController）と同じ
+// 判定に使う「いま」は、1回のリクエストで1回だけ取る（$now。今日は $now の 0 時。UsesClock）。担任のクラスの表（ClassController）と同じ
 //   受付が終わった時限か・未来の日か・読み取り専用の年度か・入力の日付が今日までか を、すべてこの時刻で決める
-//   日付は CarbonImmutable で扱う（変更できる Carbon は、addDays() などで元の日付まで書き換えてしまう）
+// 表に出す生徒と、変えてよいセル（その時限を受ける生徒か）は LessonRoster で決める（先生の受付・教室のカメラの受付と同じ判定）
 class AttendanceController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     use UsesAcademicYear; // ensureEditable()・ensureDateEditable()（読み取り専用の年度の出席は変更させない。担任のクラスの表と同じ）
+    use UsesClock; // now()・day()
 
-    // 表の選択肢の順（未記録（AttendanceStatus::UNRECORDED）は先頭に別で出す。担任のクラスの表と同じ順）
-    private const STATUS_ORDER = ['present', 'absent', 'excused', 'late'];
-
-    public function __construct(private readonly ClockInterface $clock) {} // いまの時刻（テストでは、固定した時計を結びつけられる）
+    public function __construct(
+        private readonly ClockInterface $clock,   // いまの時刻（テストでは、固定した時計を結びつけられる）
+        private readonly LessonRoster $roster,    // この時限にこの授業を受ける生徒
+    ) {}
 
     // 授業の出席一覧（?date=2026-10-05 で日付を指定。省略すると今日）
     //   その日のこの授業の時限を、すべて列に並べる（3〜5限の授業なら 3限・4限・5限 の3列）
@@ -63,7 +67,8 @@ class AttendanceController extends Controller
         ];
 
         // その日にこの授業がない（祝日・休校・曜日違い・期間の外）ときは、日付の切り替えと注意だけを出す
-        if ($subject->periodsOn($date) === []) {
+        //   時限は LessonRoster（受付と同じキャッシュ）から読む。表の時限と、セルを変えてよいかの判定がずれないように
+        if ($this->roster->periodsOn($subject, $date) === []) {
             return view('teacher.subjects.attendance', $view + ['hasLesson' => false]);
         }
 
@@ -124,7 +129,7 @@ class AttendanceController extends Controller
                 default => null,
             },
             // 表の選択肢（値 => 表示）。未記録（AttendanceStatus::UNRECORDED）の表示は、時限ごとに画面で決める
-            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => AttendanceStatus::from($key)->label(), self::STATUS_ORDER)),
+            'statusOptions' => AttendanceStatus::tableOptions(),
             // 今日なら「出席を取る」の時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
             'checkinPeriod' => collect($periods)->first(fn (int $period) => ! $summaries[$period]['window']->hasClosed($now)) ?? collect($periods)->last(),
         ]);
@@ -135,7 +140,7 @@ class AttendanceController extends Controller
     public function review(Request $request, Subject $subject, ConfirmReviews $confirmReviews): RedirectResponse
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（入力の日付の確認と、読み取り専用の年度の判定）
 
         $data = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today->toDateString()]]);
@@ -158,7 +163,7 @@ class AttendanceController extends Controller
     public function update(Request $request, Subject $subject, ApplyManualChanges $applyChanges): RedirectResponse
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（入力の日付の確認と、読み取り専用の年度の判定）
 
         $data = $request->validate([
@@ -237,59 +242,59 @@ class AttendanceController extends Controller
     }
 
     // その日の表の生徒と時限（画面の表示と、変更してよいセルの確認の両方で使う）
-    //   students … 受講生（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）。その日の時限を1つも受けない生徒は出さない
+    //   だれがどの時限を受けるかは LessonRoster で決める（先生の受付・教室のカメラの受付と同じ判定。ここでは書かない）
+    //   students … その日の時限を1つ以上受ける受講生（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）
     //   periods  … その日のこの授業の時限（授業がなければ空）
     //   takes    … [生徒ID][時限] => その時限を受けるか（授業変更で、その時限にこの授業を受けないクラスの生徒は false）
-    //   away     … その日に休学中・退学済みの受講生（students と takes には入れない＝表に出さず、出欠も変えられない）
-    /** @return array{students: Collection<int, Student>, periods: array<int, int>, takes: array<int, array<int, bool>>, away: Collection<int, Student>} */
+    //   away     … その日に休学中・退学済みで、通っていればどれかの時限を受けていた受講生（students と takes には入れない＝表に出さず、出欠も変えられない）
+    /** @return array{students: Collection<int, Student>, periods: list<int>, takes: array<int, array<int, bool>>, away: Collection<int, Student>} */
     private function rosterFor(Subject $subject, CarbonImmutable $date): array
     {
-        $year = $subject->academicYear;
-        $periods = $subject->periodsOn($date);
+        $periods = $this->roster->periodsOn($subject, $date);
 
-        $students = $subject->students()
-            // この授業の年度の在籍（クラス）も一緒に読み込む。$student->enrollmentFor($year) で使う
-            ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $year->id)->with('schoolClass')])
+        $takers = [];   // 時限 => [生徒ID => クラスID]
+        $awayIds = [];
+        foreach ($periods as $period) {
+            $takers[$period] = $this->roster->takersOn($subject, $date, $period);
+            $awayIds += $this->roster->awayTakersOn($subject, $date, $period);
+        }
+
+        $takes = [];
+        foreach ($takers as $period => $students) {
+            foreach (array_keys($students) as $studentId) {
+                $takes[$studentId] = ($takes[$studentId] ?? []) + array_fill_keys($periods, false);
+                $takes[$studentId][$period] = true;
+            }
+        }
+
+        return [
+            'students' => $this->studentsInTableOrder($subject, array_keys($takes)),
+            'periods' => $periods,
+            'takes' => $takes,
+            'away' => $this->studentsInTableOrder($subject, array_keys($awayIds)),
+        ];
+    }
+
+    // 生徒を、表の順（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）に読む
+    //   この授業の年度の在籍（クラス）も一緒に読み込む（画面の $student->enrollmentFor($year) で使う。SQL は増えない）
+    /**
+     * @param  list<int>  $ids
+     * @return Collection<int, Student>
+     */
+    private function studentsInTableOrder(Subject $subject, array $ids): Collection
+    {
+        if ($ids === []) {
+            return new Collection();
+        }
+
+        return Student::query()
+            ->whereKey($ids)
+            ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $subject->academic_year_id)->with('schoolClass')])
             ->get()
             ->sortBy(fn (Student $student) => [
-                $student->enrollmentFor($year)?->schoolClass->name ?? "\u{FFFF}", // ?? の左は、途中が null でもエラーにならない
+                $student->enrollments->first()?->schoolClass->name ?? "\u{FFFF}", // 読み込んだのはこの年度の在籍だけ
                 $student->student_number,
             ])
             ->values();
-
-        // 時限ごとに、この授業を受けるクラス（空なら、クラスで分けない＝全員が受ける。クラスが未定の生徒はいつも受ける）
-        $classIds = [];
-        foreach ($periods as $period) {
-            $classIds[$period] = $subject->classIdsOn($date, $period);
-        }
-        $takes = [];
-        foreach ($students as $student) {
-            $classId = $student->enrollmentFor($year)?->school_class_id;
-            foreach ($periods as $period) {
-                $takes[$student->id][$period] = $classId === null || $classIds[$period] === [] || in_array($classId, $classIds[$period], true);
-            }
-        }
-        $students = $students->filter(fn (Student $student) => in_array(true, $takes[$student->id] ?? [], true))->values();
-
-        // その日に休学中・退学済みの生徒は、表から外す
-        $awayIds = StudentLeave::awayOn($date, array_values($students->map(static fn (Student $student): int => $student->id)->all()));
-        [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
-        foreach ($awayIds as $id) {
-            unset($takes[$id]);
-        }
-
-        return ['students' => $students->values(), 'periods' => $periods, 'takes' => $takes, 'away' => $away->values()];
-    }
-
-    // いまの時刻（判定に使う「いま」。1回のリクエストで1回だけ呼んで、変数に入れて使う）
-    private function now(): CarbonImmutable
-    {
-        return CarbonImmutable::instance($this->clock->now());
-    }
-
-    // 'Y-m-d' の文字列を、その日の 0 時にする（入力のチェックで date_format:Y-m-d を確かめたあとの値を渡す）
-    private static function day(string $date): CarbonImmutable
-    {
-        return CarbonImmutable::parse($date)->startOfDay();
     }
 }

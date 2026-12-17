@@ -2,14 +2,15 @@
 
 declare(strict_types=1);
 
-namespace App\Http\Controllers\Concerns;
+namespace App\Queries\Concerns;
 
 use App\Models\Subject;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
 
-// 授業一覧の「期間・時限・受講生徒数」での絞り込み（管理者の授業一覧と、教師の担当授業一覧で使う）
+// 授業一覧の「期間・時限・受講生徒数」での絞り込み（管理者の授業一覧の SubjectSearch と、教師の担当授業一覧で使う）
+//   以前は App\Http\Controllers\Concerns にあった（コントローラーの外の SubjectSearch からも使うので、ここに移した）
 trait FiltersSubjects
 {
     // 受講生徒数での絞り込みの選択肢（URL の ?students= の値 => 表示と人数の範囲。max が null なら上限なし）
@@ -97,14 +98,15 @@ trait FiltersSubjects
             ->where('period_end', '>=', $period));
     }
 
-    // 受講生徒数で絞り込む（has('students', '>=', 21) …「受講生が21人以上いる授業」。$students は STUDENT_RANGES のキー）
+    // 受講生徒数で絞り込む（whereHas('students', …, '>=', 21) …「受講生が21人以上いる授業」。$students は STUDENT_RANGES のキー）
+    //   数えるのは、授業の年度に在籍している受講生だけ（一覧の「受講生徒数」と同じ。Subject::enrolledStudentsOnly()）
     /** @param  Builder<Subject>  $query */
     protected function whereStudentCount(Builder $query, string $students): void
     {
         $range = self::STUDENT_RANGES[$students];
-        $query->has('students', '>=', $range['min']);
+        $query->whereHas('students', Subject::enrolledStudentsOnly(), '>=', $range['min']);
         if ($range['max'] !== null) {
-            $query->has('students', '<=', $range['max']);
+            $query->whereHas('students', Subject::enrolledStudentsOnly(), '<=', $range['max']);
         }
     }
 }

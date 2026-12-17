@@ -29,7 +29,8 @@ class ClassroomLessons
     // ある日に、ある教室で行う授業（時限の順）
     //   roomIds … その時限の教室（クラスごとに違う教室をすべて）
     //   roomClassIds … そのうち、この教室で受けるクラス（クラスの受講生がいない授業は [null]）
-    //   unassignedHere … クラスのある授業で、クラス未定の受講生（その年度の在籍がない生徒）がこの教室で受けるか
+    //   unassignedHere … クラスのある授業で、クラス未定の受講生（授業の年度に在籍していて、クラスが決まっていない生徒）がこの教室で受けるか
+    //                    授業の年度に在籍していない受講生は、受付の対象にしない（LessonRoster）ので、ここでも数えない
     //                    クラス未定の生徒の教室は「クラスを選ばない行」、なければ授業のどれかの行の教室（roomIds() の $classId が null）
     //                    クラスの授業変更で、この時限にこの授業を受けないクラスがあっても、クラス未定の生徒は止めない
     //                    クラス未定の受講生がいる授業だけ調べる（いなければ false）
@@ -130,12 +131,16 @@ class ClassroomLessons
         return $homeroom === null ? [] : [(int) $homeroom];
     }
 
-    // クラス未定の受講生（その授業の年度に在籍がない生徒）がいるか（受講生と在籍は読み込み済み）
+    // クラス未定の受講生（授業の年度に在籍していて、クラスが決まっていない生徒）がいるか（受講生と在籍は読み込み済み）
+    //   授業の年度に在籍していない生徒は、受付の対象にしない（LessonRoster）ので、ここでも数えない
+    //   （以前は「在籍がない生徒」をクラス未定としていたため、在籍していてクラスだけ未定の生徒が、カメラの受付で受講者にならなかった）
     private function hasUnassigned(Subject $subject): bool
     {
-        return $subject->students->contains(
-            fn (Student $student): bool => $student->enrollments->firstWhere('academic_year_id', $subject->academic_year_id) === null,
-        );
+        return $subject->students->contains(function (Student $student) use ($subject): bool {
+            $enrollment = $student->enrollments->firstWhere('academic_year_id', $subject->academic_year_id);
+
+            return $enrollment !== null && $enrollment->school_class_id === null;
+        });
     }
 
     // その年度のクラスの、ホームルームの教室（クラスID => 教室ID。未設定なら null）。roomIds() に渡す

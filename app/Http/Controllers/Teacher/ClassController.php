@@ -8,7 +8,9 @@ use App\Actions\Attendance\ApplyManualChanges;
 use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
@@ -30,16 +32,15 @@ use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
 
 // 受け持ちクラスの出席状況（その日の授業ごと）。担任も、表から出欠を変更できる
-// 判定に使う「いま」は、1回のリクエストで1回だけ取る（$now。今日は $now の 0 時）
+// 判定に使う「いま」は、1回のリクエストで1回だけ取る（$now。今日は $now の 0 時。UsesClock）
 //   受付が終わったコマか・未来の日か・読み取り専用の年度か・入力の日付が今日までか を、すべてこの時刻で決める
 //   （now()・today() をあちこちで呼ぶと、受付終了の分や 0 時ちょうどをまたいだときに、同じ画面の中で判定が食い違う）
 //   日付は CarbonImmutable で扱う（変更できる Carbon は、addDay() などで元の日付まで書き換えてしまう）
 class ClassController extends Controller
 {
+    use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     use UsesAcademicYear; // ensureEditable() / ensureDateEditable()（読み取り専用の年度は変更させない）
-
-    // 表の選択肢の順（未記録（AttendanceStatus::UNRECORDED）は先頭に別で出す）
-    private const STATUS_ORDER = ['present', 'absent', 'excused', 'late'];
+    use UsesClock; // now()・day()
 
     public function __construct(
         private readonly SubjectClassMap $classMap,
@@ -48,7 +49,7 @@ class ClassController extends Controller
 
     public function index(Request $request): View
     {
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         // 今年度の受け持ちクラスだけ
         $classes = $teacher->schoolClasses()
             ->where('school_classes.academic_year_id', AcademicYear::currentOrNewest()?->id)
@@ -62,7 +63,7 @@ class ClassController extends Controller
     public function show(Request $request, SchoolClass $schoolClass, SchoolCalendar $calendar): View
     {
         // 受け持ちのクラスかは、ルートの ->can('view', 'schoolClass')（SchoolClassPolicy）で確かめ済み
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $now = $this->now(); // このリクエストの「今」は1回だけ取る
         $today = $now->startOfDay();
 
@@ -109,7 +110,7 @@ class ClassController extends Controller
             'isToday' => $date->equalTo($today), // 「今日」へ戻るリンクを出すか
             'lockReason' => $lockReason, // null なら変更できる
             // 表の選択肢（値 => 表示）。未記録（AttendanceStatus::UNRECORDED）の表示は、コマごとに画面で決める
-            'statusOptions' => array_combine(self::STATUS_ORDER, array_map(fn ($key) => AttendanceStatus::from($key)->label(), self::STATUS_ORDER)),
+            'statusOptions' => AttendanceStatus::tableOptions(),
             'dayLabel' => Subject::DAYS[$dayOfWeek],
             'dayNote' => $calendar->dayNote($date),
             'students' => $students,
@@ -129,7 +130,7 @@ class ClassController extends Controller
     public function review(Request $request, SchoolClass $schoolClass, ConfirmReviews $confirmReviews): RedirectResponse
     {
         // 受け持ちのクラスかは、ルートの ->can('manageAttendance', 'schoolClass')（SchoolClassPolicy）で確かめ済み
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（入力の日付の確認と、読み取り専用の年度の判定）
 
         $data = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today->toDateString()]]);
@@ -157,7 +158,7 @@ class ClassController extends Controller
     public function update(Request $request, SchoolClass $schoolClass, ApplyManualChanges $applyChanges): RedirectResponse
     {
         // 受け持ちのクラスかは、ルートの ->can('manageAttendance', 'schoolClass')（SchoolClassPolicy）で確かめ済み
-        $teacher = $request->user('teacher');
+        $teacher = $this->currentTeacher($request);
         $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（入力の日付の確認と、読み取り専用の年度の判定）
 
         $data = $request->validate([
@@ -282,17 +283,5 @@ class ClassController extends Controller
         }
 
         return [$students, $subjects, collect($columns), $away->values()];
-    }
-
-    // いまの時刻（判定に使う「いま」。1回のリクエストで1回だけ呼んで、変数に入れて使う）
-    private function now(): CarbonImmutable
-    {
-        return CarbonImmutable::instance($this->clock->now());
-    }
-
-    // 'Y-m-d' の文字列を、その日の 0 時にする（入力のチェックで date_format:Y-m-d を確かめたあとの値を渡す）
-    private static function day(string $date): CarbonImmutable
-    {
-        return CarbonImmutable::parse($date)->startOfDay();
     }
 }

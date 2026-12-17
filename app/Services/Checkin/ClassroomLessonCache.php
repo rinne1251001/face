@@ -20,7 +20,7 @@ use Carbon\CarbonImmutable;
 final readonly class ClassroomLessonCache
 {
     // キャッシュの中身の形を変えたら上げる（古い形のキャッシュを読まないように、キーに入れる）
-    private const FORMAT = 3;
+    private const FORMAT = 4; // 4 … unassigned_here を「授業の年度に在籍していて、クラスが未定の受講生」に変えた
 
     public function __construct(
         private LockedCache $cache,

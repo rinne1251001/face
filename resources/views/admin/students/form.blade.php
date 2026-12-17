@@ -223,7 +223,7 @@
             @if ($student->exists)
                 {{-- 生徒の削除用フォーム（year は、削除したあとに戻る一覧の年度） --}}
                 @if ($editable)
-                    <form id="delete-student-form" method="POST" action="{{ route('admin.students.destroy', [$student, 'year' => $year->year]) }}" onsubmit="return confirm('この生徒の顔写真・在籍・出席記録もすべて削除されます。削除しますか？')">
+                    <form id="delete-student-form" method="POST" action="{{ route('admin.students.destroy', [$student, 'year' => $year->year]) }}" onsubmit="return confirm('この生徒の顔写真・在籍・受講する授業もすべて削除されます（出席記録がある生徒は削除できません）。削除しますか？')">
                         @csrf
                         @method('DELETE')
                     </form>
