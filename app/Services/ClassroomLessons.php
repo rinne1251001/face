@@ -95,11 +95,12 @@ class ClassroomLessons
 
     // ある授業の、ある日・ある時限の、あるクラスの教室（いちばん上の 1〜4 の順で探す）
     //   $classId が null … クラスが未定の生徒。クラスを選ばない行、なければ授業のどれかの行の教室
+    //   カレンダーの教室名（LessonPlaces）も、同じ決め方で出すので public にしている（schedules.rooms を読み込んでおく）
     /**
      * @param  Collection<int, int|null>  $homerooms  クラスID => ホームルームの教室ID
      * @return list<int>
      */
-    private function roomIds(Subject $subject, CarbonInterface $date, int $period, ?int $classId, Collection $homerooms): array
+    public function roomIds(Subject $subject, CarbonInterface $date, int $period, ?int $classId, Collection $homerooms): array
     {
         // その日の時間割の行（その日の時間割にない時限なら空）
         $schedule = $subject->scheduleOn($date);
@@ -137,9 +138,9 @@ class ClassroomLessons
         );
     }
 
-    // その年度のクラスの、ホームルームの教室（クラスID => 教室ID。未設定なら null）
+    // その年度のクラスの、ホームルームの教室（クラスID => 教室ID。未設定なら null）。roomIds() に渡す
     /** @return Collection<int, int|null> */
-    private function homerooms(AcademicYear $year): Collection
+    public function homerooms(AcademicYear $year): Collection
     {
         return SchoolClass::where('academic_year_id', $year->id)->pluck('classroom_id', 'id');
     }

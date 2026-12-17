@@ -43,6 +43,17 @@
                 </tr>
             </table>
         </div>
+
+        <hr>
+
+        <div id="calendar">
+            @include('partials.week-calendar', [
+                'anchor' => 'calendar',
+                'weekUrl' => fn (string $date): string => route('admin.rooms.show', [$room, 'date' => $date]),
+                'subjectUrl' => fn (int $id): string => route('admin.subjects.show', $id),
+                'weekFormat' => 'Y年n月j日',
+            ])
+        </div>
     </div>
 </main>
 @endsection

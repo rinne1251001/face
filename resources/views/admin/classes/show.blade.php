@@ -2,10 +2,6 @@
 @section('title', $schoolClass->name)
 @push('styles')
 <style>
-    hr {
-        color: var(--color-main);
-        margin-block: 70px;
-    }
     .table-container td {
         white-space: nowrap;
     }

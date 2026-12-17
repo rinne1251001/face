@@ -20,6 +20,10 @@
             flex-wrap: wrap;
             gap: 6px;
         }
+        .pic-view img {
+            max-height: 80vh;
+            margin-inline: auto;
+        }
 
         .table-container caption > div {
             display: flex;
@@ -57,15 +61,14 @@
                         @csrf
                         <button class="btn">ログを{{ $logEnabled ? '取らない' : '取る' }}</button>
                     </form>
-                    <button class="btn">画像ファイルで照合</button>
+                    <button type="button" id="fileBtn" class="btn" disabled>画像ファイルで照合</button>
                 </div>
             </div>
 
-            <div>
-                <div class="pic-view">
-                    <img id="pic-preview" src="">
-                </div>
-                <input type="file" id="fileInput" accept="image/jpeg,image/png" style="display: none;" disabled>
+            <div class="pic-view">
+                {{-- 画像ファイルで照合したときに、選んだ画像を出す（選ぶまでは隠す） --}}
+                <img id="pic-preview" alt="照合した画像" hidden>
+                <input type="file" id="fileInput" accept="image/jpeg,image/png" hidden disabled>
             </div>
         </div>
 

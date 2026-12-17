@@ -40,10 +40,6 @@
 .thumbs .photo-delete:hover {
     background: var(--color-accent);
 }
-hr {
-    color: var(--color-main);
-    margin-block: 70px;
-}
 </style>
 @endpush
 

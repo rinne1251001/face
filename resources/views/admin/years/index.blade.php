@@ -21,17 +21,9 @@
 
             @if ($selected)
                 {{-- 年度を選ぶと、その年度の内容に切り替わる（URL は /admin/years?year=2026） --}}
-                <form class="select-year" method="GET" action="{{ route('admin.years.index') }}">
-                    <label class="year-label" for="year">年度</label>
-                    <select class="select-year" id="year" name="year" onchange="this.form.submit()">
-                        <button data-placeholder="年度"><selectedcontent></selectedcontent></button>
-                        @foreach ($years as $year)
-                            <option value="{{ $year->year }}" @selected($year->is($selected))>{{ $year->label }}</option>
-                        @endforeach
-                    </select>
-                    {{-- JavaScript が使えないときだけ出るボタン --}}
-                    <noscript><button>表示</button></noscript>
-                </form>
+                <div class="year-container mb-4">
+                    @include('admin.partials.year-switch', ['year' => $selected])
+                </div>
 
                 <div class="table-container">
                     <table>
@@ -57,20 +49,20 @@
                                 @if (! $selected->isPast())
                                     編集可
                                 @elseif ($selected->isEditable())
-                                    <div>
+                                    <div style="display: flex; gap: 7px; align-items: center;">
                                         <div>編集を許可中<span class="small">（{{ $selected->unlocked_at->format('Y/m/d H:i') }}から）</span></div>
-                                        <form method="POST" action="{{ route('admin.years.lock', $selected) }}" style="display: inline">
+                                        <form method="POST" action="{{ route('admin.years.lock', $selected) }}">
                                             @csrf
-                                            <button>読み取り専用に戻す</button>
+                                            <button class="edit-button">読み取り専用に戻す</button>
                                         </form>
                                     </div>
                                 @else
-                                    <div>
+                                    <div style="display: flex; gap: 7px; align-items: center;">
                                         <div>読み取り専用</div>
-                                        <form method="POST" action="{{ route('admin.years.unlock', $selected) }}" style="display: inline"
+                                        <form method="POST" action="{{ route('admin.years.unlock', $selected) }}"
                                             onsubmit="return confirm('{{ $selected->label }}の生徒・クラス・授業を変更できるようにします。よろしいですか？')">
                                             @csrf
-                                            <button>編集許可</button>
+                                            <button class="edit-button">編集許可</button>
                                         </form>
                                     </div>
                                 @endif

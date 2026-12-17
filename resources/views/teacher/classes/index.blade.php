@@ -21,7 +21,10 @@
                                     <tr>
                                         <td>{{ $schoolClass->name }}</td>
                                         <td>{{ $schoolClass->students_count }}人</td>
-                                        <td><a class="edit-button" href="{{ route('teacher.classes.show', $schoolClass) }}">出席状況</a></td>
+                                        <td>
+                                            <a class="edit-button" href="{{ route('teacher.classes.show', $schoolClass) }}">出席状況</a>
+                                            <a class="edit-button" href="{{ route('teacher.analyses.class', $schoolClass) }}">分析</a>
+                                        </td>
                                     </tr>
                                 @endforeach
                             </tbody>

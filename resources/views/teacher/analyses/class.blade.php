@@ -9,6 +9,14 @@
                 <h1>{{ $class->name }}の分析詳細</h1>
             </div>
 
+            <div id="calendar">
+                @include('partials.week-calendar', [
+                    'anchor' => 'calendar',
+                    'weekUrl' => fn (string $date): string => route('teacher.analyses.class', [$class, 'date' => $date]),
+                    'subjectUrl' => fn (int $id): ?string => in_array($id, $mySubjectIds, true) ? route('teacher.subjects.show', $id) : null,
+                ])
+            </div>
+
             <div>
                 <h2>生徒の出席率一覧</h2>
                 <div class="list-table">

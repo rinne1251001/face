@@ -18,6 +18,7 @@ use App\Models\Subject;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
 use App\Services\SubjectClassMap;
+use App\Services\LessonPlaces;
 use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
@@ -207,12 +208,12 @@ class StudentController extends Controller
                 ->with('status', '生徒を登録しました。続けて顔写真を登録してください。');
         }
 
-        return redirect()->route('admin.students.index', ['year' => $year->year])
+        return redirect()->route('admin.students.show', ['year' => $year->year])
             ->with('status', "{$student->name} さんを登録しました。顔写真は一覧の「顔を登録」から後で登録できます。");
     }
 
 
-    public function show(Request $request, Student $student, WeekTimetable $timetable, SubjectClassMap $classMap): View
+    public function show(Request $request, Student $student, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]); // カレンダーで表示する週（その日を含む週）
 
@@ -248,7 +249,7 @@ class StudentController extends Controller
             'faceSamples' => $student->faceSamples,
             // 受講している授業の1週間のカレンダー（在籍が1つもなければ出さないので、week は null）
         ] + ($enrollment !== null
-            ? $this->weekCalendar($request, $student, $enrollment, $timetable, $classMap)
+            ? $this->weekCalendar($request, $student, $enrollment, $timetable, $classMap, $places)
             : ['week' => null]));
     }
 
@@ -257,7 +258,7 @@ class StudentController extends Controller
     //   クラスが決まっていれば、そのクラスが受ける時限だけ（クラスの授業変更でやめた時限は出さない）。未定なら、授業の時限すべて
     //   祝日・休校・振替・変則授業も反映する
     /** @return array<string, mixed> */
-    private function weekCalendar(Request $request, Student $student, Enrollment $enrollment, WeekTimetable $timetable, SubjectClassMap $classMap): array
+    private function weekCalendar(Request $request, Student $student, Enrollment $enrollment, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): array
     {
         $year = $enrollment->academicYear;
 
@@ -274,12 +275,13 @@ class StudentController extends Controller
         // どのクラスの授業か（授業変更の反映に使う）は、SubjectClassMap で SQL 1本で求める（受講生と在籍を読み込まない）
         $subjects = $classMap->apply($student->subjects()
             ->where('subjects.academic_year_id', $year->id)
-            ->with(['academicYear', 'schedules'])
+            ->with(['academicYear', 'schedules.rooms'])
             ->orderBy('name')
             ->get());
 
         return [
-            'week' => $timetable->build($monday, $subjects, $enrollment->school_class_id),
+            // 授業名の下には、この生徒の教室を出す（生徒ごとに選んだ教室 → なければクラスの教室。LessonPlaces::forStudent()）
+            'week' => $timetable->build($monday, $subjects, $enrollment->school_class_id, $places->forStudent($student, $enrollment->school_class_id)),
             'hasSubjects' => $subjects->isNotEmpty(), // false なら「受講している授業はありません」と出す
             'monday' => $monday,
             'isThisWeek' => $monday->isSameDay($today->copy()->startOfWeek(Carbon::MONDAY)),
@@ -447,9 +449,9 @@ class StudentController extends Controller
             $enrollment->update($enrollmentData);
             $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms);
         });
-        // 照合の対象（有効/停止）が変わったときは、Student の observer が照合の索引（FaceIndex）の版を上げる
 
-        return redirect()->route('admin.students.edit', [$student, 'year' => $year->year])->with('status', '保存しました。');
+        // 照合の対象（有効/停止）が変わったときは、Student の observer が照合の索引（FaceIndex）の版を上げる
+        return redirect()->route('admin.students.show', [$student, 'year' => $year->year])->with('status', '保存しました。');
     }
 
     // 顔写真のファイルを消す FaceImageStore は、メソッドの引数で受け取る（コンテナから直接取り出さない）

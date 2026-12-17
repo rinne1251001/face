@@ -11,6 +11,9 @@ const video = document.getElementById('video');
 const overlayCanvas = document.getElementById('overlay');
 const cameraBtn = document.getElementById('cameraBtn');
 const fileInput = document.getElementById('fileInput');
+const fileBtn = document.getElementById('fileBtn');        // 「画像ファイルで照合」（隠したファイル選択を開く）
+const preview = document.getElementById('pic-preview');    // 選んだ画像の表示
+let previewUrl = null;                                     // いま表示している画像の URL（次の画像を選んだら解放する）
 const resultEl = document.getElementById('result');
 const logsBody = document.getElementById('logs');
 
@@ -115,8 +118,16 @@ async function matchFromFile() {
         return;
     }
     busy = true;
+    fileBtn.disabled = true;
+
+    // 選んだ画像を表示する（前の画像の URL は解放する）
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(file);
+    preview.src = previewUrl;
+    preview.hidden = false;
+
     const img = new Image();
-    img.src = URL.createObjectURL(file);
+    img.src = previewUrl;
     try {
         setStatus('画像から顔を読み取っています…');
         await img.decode();
@@ -128,8 +139,8 @@ async function matchFromFile() {
         setStatus('エラー：' + e.message);
     } finally {
         busy = false;
-        URL.revokeObjectURL(img.src);
-        fileInput.value = '';
+        fileBtn.disabled = false;
+        fileInput.value = ''; // 同じファイルをもう一度選んでも照合できるように
     }
 }
 
@@ -157,6 +168,7 @@ async function main() {
     }
 
     fileInput.disabled = false;
+    fileBtn.disabled = false; // AI モデルの準備ができたら押せる（カメラが使えなくても使える）
     if (cameraReady) {
         startPreview(video);
         cameraBtn.disabled = false;
@@ -165,5 +177,6 @@ async function main() {
 }
 
 cameraBtn.addEventListener('click', matchOnce);
+fileBtn.addEventListener('click', () => fileInput.click()); // 隠したファイル選択を開く
 fileInput.addEventListener('change', matchFromFile);
 main();

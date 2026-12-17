@@ -11,6 +11,7 @@ use App\Models\Attendance;
 use App\Models\ClassLessonChange;
 use App\Models\SchoolClass;
 use App\Models\Subject;
+use App\Services\LessonPlaces;
 use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
@@ -24,7 +25,7 @@ use Illuminate\View\View;
 class DashboardController extends Controller
 {
     // ?date=2026-11-24 で、その日を含む週のカレンダー（省略すると今週）
-    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap): View
+    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
 
@@ -102,7 +103,7 @@ class DashboardController extends Controller
         //   academicYear … 授業の期間（前期・後期など）を調べるため。授業変更でどのクラスの授業かは、SubjectClassMap で求める
         $mySubjects = $classMap->apply($teacher->subjects()
             ->whereIn('subjects.academic_year_id', $weekYearIds)
-            ->with(['academicYear', 'schedules'])
+            ->with(['academicYear', 'schedules.rooms']) // rooms … カレンダーの教室名（LessonPlaces）
             ->orderBy('name')
             ->get());
 
@@ -134,7 +135,7 @@ class DashboardController extends Controller
             : $classMap->apply(Subject::query()
                 ->whereKey($relatedSubjectIds)
                 ->whereIn('academic_year_id', $weekClasses->pluck('academic_year_id')->unique())
-                ->with(['academicYear', 'schedules'])
+                ->with(['academicYear', 'schedules.rooms']) // rooms … カレンダーの教室名（LessonPlaces）
                 ->orderBy('name')
                 ->get());
         $classWeeks = $weekClasses->map(fn (SchoolClass $schoolClass) => [
@@ -144,6 +145,7 @@ class DashboardController extends Controller
                 $monday,
                 $yearSubjects->where('academic_year_id', $schoolClass->academic_year_id)->values(),
                 $schoolClass->id,
+                $places->forClass($schoolClass->id), // 授業名の下に、このクラスが受ける教室
             ),
         ]);
 
@@ -160,7 +162,8 @@ class DashboardController extends Controller
             // 週のカレンダー
             'monday' => $monday,
             'isThisWeek' => $monday->isSameDay($today->copy()->startOfWeek(Carbon::MONDAY)),
-            'subjectWeek' => $timetable->build($monday, $mySubjects), // days・grid・lastPeriod
+            // days・grid・lastPeriod。授業名の下に、自分が担当する教室（LessonPlaces::forTeacher()）
+            'subjectWeek' => $timetable->build($monday, $mySubjects, null, $places->forTeacher($teacher->id)),
             'classWeeks' => $classWeeks,                              // クラスごとの [schoolClass, label, week]
             // 週のカレンダーで、授業の詳細へのリンクにする授業（自分が担当する授業だけ。ほかの先生の授業の詳細は開けないため）
             'mySubjectIds' => $mySubjects->modelKeys(),

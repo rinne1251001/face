@@ -7,14 +7,11 @@
                 <h1>{{ $classroom->name }}のカメラ</h1>
                <div>
                     <a class="btn" href="{{ route('admin.cameras.edit', $camera) }}">編集</a>
-
-                    <form action="{{ route('admin.teachers.destroy', $teacher) }}" method="POST" style="display: inline;">
+                    <form action="{{ route('admin.cameras.destroy', $camera) }}" method="POST" style="display: inline;">
                         @csrf
                         @method('DELETE')
                         <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
                     </form>
-
-                    <a class="btn" href="{{ route('admin.teachers.index') }}">← 教師一覧に戻る</a>
                 </div>
             </div>
 
@@ -33,6 +30,17 @@
                         <td>{{ $camera->can_login ? '可' : '不可' }}</td>
                     </tr>
                 </table>
+            </div>
+
+            <hr>
+
+            <div id="calendar">
+                @include('partials.week-calendar', [
+                    'anchor' => 'calendar',
+                    'weekUrl' => fn (string $date): string => route('admin.cameras.show', [$camera, 'date' => $date]),
+                    'subjectUrl' => fn (int $id): string => route('admin.subjects.show', $id),
+                    'weekFormat' => 'Y年n月j日',
+                ])
             </div>
         </div>
     </main>

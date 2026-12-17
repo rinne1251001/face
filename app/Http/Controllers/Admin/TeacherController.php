@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -13,6 +14,9 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectScheduleRoom;
 use App\Models\Teacher;
+use App\Services\LessonPlaces;
+use App\Services\SubjectClassMap;
+use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\RedirectResponse;
@@ -28,6 +32,7 @@ use Illuminate\View\View;
 // 受け持ちクラス・担当授業は年度ごとに違うので、?year=2026 の年度（なければ今年度）の分だけを表示・保存する
 class TeacherController extends Controller
 {
+    use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
     use SortsList; // applySort()
     use UsesAcademicYear; // findYear()（年度がまだ1つもなくても、教師は登録できるようにする）
 
@@ -150,12 +155,33 @@ class TeacherController extends Controller
             return $teacher;
         });
 
-        return redirect()->route('admin.teachers.index', ['year' => $year?->year])->with('status', "{$teacher->name} 先生を登録しました。");
+        return redirect()->route('admin.teachers.show', ['year' => $year?->year])->with('status', "{$teacher->name} 先生を登録しました。");
     }
 
-    public function show(Teacher $teacher): View
+    // 教師の詳細と、担当授業の1週間のカレンダー（教師のホームの「担当授業」と同じ。?date= でその日の週）
+    public function show(Request $request, Teacher $teacher, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
-        return view('admin.teachers.show', compact('teacher'));
+        $calendar = $this->calendarWeek($request); // 表示する週（担当授業は年度をまたぐので、範囲は制限しない）
+        $monday = $calendar['monday'];
+
+        // その週にかかる年度（3月末〜4月初めの週は2つ）の担当授業
+        //   academicYear … 授業の期間（前期・後期など）を調べるため。授業変更でどのクラスの授業かは、SubjectClassMap で求める
+        $weekYearIds = AcademicYear::query()
+            ->whereDate('start_date', '<=', $monday->copy()->addDays(6))
+            ->whereDate('end_date', '>=', $monday)
+            ->pluck('id');
+        $subjects = $classMap->apply($teacher->subjects()
+            ->whereIn('subjects.academic_year_id', $weekYearIds)
+            ->with(['academicYear', 'schedules.rooms'])
+            ->orderBy('name')
+            ->get());
+
+        return view('admin.teachers.show', [
+            'teacher' => $teacher,
+            // 授業名の下には、この先生が担当する教室を出す（LessonPlaces::forTeacher()）
+            'week' => $timetable->build($monday, $subjects, null, $places->forTeacher($teacher->id)),
+            ...$calendar,
+        ]);
     }
 
     public function edit(Request $request, Teacher $teacher): View
@@ -175,7 +201,7 @@ class TeacherController extends Controller
             $this->syncAssignments($teacher, $year, $classIds, $subjectIds);
         });
 
-        return redirect()->route('admin.teachers.index', ['year' => $year?->year])->with('status', '保存しました。');
+        return redirect()->route('admin.teachers.show', ['year' => $year?->year])->with('status', '保存しました。');
     }
 
     public function destroy(Teacher $teacher): RedirectResponse

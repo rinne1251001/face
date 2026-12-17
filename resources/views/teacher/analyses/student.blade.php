@@ -29,6 +29,14 @@
                 <p class="muted">担任ではないため、出席率は、あなたが担当している授業の分だけで数えています。</p>
             @endif
 
+            <div id="calendar">
+                @include('partials.week-calendar', [
+                    'anchor' => 'calendar',
+                    'weekUrl' => fn (string $date): string => route('teacher.analyses.student', [$student, 'date' => $date]),
+                    'subjectUrl' => fn (int $id): ?string => in_array($id, $mySubjectIds, true) ? route('teacher.subjects.show', $id) : null,
+                ])
+            </div>
+
             <div>
                 <h2>時限ごとの出席率</h2>
                 <div class="list-table">
@@ -46,7 +54,7 @@
                                 <tr>
                                     <td>{{ $period }}限</td>
                                     @foreach (array_keys($months) as $month)
-                                        @include('teacher.analyses.partials.rate-cell', ['cell' => $row['months'][$month], 'highlight' => false])
+                                        @include('teacher.analyses.partials.rate-cell', ['cell' => $row['months'][$month]])
                                     @endforeach
                                 </tr>
                             @empty

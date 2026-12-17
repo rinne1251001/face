@@ -54,6 +54,11 @@ button {
     cursor: pointer;
 }
 
+hr {
+    color: var(--color-main);
+    margin-block: 70px;
+}
+
 /* ↓クラス＆IDセレクタ */
 /* 成功、失敗、注意の文字色 */
 .ok {

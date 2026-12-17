@@ -123,7 +123,7 @@ class StudentCardController extends Controller
 
         StudentCard::create($validated);
 
-        return redirect()->route('admin.cards.index')->with('status', '入校証を追加しました。');
+        return redirect()->route('admin.cards.show')->with('status', '入校証を追加しました。');
     }
 
     // 詳細画面
@@ -139,7 +139,7 @@ class StudentCardController extends Controller
     {
         $card->update($this->validated($request, $card));
 
-        return redirect()->route('admin.cards.index')->with('status', '入校証を更新しました。');
+        return redirect()->route('admin.cards.show')->with('status', '入校証を更新しました。');
     }
 
     // 編集保存処理

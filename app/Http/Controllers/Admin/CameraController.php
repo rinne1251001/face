@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
 use App\Models\Camera;
 use App\Models\Classroom;
+use App\Services\ClassroomLessons;
+use App\Services\LessonPlaces;
+use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,6 +21,7 @@ use Illuminate\View\View;
 
 class CameraController extends Controller
 {
+    use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
     use SortsList; // applySort()
 
     // ログインできるかでの絞り込みの選択肢（URL の ?login= の値 => 表示）
@@ -96,15 +101,23 @@ class CameraController extends Controller
     {
         Camera::create($this->validated($request));
 
-        return redirect()->route('admin.cameras.index');
+        return redirect()->route('admin.cameras.show');
     }
 
     // 詳細画面
-    public function show(Camera $camera): View
+    // カメラの詳細と、カメラのある教室で行う授業の1週間のカレンダー（このカメラが受け付ける授業。?date= でその日の週）
+    public function show(Request $request, Camera $camera, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
     {
         $classroom = $camera->classroom;
+        $calendar = $this->calendarWeek($request); // 表示する週（教室は年度によらないので、範囲は制限しない）
 
-        return view('admin.cameras.show', compact('camera', 'classroom'));
+        return view('admin.cameras.show', [
+            'camera' => $camera,
+            'classroom' => $classroom,
+            // 授業名の下には、その日この教室を担当する先生を出す（LessonPlaces::teachersIn()）
+            'week' => $timetable->buildForClassroom($calendar['monday'], $camera->classroom_id, $lessons, $places->teachersIn($camera->classroom_id)),
+            ...$calendar,
+        ]);
     }
 
     // 編集画面
@@ -124,7 +137,7 @@ class CameraController extends Controller
         // store と同じ validated() を利用（パスワード空欄時は更新しない）
         $camera->update($this->validated($request, $camera));
 
-        return redirect()->route('admin.cameras.index');
+        return redirect()->route('admin.cameras.show');
     }
 
     // 削除処理

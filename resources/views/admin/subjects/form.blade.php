@@ -530,11 +530,11 @@
                 <div class="form">
                     <div>確認</div>
                     <table class="confirm">
-                        <tr><td>授業名</td><td></td></tr>
-                        <tr><td>期間</td><td></td></tr>
-                        <tr><td>学年</td><td></td></tr>
-                        <tr><td>教師数</td><td></td></tr>
-                        <tr><td>生徒数</td><td></td></tr>
+                        <tr><td>授業名</td><td data-confirm="name"></td></tr>
+                        <tr><td>期間</td><td data-confirm="period"></td></tr>
+                        <tr><td>学年</td><td data-confirm="grade"></td></tr>
+                        <tr><td>教師数</td><td><span data-confirm="teachers">0</span>人</td></tr>
+                        <tr><td>生徒数</td><td><span data-confirm="students">0</span>人</td></tr>
                     </table>
                     <div class="btn-container">
                         <label class="btn-white" for="step3">前へ</label>
@@ -880,6 +880,37 @@
                     renumber();
                 }
             });
+        });
+
+        // 確認：「確認」のステップを開いたときに、入力した内容を表に入れる
+        //   ステップ4を開くのは「次へ」（label for="step4"）か、上の「4 確認」を押したときなので、
+        //   そのときに数え直せば、担当教師・クラスの×や生徒のチェックなど、どこを変えても最新になる
+        document.addEventListener('DOMContentLoaded', () => {
+            const step = document.getElementById('step4');
+            const form = step.form;
+            const set = (key, text) => { form.querySelector(`.confirm [data-confirm="${key}"]`).textContent = text; };
+            // 「2026-04-01」→「2026年4月1日」
+            const date = (value) => {
+                const [y, m, d] = value.split('-').map(Number);
+                return `${y}年${m}月${d}日`;
+            };
+
+            function fill() {
+                const start = document.getElementById('start_date');
+                const end = document.getElementById('end_date');
+                const grade = document.getElementById('grade');
+
+                set('name', document.getElementById('name').value.trim() || '（未入力）');
+                // 空欄なら年度の初め・終わり（入力欄の min・max に年度の日付が入っている）
+                set('period', `${date(start.value || start.min)}〜${date(end.value || end.max)}`);
+                set('grade', grade.selectedOptions[0]?.textContent ?? '');
+                set('teachers', document.querySelectorAll('#teacher-chips input[name="teacher_ids[]"]').length);
+                // チェックを外した生徒は受講生にならないので、数えない
+                set('students', form.querySelectorAll('input[name="student_ids[]"]:checked').length);
+            }
+
+            step.addEventListener('change', fill);
+            fill();
         });
     </script>
     <svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="display: none;">

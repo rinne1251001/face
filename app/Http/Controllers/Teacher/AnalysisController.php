@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Teacher;
 
+use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Enrollment;
@@ -13,6 +14,9 @@ use App\Models\Subject;
 use App\Policies\StudentPolicy;
 use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
+use App\Services\LessonPlaces;
+use App\Services\SubjectClassMap;
+use App\Services\WeekTimetable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -23,6 +27,8 @@ use Illuminate\View\View;
 // コントローラーが使い回されたとき（Octane など）に、前のリクエストの集計結果が残ってしまうため
 class AnalysisController extends Controller
 {
+    use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
+
     // 一覧画面：受け持ちクラスごとの月別の出席率と今日の出欠、担当授業ごとの月別の出席率
     public function index(Request $request, AttendanceStats $stats): View
     {
@@ -54,7 +60,7 @@ class AnalysisController extends Controller
     }
 
     // クラスの詳細：生徒ごと・時限ごとの、月別の出席率
-    public function showClass(SchoolClass $class, AttendanceStats $stats): View
+    public function showClass(Request $request, SchoolClass $class, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         // 受け持ちのクラスかは、ルートの ->can('view', 'class')（SchoolClassPolicy）で確かめ済み
         $students = $class->students()
@@ -65,8 +71,23 @@ class AnalysisController extends Controller
         $records = $stats->forClass($class);
         $months = AttendanceStats::monthsSoFar($class->academicYear, $stats->now());
 
+        // クラスの1週間のカレンダー（管理者のクラスの詳細と同じ。このクラスの年度の授業のうち、このクラスが受ける時限だけ）
+        //   授業変更で、ふだんは受けない授業に移ってくることもあるので、年度の授業を全部渡して、クラスで絞り込む
+        //   どのクラスの授業かは、SubjectClassMap で SQL 1本で求める（受講生と在籍を読み込まない）
+        $calendar = $this->calendarWeek($request, $class->academicYear); // 表示する週（このクラスの年度のあいだだけ）
+        $yearSubjects = $classMap->apply(Subject::query()
+            ->where('academic_year_id', $class->academic_year_id)
+            ->with(['academicYear', 'schedules.rooms'])
+            ->orderBy('name')
+            ->get());
+
         return view('teacher.analyses.class', [
             'class' => $class,
+            // 授業名の下には、このクラスが受ける教室を出す（LessonPlaces::forClass()）
+            'week' => $timetable->build($calendar['monday'], $yearSubjects, $class->id, $places->forClass($class->id)),
+            ...$calendar,
+            // カレンダーの授業のうち、リンクにする授業（自分が担当している授業だけ。ほかの先生の授業は名前だけ）
+            'mySubjectIds' => $this->mySubjectIds($request),
             'students' => $students,
             'months' => $months,
             // 生徒ID => 表の1行分
@@ -80,7 +101,7 @@ class AnalysisController extends Controller
     // 生徒の詳細：全体の出席率、時限ごと・授業ごとの月別の出席率
     //   担任（今年度、この生徒のクラスを受け持っている）なら、生徒が受けているすべての授業
     //   担当授業の受講生というだけなら、自分の担当授業の分だけ（ほかの先生の授業の出欠は出さない）
-    public function showStudent(Request $request, Student $student, AttendanceStats $stats): View
+    public function showStudent(Request $request, Student $student, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         // 今年度の受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
         $teacher = $request->user('teacher');
@@ -92,14 +113,24 @@ class AnalysisController extends Controller
         $subjects = $student->subjects()
             ->where('subjects.academic_year_id', $year->id)
             ->when(! $isHomeroom, fn ($q) => $q->whereHas('teachers', fn ($t) => $t->whereKey($teacher->id)))
-            ->with('schedules')
+            ->with(['schedules.rooms', 'academicYear']) // academicYear … カレンダーで、授業の期間（前期・後期など）を調べるため。rooms … 教室名
             ->orderBySchedule()
             ->get();
         $records = $stats->forSubjects($subjects)->where('student_id', $student->id)->values();
+
+        // 生徒の1週間のカレンダー（出席率と同じ授業：担任ならすべての授業、担任でなければ自分の担当授業だけ）
+        //   クラスが決まっていれば、そのクラスが受ける時限だけ（クラスの授業変更でやめた時限は出さない）。未定なら、授業の時限すべて
+        $calendar = $this->calendarWeek($request, $year); // 表示する週（今年度のあいだだけ）
+        //   授業名の下には、この生徒の教室を出す（生徒ごとに選んだ教室 → なければクラスの教室。LessonPlaces::forStudent()）
+        $week = $timetable->build($calendar['monday'], $classMap->apply($subjects), $enrollment?->school_class_id, $places->forStudent($student, $enrollment?->school_class_id));
         $months = AttendanceStats::monthsSoFar($year, $stats->now());
 
         return view('teacher.analyses.student', [
             'student' => $student,
+            'week' => $week,
+            ...$calendar,
+            // カレンダーの授業のうち、リンクにする授業（自分が担当している授業だけ。ほかの先生の授業は名前だけ）
+            'mySubjectIds' => $this->mySubjectIds($request),
             'enrollment' => $enrollment, // 今年度の在籍（在籍していなければ null）
             'ownSubjectsOnly' => ! $isHomeroom, // 自分の担当授業の分だけを出しているか（画面に断り書きを出す）
             'subjects' => $subjects,
@@ -164,5 +195,15 @@ class AnalysisController extends Controller
             ->sortKeys()
             ->map(fn ($periodRecords) => AttendanceStats::row($periodRecords, $months))
             ->all();
+    }
+
+    // ログイン中の先生が担当している授業の ID（カレンダーで、授業の詳細へのリンクにする授業）
+    /** @return array<int, int> */
+    private function mySubjectIds(Request $request): array
+    {
+        /** @var \App\Models\Teacher $teacher ルートの auth:teacher で確かめ済み */
+        $teacher = $request->user('teacher');
+
+        return $teacher->subjects()->pluck('subjects.id')->map(fn ($id): int => (int) $id)->all();
     }
 }

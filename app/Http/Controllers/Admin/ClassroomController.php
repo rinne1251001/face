@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 // 必要なクラスや機能をインポートする
+use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\SchoolClass;
+use App\Services\ClassroomLessons;
+use App\Services\LessonPlaces;
+use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
@@ -20,6 +24,7 @@ use Illuminate\View\View;
 // クラス宣言
 class ClassroomController extends Controller
 {
+    use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
     use SortsList;
 
     // 一覧画面
@@ -101,13 +106,20 @@ class ClassroomController extends Controller
     {
         Classroom::create($this->validated($request));
 
-        return redirect()->route('admin.rooms.index')->with('status', '教室を追加しました。');
+        return redirect()->route('admin.rooms.show')->with('status', '教室を追加しました。');
     }
     // 詳細画面
-    public function show(Classroom $room): View
+    // 教室の詳細と、この教室で行う授業の1週間のカレンダー（?date= でその日の週）
+    public function show(Request $request, Classroom $room, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
     {
-        return view('admin.rooms.show', compact('room'));
+        $calendar = $this->calendarWeek($request); // 表示する週（教室は年度によらないので、範囲は制限しない）
 
+        return view('admin.rooms.show', [
+            'room' => $room,
+            // 授業名の下には、その日この教室を担当する先生を出す（LessonPlaces::teachersIn()）
+            'week' => $timetable->buildForClassroom($calendar['monday'], $room->id, $lessons, $places->teachersIn($room->id)),
+            ...$calendar,
+        ]);
     }
 
     // 編集画面
@@ -130,7 +142,7 @@ class ClassroomController extends Controller
     {
         $room->update($this->validated($request, $room));
 
-        return redirect()->route('admin.rooms.index')->with('status', '保存しました。');
+        return redirect()->route('admin.rooms.show')->with('status', '保存しました。');
     }
 
     // 削除処理

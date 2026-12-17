@@ -14,6 +14,7 @@ use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Services\LessonPlaces;
 use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
@@ -140,13 +141,13 @@ class SchoolClassController extends Controller
             return $schoolClass;
         });
 
-        return redirect()->route('admin.classes.index', ['year' => $year->year])
+        return redirect()->route('admin.classes.show', ['year' => $year->year])
             ->with('status', "「{$schoolClass->name}」を追加しました。");
     }
 
     // 詳細画面（クラスの生徒と、クラスとして受ける授業の1週間のカレンダー）
     // カレンダーは ?date=2026-11-09 でその日を含む週。省略すると今週（今日がこのクラスの年度でなければ、年度の最初の週）
-    public function show(Request $request, SchoolClass $schoolClass, WeekTimetable $timetable): View
+    public function show(Request $request, SchoolClass $schoolClass, WeekTimetable $timetable, LessonPlaces $places): View
     {
         $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
 
@@ -192,10 +193,11 @@ class SchoolClassController extends Controller
         //   （在籍は、この年度の分だけ読み込めばよい。授業の受講生のクラスは、授業の年度の在籍で決まるため）
         $subjects = Subject::query()
             ->where('academic_year_id', $year->id)
-            ->with(['academicYear', 'schedules', 'students.enrollments' => fn ($query) => $query->where('academic_year_id', $year->id)])
+            ->with(['academicYear', 'schedules.rooms', 'students.enrollments' => fn ($query) => $query->where('academic_year_id', $year->id)])
             ->orderBy('name')
             ->get();
-        ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod] = $timetable->build($monday, $subjects, $schoolClass->id);
+        // 授業名の下には、このクラスが受ける教室を出す（schedules.rooms … 教室を決める「教室と担当教師」の行）
+        ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod] = $timetable->build($monday, $subjects, $schoolClass->id, $places->forClass($schoolClass->id));
 
         return view('admin.classes.show', [
             'schoolClass' => $schoolClass,
@@ -235,7 +237,7 @@ class SchoolClassController extends Controller
             $schoolClass->teachers()->sync($teacherIds);
         });
 
-        return redirect()->route('admin.classes.index', ['year' => $year->year])->with('status', '保存しました。');
+        return redirect()->route('admin.classes.show', ['year' => $year->year])->with('status', '保存しました。');
     }
 
     public function destroy(SchoolClass $schoolClass): RedirectResponse

@@ -16,11 +16,6 @@
         border: 2px solid transparent;
         display: block;
     }
-
-    hr {
-        color: var(--color-main);
-        margin-block: 70px;
-    }
 </style>
 @endpush
 @section('content')

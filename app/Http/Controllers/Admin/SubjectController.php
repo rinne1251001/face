@@ -172,7 +172,7 @@ class SubjectController extends Controller
             return [$subject, $this->syncStudents->handle($subject, $classIds, $students)];
         });
 
-        return redirect()->route('admin.subjects.index', ['year' => $year->year])
+        return redirect()->route('admin.subjects.show', ['year' => $year->year])
             ->with('status', "「{$subject->name}（{$subject->schedule_label}）」を追加しました。".$this->studentsMessage($counts));
     }
 
@@ -204,7 +204,7 @@ class SubjectController extends Controller
             return $this->syncStudents->handle($subject, $classIds, $students);
         });
 
-        return redirect()->route('admin.subjects.index', ['year' => $year->year])
+        return redirect()->route('admin.subjects.show', ['year' => $year->year])
             ->with('status', '保存しました。'.$this->studentsMessage($counts));
     }
 
