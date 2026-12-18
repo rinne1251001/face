@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\Faces\FaceMatchRequest;
 use App\Models\MatchLog;
 use App\Models\Student;
 use App\Services\Face\FaceIndex;
@@ -12,7 +13,6 @@ use App\Services\Face\FaceVector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // 照合テスト（管理者がしきい値を調整するための画面。出席は記録しない）
@@ -28,16 +28,9 @@ class FaceMatchController extends Controller
         ]);
     }
 
-    public function match(Request $request, FaceIndex $faceIndex): JsonResponse
+    // 入力のチェック（モデルのバージョン・特徴量・なりすまし対策の値）は FaceMatchRequest
+    public function match(FaceMatchRequest $request, FaceIndex $faceIndex): JsonResponse
     {
-        $request->validate([
-            'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
-            'embedding' => ['required', 'array'],
-            // なりすまし対策の値（カメラで照合したときだけ送られてくる。画像ファイルのときは null）
-            'real' => ['nullable', 'numeric', 'between:0,1'],
-            'live' => ['nullable', 'numeric', 'between:0,1'],
-        ], ['model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。']);
-
         $query = FaceVector::normalize($request->input('embedding'));
         $result = $faceIndex->identify($query);
 

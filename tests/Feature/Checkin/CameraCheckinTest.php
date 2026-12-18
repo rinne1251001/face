@@ -7,6 +7,7 @@ namespace Tests\Feature\Checkin;
 use App\Enums\CheckinMode;
 use App\Models\Attendance;
 use App\Models\Camera;
+use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\Checkin\ClassroomAttendees;
@@ -97,6 +98,49 @@ class CameraCheckinTest extends TestCase
         $this->assertSame(1, Attendance::query()->where('student_id', $this->student->id)->where('camera_id', $this->camera->id)->count());
     }
 
+    // 入校証＋顔認証：顔認証（store）で一緒に届く IDm も、card と同じ ResolveCardTouch::handle() で確かめる
+    //   タッチの記録は card のときの1行だけ（store では増やさない）
+    public function test_card_then_face_records_attendance_with_one_touch(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::CardFace);
+        $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => true]);
+
+        $this->postJson(route('camera.checkin.card'), ['idm' => '0123456789ABCDEF', 'request_id' => (string) Str::uuid()])
+            ->assertOk()->assertJsonPath('result', 'ready');
+        $this->postJson(route('camera.checkin.store'), $this->facePayload() + ['idm' => '0123456789abcdef'])
+            ->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->assertSame(1, CardRead::query()->count());
+        $this->assertSame(1, Attendance::query()->where('student_id', $this->student->id)->count());
+    }
+
+    // かざしてから顔を写すまでの間に、入校証・生徒が停止されたとき：card と同じ文で断る（タッチの記録も増やさない）
+    public function test_face_with_unusable_card_is_rejected_with_card_messages(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::CardFace);
+        $card = $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => false]);
+
+        $this->postJson(route('camera.checkin.store'), $this->facePayload() + ['idm' => '0123456789ABCDEF'])
+            ->assertOk()
+            ->assertJsonPath('result', 'card_inactive')
+            ->assertJsonPath('message', '使用停止中の入校証です。');
+
+        $card->update(['is_active' => true]);
+        $this->student->update(['is_active' => false]);
+        $this->postJson(route('camera.checkin.store'), $this->facePayload() + ['idm' => '0123456789ABCDEF'])
+            ->assertOk()
+            ->assertJsonPath('result', 'card_inactive')
+            ->assertJsonPath('message', "{$this->student->name} さんは停止中のため、受け付けできません。");
+
+        $this->postJson(route('camera.checkin.store'), $this->facePayload() + ['idm' => 'FFFFFFFFFFFFFFFF'])
+            ->assertOk()
+            ->assertJsonPath('result', 'unknown_card')
+            ->assertJsonPath('message', '登録されていない入校証です。管理者に登録を依頼してください。');
+
+        $this->assertSame(0, CardRead::query()->count());
+        $this->assertSame(0, Attendance::query()->count());
+    }
+
     // クラスのある授業で、授業の年度に在籍していてクラスだけ未定の生徒も、この教室のカメラで受け付ける
     //   （以前は「在籍がない生徒」だけをクラス未定としていたため、受講者にならなかった）
     public function test_unassigned_student_of_class_subject_is_accepted(): void
@@ -133,6 +177,19 @@ class CameraCheckinTest extends TestCase
         // 受付時間の外（1限の受付が終わったあと）には、だれもいない
         $later = $attendees->at($this->camera->classroom_id, CarbonImmutable::parse(self::TODAY.' 12:00'));
         $this->assertSame([], $later->studentIds());
+    }
+
+    // 顔認証の画面が送る値（使い捨ての値は、この試験では確かめない）
+    /** @return array<string, mixed> */
+    private function facePayload(): array
+    {
+        return [
+            'model_version' => config('face.model_version'),
+            'embedding' => $this->capture($this->student),
+            'real' => 0.99,
+            'live' => 0.99,
+            'request_id' => (string) Str::uuid(),
+        ];
     }
 
     // クラスのある授業（水曜 1限。クラスの行の教室が、このカメラの教室）と、そのクラスの生徒

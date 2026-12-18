@@ -14,6 +14,7 @@ use App\Enums\CheckinMode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Camera\CameraCardRequest;
 use App\Http\Requests\Camera\CameraCheckinRequest;
+use App\Http\Requests\Camera\CameraModeRequest;
 use App\Http\Resources\CheckinResource;
 use App\Models\Camera;
 use App\Models\StudentCard;
@@ -36,7 +37,6 @@ use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Vite;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Throwable;
 
@@ -123,14 +123,14 @@ class MatchController extends Controller
 
     // 受付の一時停止・再開と、受付の方法の切り替え（パスワードがいる）
     //   カメラの行の、その列だけを書き換える（同時に動いているほかのリクエストに上書きされない。Camera::updateCheckinState()）
-    public function mode(Request $request, CameraUnlock $unlock): JsonResponse
+    //   入力のチェックは CameraModeRequest
+    public function mode(CameraModeRequest $request, CameraUnlock $unlock): JsonResponse
     {
-        $request->validate(['action' => ['required', Rule::in(['pause', 'resume', ...CheckinMode::values()])]]);
         $camera = $this->camera($request);
         $unlock->check($request, $camera);
 
         // [受付の方法, 一時停止するか]（null は変えない）
-        $action = $request->string('action')->toString();
+        $action = $request->action();
         [$mode, $paused] = match ($action) {
             'pause' => [null, true],
             'resume' => [null, false],

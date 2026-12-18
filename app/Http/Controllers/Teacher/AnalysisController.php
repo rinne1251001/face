@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Teacher;
 use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
@@ -62,7 +63,7 @@ class AnalysisController extends Controller
     }
 
     // クラスの詳細：生徒ごと・時限ごとの、月別の出席率
-    public function showClass(Request $request, SchoolClass $class, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
+    public function showClass(DateQueryRequest $request, SchoolClass $class, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         // 受け持ちのクラスかは、ルートの ->can('view', 'class')（SchoolClassPolicy）で確かめ済み
         $students = $class->students()
@@ -103,7 +104,7 @@ class AnalysisController extends Controller
     // 生徒の詳細：全体の出席率、時限ごと・授業ごとの月別の出席率
     //   担任（今年度、この生徒のクラスを受け持っている）なら、生徒が受けているすべての授業
     //   担当授業の受講生というだけなら、自分の担当授業の分だけ（ほかの先生の授業の出欠は出さない）
-    public function showStudent(Request $request, Student $student, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
+    public function showStudent(DateQueryRequest $request, Student $student, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         // 今年度の受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
         $teacher = $this->currentTeacher($request);

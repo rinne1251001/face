@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\SchoolClassRequest;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
@@ -22,7 +24,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // クラスの一覧・追加・編集・削除（管理者のみ）
@@ -127,12 +128,12 @@ class SchoolClassController extends Controller
         return view('admin.classes.form', $this->formData($year, new SchoolClass(['grade' => 1])));
     }
 
-    public function store(Request $request): RedirectResponse
+    // 入力のチェックと年度（読み取り専用なら 403）は SchoolClassRequest
+    public function store(SchoolClassRequest $request): RedirectResponse
     {
-        $year = $this->yearOrFail($request);
-        $this->ensureEditable($year);
-
-        [$data, $teacherIds] = $this->validated($request, $year);
+        $year = $request->year();
+        $data = $request->toAttributes();
+        $teacherIds = $request->teacherIds();
 
         $schoolClass = DB::transaction(function () use ($year, $data, $teacherIds): SchoolClass {
             $schoolClass = $year->schoolClasses()->create($data);
@@ -147,10 +148,9 @@ class SchoolClassController extends Controller
 
     // 詳細画面（クラスの生徒と、クラスとして受ける授業の1週間のカレンダー）
     // カレンダーは ?date=2026-11-09 でその日を含む週。省略すると今週（今日がこのクラスの年度でなければ、年度の最初の週）
-    public function show(Request $request, SchoolClass $schoolClass, WeekTimetable $timetable, LessonPlaces $places): View
+    //   ?date= の形は DateQueryRequest で確かめる
+    public function show(DateQueryRequest $request, SchoolClass $schoolClass, WeekTimetable $timetable, LessonPlaces $places): View
     {
-        $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
-
         // 画面で使う関連を、まとめて読み込む（関連ごとに SQL 1回。ビューで $schoolClass->teachers などと書いても、もう SQL は出ない）
         $schoolClass->load([
             'classroom',    // ホームルームの教室（未設定なら null）
@@ -224,12 +224,11 @@ class SchoolClassController extends Controller
         return view('admin.classes.form', $this->formData($schoolClass->academicYear, $schoolClass));
     }
 
-    public function update(Request $request, SchoolClass $schoolClass): RedirectResponse
+    public function update(SchoolClassRequest $request, SchoolClass $schoolClass): RedirectResponse
     {
-        $year = $schoolClass->academicYear;
-        $this->ensureEditable($year);
-
-        [$data, $teacherIds] = $this->validated($request, $year, $schoolClass);
+        $year = $request->year(); // クラスの年度
+        $data = $request->toAttributes();
+        $teacherIds = $request->teacherIds();
 
         DB::transaction(function () use ($schoolClass, $data, $teacherIds): void {
             $schoolClass->update($data);
@@ -286,38 +285,6 @@ class SchoolClassController extends Controller
                 'can_login' => $teacher->can_login, // false なら「ログインできない設定」と小さく出す
             ])->values(),
         ];
-    }
-
-    // [クラスの項目, 担任の教師IDの配列] を返す
-    /** @return array{array<string, mixed>, list<int>} */
-    private function validated(Request $request, AcademicYear $year, ?SchoolClass $schoolClass = null): array
-    {
-        $maxGrade = Department::maxYears();
-
-        $data = $request->validate([
-            // 同じ年度の中で、クラス名が重複しないように（年度が違えば同じ名前でもよい）
-            'name' => ['required', 'string', 'max:50',
-                Rule::unique('school_classes')->where('academic_year_id', $year->id)->ignore($schoolClass)],
-            'grade' => ['required', 'integer', "between:1,{$maxGrade}"],
-            // ホームルームの教室（「未設定」を選ぶと空 → null で保存される）
-            'classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'],
-            // 担任（0人でもよい。何人でも）。1つもチェックしなければ送られてこない
-            'teacher_ids' => ['nullable', 'array'],
-            'teacher_ids.*' => ['integer', 'distinct', 'exists:teachers,id'],
-        ], [
-            'name.unique' => "{$year->label}には、「:input」というクラスが既にあります。",
-        ], [
-            'name' => 'クラス名',
-            'grade' => '学年',
-            'classroom_id' => 'ホームルームの教室',
-            'teacher_ids' => '担任',
-            'teacher_ids.*' => '担任',
-        ]);
-
-        $teacherIds = array_values(array_map('intval', $data['teacher_ids'] ?? []));
-        unset($data['teacher_ids']);
-
-        return [$data, $teacherIds];
     }
 
     // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）

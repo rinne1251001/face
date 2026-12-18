@@ -15,7 +15,6 @@ use App\Http\Requests\Teacher\TeacherCardRequest;
 use App\Http\Requests\Teacher\TeacherCheckinRequest;
 use App\Http\Resources\CheckinResource;
 use App\Models\Student;
-use App\Models\StudentCard;
 use App\Models\Subject;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinReply;
@@ -164,7 +163,7 @@ class CheckinController extends Controller
 
     // 顔の特徴量を受け取り、照合して出席を記録する（カメラの受付と同じ部品を使う）
     // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
-    public function store(TeacherCheckinRequest $request, Subject $subject, MatchFace $matchFace, RecordAttendance $record): JsonResponse
+    public function store(TeacherCheckinRequest $request, Subject $subject, MatchFace $matchFace, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
 
@@ -180,13 +179,16 @@ class CheckinController extends Controller
         }
 
         // 1. 入校証の持ち主（入校証を使わない受付のときは null）
+        //    card と同じ ResolveCardTouch::handle() で確かめる（返す文も同じ。カメラの受付とも同じ）
+        //    タッチの記録は card のときに残しているので、ここでは request_id・端末を渡さない（記録を増やさない）
         $cardStudent = null;
         $idm = $request->idm();
         if ($idm !== null) {
-            $cardStudent = StudentCard::usable()->where('idm', $idm)->first()?->student;
-            if ($cardStudent === null || ! $cardStudent->is_active) {
-                return CheckinResource::reply(CheckinReply::of(CheckinResult::UnknownCard, '登録されていない（または使えない）入校証です。'));
+            $owner = $resolveCard->handle($idm);
+            if ($owner instanceof CheckinReply) {
+                return CheckinResource::reply($owner);
             }
+            $cardStudent = $owner;
         }
 
         // 2. 入校証の持ち主が、この授業・この時限の受講者か（照合する前に断る。card で確かめ済みなので、ふつうは来ない）

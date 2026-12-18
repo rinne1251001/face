@@ -12,6 +12,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\UsesClock;
+use App\Http\Requests\Teacher\ReviewAttendanceRequest;
+use App\Http\Requests\Teacher\SubjectAttendanceRequest;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\Student;
@@ -21,9 +24,7 @@ use App\Services\LessonRoster;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
@@ -45,14 +46,13 @@ class AttendanceController extends Controller
 
     // 授業の出席一覧（?date=2026-10-05 で日付を指定。省略すると今日）
     //   その日のこの授業の時限を、すべて列に並べる（3〜5限の授業なら 3限・4限・5限 の3列）
-    public function attendance(Request $request, Subject $subject, SchoolCalendar $calendar): View
+    public function attendance(DateQueryRequest $request, Subject $subject, SchoolCalendar $calendar): View
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $now = $this->now(); // このリクエストの「今」は1回だけ取る
         $today = $now->startOfDay();
 
-        $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
-        $date = $request->filled('date') ? self::day($request->string('date')->toString()) : $today;
+        $date = $request->filled('date') ? self::day($request->string('date')->toString()) : $today; // ?date= の形は DateQueryRequest で確かめてある
         $year = $subject->academicYear; // 生徒のクラスは、この授業の年度の在籍で決まる
 
         $view = [
@@ -137,46 +137,38 @@ class AttendanceController extends Controller
 
     // 遅れて届いた打刻（needs_review）を、まとめて確認済みにする（この授業・この日の分。出欠は変えない）
     //   出欠が違っていたときは、表で変えて「反映」する（そのときも印は外れる）
-    public function review(Request $request, Subject $subject, ConfirmReviews $confirmReviews): RedirectResponse
+    //   入力のチェック（日付は今日まで）は ReviewAttendanceRequest
+    public function review(ReviewAttendanceRequest $request, Subject $subject, ConfirmReviews $confirmReviews): RedirectResponse
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $teacher = $this->currentTeacher($request);
-        $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（入力の日付の確認と、読み取り専用の年度の判定）
+        $today = $request->today(); // このリクエストの「今日」（入力の日付の確認と同じ。読み取り専用の年度の判定に使う）
+        $date = $request->attendanceDate();
 
-        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today->toDateString()]]);
         // 読み取り専用の年度は変更させない（授業の年度と、その日を含む年度の両方。担任のクラスの表と同じ）
         $this->ensureEditable($subject->academicYear, $today);
-        $this->ensureDateEditable(self::day($data['date']), $today);
+        $this->ensureDateEditable($date, $today);
 
         $count = $confirmReviews->handle(
-            Attendance::query()->where('subject_id', $subject->id)->where('date', $data['date']),
+            Attendance::query()->where('subject_id', $subject->id)->where('date', $date->toDateString()),
             $teacher,
         );
 
         return redirect()
-            ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $data['date']])
+            ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()])
             ->with('status', $count > 0 ? "要確認の打刻を{$count}件、確認済みにしました。" : '確認済みにする打刻はありませんでした。');
     }
 
     // 表から出欠をまとめて変更する（変更したセルだけが送られてくる）
     //   statuses[生徒ID][時限] = present / absent / excused / late、または未記録（AttendanceStatus::UNRECORDED。記録を消して未記録に戻す）
-    public function update(Request $request, Subject $subject, ApplyManualChanges $applyChanges): RedirectResponse
+    //   入力のチェック（日付は今日まで・出欠の値）は SubjectAttendanceRequest
+    public function update(SubjectAttendanceRequest $request, Subject $subject, ApplyManualChanges $applyChanges): RedirectResponse
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $teacher = $this->currentTeacher($request);
-        $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（入力の日付の確認と、読み取り専用の年度の判定）
+        $today = $request->today(); // このリクエストの「今日」（入力の日付の確認と同じ。読み取り専用の年度の判定に使う）
+        $date = $request->attendanceDate();
 
-        $data = $request->validate([
-            'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today->toDateString()],
-            'statuses' => ['nullable', 'array'],
-            'statuses.*' => ['array'],
-            'statuses.*.*' => ['required', Rule::in(AttendanceStatus::formValues())],
-        ], [
-            'date.before_or_equal' => '未来の日付の出席は、まだ登録できません。',
-            'statuses.*.*.in' => '出欠の選び方が正しくありません。',
-        ]);
-
-        $date = self::day($data['date']);
         // 読み取り専用の年度の出席は変更させない（授業の年度と、その日を含む年度の両方。担任のクラスの表と同じ）
         $this->ensureEditable($subject->academicYear, $today);
         $this->ensureDateEditable($date, $today);
@@ -184,7 +176,7 @@ class AttendanceController extends Controller
         // 変更してよいセル（$takes で許可されている生徒×時限）だけを ManualChange に変換する
         ['takes' => $takes] = $this->rosterFor($subject, $date);
         $changes = [];
-        foreach ($data['statuses'] ?? [] as $studentId => $byPeriod) {
+        foreach ($request->statuses() as $studentId => $byPeriod) {
             foreach ($byPeriod as $period => $status) {
                 $sid = (int) $studentId;
                 $per = (int) $period;

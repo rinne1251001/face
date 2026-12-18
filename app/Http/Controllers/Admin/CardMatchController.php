@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\Cards\CardLinkRequest;
+use App\Http\Requests\Admin\Cards\CardStudentSearchRequest;
+use App\Http\Requests\Admin\Cards\CardTouchRequest;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Support\Like;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -19,14 +21,6 @@ use Illuminate\View\View;
 // ※ 入校証の一覧・編集・削除（CRUD）は、まだ作っていない
 class CardMatchController extends Controller
 {
-    // IDm のバリデーション（16桁の16進数）
-    private const IDM_RULE = ['required', 'string', 'regex:'.StudentCard::IDM_PATTERN];
-
-    private const IDM_MESSAGES = [
-        'idm.required' => 'IDm が送信されていません。',
-        'idm.regex' => 'IDm の形式が正しくありません（16桁の16進数である必要があります）。',
-    ];
-
     // 照合・登録の画面
     public function show(): View
     {
@@ -34,10 +28,10 @@ class CardMatchController extends Controller
     }
 
     // タッチされた入校証を照合する（はじめての入校証は、誰のものでもない入校証として自動で登録する）
-    public function touch(Request $request): JsonResponse
+    //   入力のチェック（IDm は16桁の16進数）は CardTouchRequest
+    public function touch(CardTouchRequest $request): JsonResponse
     {
-        $validated = $request->validate(['idm' => self::IDM_RULE], self::IDM_MESSAGES);
-        $idm = (string) StudentCard::normalizeIdm($validated['idm']);
+        $idm = $request->idm();
 
         $isNew = ! StudentCard::where('idm', $idm)->exists();
 
@@ -71,10 +65,10 @@ class CardMatchController extends Controller
 
     // 名前・フリガナ・学籍番号で生徒を探す（入校証に登録する生徒を選ぶため）
     // 生徒の名前を URL やアクセスログに残さないよう、検索語は POST の本文で受け取る
-    public function students(Request $request): JsonResponse
+    //   入力のチェックは CardStudentSearchRequest
+    public function students(CardStudentSearchRequest $request): JsonResponse
     {
-        $validated = $request->validate(['q' => ['required', 'string', 'max:50']]);
-        $keyword = trim($validated['q']);
+        $keyword = $request->keyword();
 
         // フリガナは「ひらがな」「カタカナ」どちらで保存されていても見つかるようにする
         // （% と _ はワイルドカードとして扱われるが、検索結果が広がるだけなので問題ない）
@@ -102,16 +96,10 @@ class CardMatchController extends Controller
     }
 
     // 生徒が決まっていない入校証に、生徒を登録する
-    public function link(Request $request): JsonResponse
+    //   入力のチェック（IDm・生徒があるか）は CardLinkRequest
+    public function link(CardLinkRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'idm' => self::IDM_RULE,
-            'student_id' => ['required', 'integer', 'exists:students,id'],
-        ], self::IDM_MESSAGES + [
-            'student_id.required' => '生徒を選んでください。',
-            'student_id.exists' => '選んだ生徒が見つかりません。',
-        ]);
-        $idm = (string) StudentCard::normalizeIdm($validated['idm']);
+        $idm = $request->idm();
 
         $card = StudentCard::where('idm', $idm)->first();
         if ($card === null) {
@@ -121,7 +109,7 @@ class CardMatchController extends Controller
             return response()->json(['message' => '使用停止中の入校証には生徒を登録できません。'], 422);
         }
 
-        $student = Student::with('currentEnrollment.schoolClass')->findOrFail((int) $validated['student_id']);
+        $student = Student::with('currentEnrollment.schoolClass')->findOrFail($request->studentId());
         if (! $student->is_active) {
             return response()->json(['message' => '停止中の生徒は登録できません。'], 422);
         }

@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -44,6 +45,17 @@ class AcademicYear extends Model
     public function enrollments(): HasMany
     {
         return $this->hasMany(Enrollment::class);
+    }
+
+    // 年度更新の進級の対象：この年度の在籍のうち、年度末の結果がまだ決まっていないもの
+    //   （年度更新の画面と、登録のときの入力のチェック・進級で同じものを使う。Admin\AcademicYearController・AcademicYearRequest）
+    /** @return Collection<int, Enrollment> */
+    public function promotionTargets(): Collection
+    {
+        return $this->enrollments()
+            ->whereNull('result')
+            ->with(['student', 'department', 'schoolClass'])
+            ->get();
     }
 
     // その日を含む年度（なければ null）

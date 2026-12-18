@@ -18,8 +18,9 @@
                     {{-- 持ち主がまだいない入校証もある（入校証をかざして、はじめて登録されたものなど） --}}
                     <td><a href="{{ route('admin.cards.show', $card) }}">{{ $card->idm }}</a></td>
                     <td>
-                        @if ( $card->student->name )</a>
-                            <a href="{{ route('admin.students.show', $card) }}">{{ $card->student->name }}
+                        {{-- 持ち主のいない入校証は $card->student が null（以前は ->name を読んで 500 になっていた）。リンク先は持ち主の生徒 --}}
+                        @if ($card->student !== null)
+                            <a href="{{ route('admin.students.show', $card->student) }}">{{ $card->student->name }}</a>
                         @else
                             持ち主なし
                         @endif

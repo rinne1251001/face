@@ -30,7 +30,7 @@
                         <td>{{ $department->years ? $department->years . '年' : '未設定' }}</td>
                     </tr>
                     <tr>
-                        <th>生徒数</th>
+                        <th>生徒数（{{ $year?->label ?? '今年度' }}）</th>
                         <td>{{ $department->students_count }}名</td>
                     </tr>
                 </table>

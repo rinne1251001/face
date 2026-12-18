@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Teacher;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Auth\TeacherLoginRequest;
 use App\Models\Teacher;
 use App\Services\Auth\LoginAttempts;
 use App\Services\Checkin\ChallengeIssuer;
@@ -28,19 +29,10 @@ class LoginController extends Controller
         ]);
     }
 
-    public function login(Request $request, LoginAttempts $attempts): RedirectResponse
+    // 入力のチェックは TeacherLoginRequest（ログインID・パスワードが空でないか・ログインIDの形）
+    public function login(TeacherLoginRequest $request, LoginAttempts $attempts): RedirectResponse
     {
-        $credentials = $request->validate([
-            'login_id' => [
-                'required',
-                'string',
-                'max:50',
-                'regex:/^[a-zA-Z0-9_-]+$/',
-            ],
-            'password' => ['required', 'string'],
-        ], [
-            'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください。',
-        ]);
+        $credentials = $request->credentials();
 
         $attempts->ensureCanTry('teacher', $credentials['login_id']);
 

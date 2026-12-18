@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Concerns;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
 // 一覧の「学科・学年・クラス」での絞り込み（入校証一覧・顔写真一覧・そっくり一覧で使う）
@@ -42,7 +43,7 @@ trait FiltersByEnrollment
     /** @param  array{department_id: int, grade: int, class_id: int}  $filters */
     protected function enrollmentCondition(AcademicYear $year, array $filters): Closure
     {
-        return fn ($e) => $e
+        return fn (Builder $e) => $e
             ->where('academic_year_id', $year->id)
             ->when($filters['department_id'] > 0, fn ($e) => $e->where('department_id', $filters['department_id']))
             ->when($filters['grade'] > 0, fn ($e) => $e->where('grade', $filters['grade']))

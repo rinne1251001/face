@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Subjects;
 
 /**
- * 授業の登録・編集画面から送られてきた値（Admin\SubjectController::validated() で確かめて、保存する形にそろえたもの）
+ * 授業の登録・編集画面から送られてきた値（Requests\Admin\SubjectRequest で確かめて、toInput() で保存する形にそろえたもの）
  *   以前は [授業の項目, 曜日・時限, 担当教師, クラス, 受講生] の5つを並べた配列で返していたため、
  *   受け取る側で順番を取り違えても、PHPStan では気づけなかった。名前の付いたプロパティにして、取り違えられないようにする
  */
@@ -26,4 +26,18 @@ final readonly class SubjectInput
         public array $classIds,
         public ?array $students,
     ) {}
+
+    /**
+     * 「教室と担当教師」の1行分の値を、数字（選んでいなければ null）にそろえる
+     *   保存する値（SubjectRequest::toInput()）と、入力エラーで戻ってきた画面（Admin\SubjectController::roomsForForm()）で同じそろえ方をする
+     *
+     * @param  array<mixed>  $room
+     * @return array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}
+     */
+    public static function roomRow(array $room): array
+    {
+        $id = static fn (string $key): ?int => is_numeric($room[$key] ?? null) ? (int) $room[$key] : null;
+
+        return ['school_class_id' => $id('school_class_id'), 'classroom_id' => $id('classroom_id'), 'teacher_id' => $id('teacher_id')];
+    }
 }

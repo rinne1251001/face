@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\AcademicYearRequest;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
@@ -18,8 +19,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // 年度の一覧と、年度更新（管理者のみ）
@@ -58,7 +57,7 @@ class AcademicYearController extends Controller
             // クラスコピーの「ホームルームの教室」の選択肢（階 → 教室名の順。クラスの画面と同じ）
             'classrooms' => Classroom::query()->orderBy('floor')->orderBy('name')->get(),
             // 進級の対象の生徒（画面の検索と人数の集計に使う。必要な項目だけ渡す）
-            'students' => $this->promotionTargets($from)
+            'students' => ($from?->promotionTargets() ?? new Collection)
                 ->map(fn (Enrollment $enrollment) => [
                     'id' => $enrollment->student_id,
                     'name' => $enrollment->student->name,
@@ -79,11 +78,11 @@ class AcademicYearController extends Controller
     }
 
     // 年度更新の登録（途中で1つでも失敗したら、何も登録しない）
-    public function store(Request $request, FaceIndexVersion $faceVersion): RedirectResponse
+    //   入力のチェックは AcademicYearRequest（コピー元の年度と進級の対象も、そこで求めたものを使う）
+    public function store(AcademicYearRequest $request, FaceIndexVersion $faceVersion): RedirectResponse
     {
-        $from = AcademicYear::newest();
-        $targets = $this->promotionTargets($from);
-        $data = $this->validated($request, $from, $targets);
+        $targets = $request->targets();
+        $data = $request->validated();
 
         [$year, $disabled] = DB::transaction(function () use ($data, $targets, $faceVersion) {
             // 1. 年度を作る
@@ -165,20 +164,6 @@ class AcademicYearController extends Controller
                 .($disabled > 0 ? "教師{$disabled}人をログインできない設定にしました。" : ''));
     }
 
-    // 進級の対象：コピー元の年度の在籍のうち、年度末の結果がまだ決まっていないもの
-    /** @return Collection<int, Enrollment> */
-    private function promotionTargets(?AcademicYear $from): Collection
-    {
-        if ($from === null) {
-            return new Collection;
-        }
-
-        return $from->enrollments()
-            ->whereNull('result')
-            ->with(['student', 'department', 'schoolClass'])
-            ->get();
-    }
-
     // 過去の年度の編集を許可する（読み取り専用を解除する）
     public function unlock(AcademicYear $academicYear): RedirectResponse
     {
@@ -200,94 +185,5 @@ class AcademicYearController extends Controller
         return redirect()
             ->route('admin.years.index', ['year' => $academicYear->year])
             ->with('status', "{$academicYear->label}を読み取り専用に戻しました。");
-    }
-
-    // 入力のチェック。チェック済みの値だけを返す
-    /**
-     * @param  Collection<int, Enrollment>  $targets
-     * @return array<string, mixed>
-     */
-    private function validated(Request $request, ?AcademicYear $from, Collection $targets): array
-    {
-        $maxGrade = Department::maxYears();
-
-        // 表の行のうち、登録する行だけを残す（「追加」を押していない予備の行と、コピーのチェックを外した行は除く）
-        // 行の番号（キー）は変えない。エラーの「◯行目」が画面の行と合うようにするため
-        $rows = fn (string $key) => array_filter(
-            (array) $request->input($key, []),
-            fn ($row) => is_array($row) && ! empty($row['added']) && ! empty($row['copy']),
-        );
-
-        $input = [
-            'year' => $request->input('year'),
-            'start_date' => $request->input('start_date'),
-            'end_date' => $request->input('end_date'),
-            // 生徒を選んでいない行は無視する
-            'adjustments' => array_filter(
-                (array) $request->input('adjustments', []),
-                fn ($row) => is_array($row) && filled($row['student_id'] ?? null),
-            ),
-            // 教師コピー：画面に出ていた教師（listed）のうち、チェック（copy）を外した教師のID
-            // （画面に出ていなかった教師は、ここに入らないので何も変わらない）
-            'teachers_off' => collect((array) $request->input('teachers', []))
-                ->filter(fn ($row) => is_array($row) && ! empty($row['listed']) && empty($row['copy']))
-                ->keys()
-                ->filter(fn ($id) => is_numeric($id))
-                ->map(fn ($id) => (int) $id)
-                ->values()
-                ->all(),
-            'classes' => $rows('classes'),
-            'subjects' => $rows('subjects'),
-        ];
-
-        $rules = [
-            'year' => ['required', 'integer', 'between:2000,2100', 'unique:academic_years,year'],
-            'start_date' => ['required', 'date'],
-            'end_date' => ['required', 'date', 'after:start_date'],
-            'adjustments' => ['array'],
-            // 対象の生徒だけ。同じ生徒を2行に書けない
-            'adjustments.*.student_id' => ['required', 'integer', 'distinct', Rule::in($targets->pluck('student_id')->all())],
-            'adjustments.*.action' => ['required', Rule::in(['repeat', 'withdraw'])],
-            'adjustments.*.grade' => ['nullable', 'integer', "between:1,{$maxGrade}"], // 退学のときは送られてこない
-            'teachers_off' => ['array', 'max:5000'],
-            'teachers_off.*' => ['integer'],
-            'classes' => ['array', 'max:200'],
-            'classes.*.name' => ['required', 'string', 'max:50', 'distinct:strict,ignore_case'], // 同じ年度に同じ名前のクラスは作れない
-            'classes.*.grade' => ['required', 'integer', "between:1,{$maxGrade}"],
-            'classes.*.classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'], // 「未設定」なら空 → null
-            'subjects' => ['array', 'max:500'],
-            'subjects.*.name' => ['required', 'string', 'max:100'],
-            'subjects.*.grade' => ['required', 'integer', "between:1,{$maxGrade}"],
-        ];
-
-        // 期間は、前の年度と重ならないようにする
-        if ($from !== null) {
-            $rules['start_date'][] = 'after:'.$from->end_date->toDateString();
-        }
-
-        return Validator::make($input, $rules, [
-            'year.unique' => ':input年度は既に登録されています。',
-            'start_date.after' => '開始日は、前の年度の終了日より後にしてください。',
-            'end_date.after' => '終了日は、開始日より後にしてください。',
-            'adjustments.*.student_id.distinct' => '個別調整に同じ生徒が2回入っています。',
-            'adjustments.*.student_id.in' => '個別調整に、進級の対象ではない生徒が入っています。',
-            'classes.*.name.required' => ':position行目のクラス名を入力してください（コピーしない行は、チェックを外してください）。',
-            'classes.*.name.distinct' => ':position行目のクラス名「:input」が重複しています。',
-            'subjects.*.name.required' => ':position行目の授業名を入力してください（コピーしない行は、チェックを外してください）。',
-        ], [
-            'year' => '新年度',
-            'start_date' => '開始日',
-            'end_date' => '終了日',
-            'adjustments.*.student_id' => '個別調整の生徒',
-            'adjustments.*.action' => '個別調整の処理',
-            'adjustments.*.grade' => '個別調整の進級学年',
-            'teachers_off' => '教師コピー',
-            'teachers_off.*' => '教師コピー',
-            'classes.*.name' => ':position行目のクラス名',
-            'classes.*.grade' => ':position行目のクラスの学年',
-            'classes.*.classroom_id' => ':position行目のクラスのホームルームの教室',
-            'subjects.*.name' => ':position行目の授業名',
-            'subjects.*.grade' => ':position行目の授業の学年',
-        ])->validate();
     }
 }

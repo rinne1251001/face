@@ -94,7 +94,7 @@ return [
     'encryption' => [
         'key' => env('FACE_DATA_KEY', ''),
         'previous_keys' => array_values(array_filter(array_map('trim', explode(',', (string) env('FACE_PREVIOUS_DATA_KEYS', ''))))),
-        'accept_app_key' => (bool) env('FACE_ACCEPT_APP_KEY', true),
+        'accept_app_key' => (bool) env('FACE_ACCEPT_APP_KEY', false),
     ],
 
     // 顔写真の保存（App\Services\Face\FaceImageStore）

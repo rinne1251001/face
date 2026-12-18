@@ -8,6 +8,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\ClassroomRequest;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\SchoolClass;
@@ -18,7 +20,6 @@ use App\Support\Like;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // クラス宣言
@@ -102,15 +103,16 @@ class ClassroomController extends Controller
     }
 
     // 新規作成保存処理
-    public function store(Request $request): RedirectResponse
+    // 入力のチェックは ClassroomRequest
+    public function store(ClassroomRequest $request): RedirectResponse
     {
-        $room = Classroom::create($this->validated($request));
+        $room = Classroom::create($request->toAttributes());
 
         return redirect()->route('admin.rooms.show', $room)->with('status', '教室を追加しました。');
     }
     // 詳細画面
     // 教室の詳細と、この教室で行う授業の1週間のカレンダー（?date= でその日の週）
-    public function show(Request $request, Classroom $room, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
+    public function show(DateQueryRequest $request, Classroom $room, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
     {
         $calendar = $this->calendarWeek($request); // 表示する週（教室は年度によらないので、範囲は制限しない）
 
@@ -138,9 +140,9 @@ class ClassroomController extends Controller
 
     }
     // 編集保存処理
-    public function update(Request $request, Classroom $room): RedirectResponse
+    public function update(ClassroomRequest $request, Classroom $room): RedirectResponse
     {
-        $room->update($this->validated($request, $room));
+        $room->update($request->toAttributes());
 
         return redirect()->route('admin.rooms.show', $room)->with('status', '保存しました。');
     }
@@ -156,21 +158,6 @@ class ClassroomController extends Controller
         $room->delete();
 
         return redirect()->route('admin.rooms.index')->with('status', '教室を削除しました。');
-    }
-
-    // 入力のチェック（$room … 編集のときの教室。同じ名前のチェックで自分自身を除くため）
-    /** @return array<string, mixed> */
-    private function validated(Request $request, ?Classroom $room = null): array
-    {
-        return $request->validate([
-            // 50文字まで（テーブルの列の長さ）。同じ名前の教室は作れない
-            'name' => ['required', 'string', 'max:50', Rule::unique('classrooms')->ignore($room)],
-            // 地下1階〜9階（地下はマイナス。0階はない）。画面の選択肢と同じ範囲
-            'floor' => ['required', 'integer', 'between:-1,9', 'not_in:0'],
-        ], [], [
-            'name' => '教室名',
-            'floor' => '階',
-        ]);
     }
 
     // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）

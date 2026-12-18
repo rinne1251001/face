@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Concerns;
 
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
-use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
 // 1週間のカレンダー（partials.week-calendar）を出す画面で使う：表示する週と、◀・▶・カレンダーで選べる範囲
 //   ?date=2026-11-24 … その日を含む週（省略すると今週。年度を渡した画面で、今日が年度の外なら年度の最初の週）
 //   年度を渡した画面（クラス・生徒の分析）は、その年度のあいだだけ動ける。渡さない画面（教室・カメラ・教師）は制限しない
+//   ?date= の形は、画面のメソッドの引数の DateQueryRequest で確かめてある（ここでは確かめない）
 trait ShowsWeekCalendar
 {
     /**
@@ -18,10 +19,8 @@ trait ShowsWeekCalendar
      *
      * @return array{monday: Carbon, isThisWeek: bool, hasPrevWeek: bool, hasNextWeek: bool, minDate: string|null, maxDate: string|null}
      */
-    protected function calendarWeek(Request $request, ?AcademicYear $year = null): array
+    protected function calendarWeek(DateQueryRequest $request, ?AcademicYear $year = null): array
     {
-        $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
-
         $today = today();
         if ($request->filled('date')) {
             $date = Carbon::parse($request->string('date')->toString());

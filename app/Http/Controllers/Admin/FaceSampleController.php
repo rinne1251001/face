@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\FiltersByEnrollment;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\Faces\FaceSampleStoreRequest;
 use App\Models\AcademicYear;
 use App\Models\FaceSample;
 use App\Models\MatchLog;
@@ -26,7 +27,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // 顔写真（サンプルデータ）の登録・画像の表示・削除（管理者のみ）
@@ -64,10 +64,6 @@ class FaceSampleController extends Controller
         '2-4' => ['label' => '2〜4回', 'min' => 2, 'max' => 4],
         '5-' => ['label' => '5回以上', 'min' => 5, 'max' => null],
     ];
-
-    // 1回の登録で撮る枚数（登録するたびに、それまでの写真を全部消して、この枚数に入れ替える）
-    //   resources/js/face-register.js の TARGET と同じ数にする
-    private const SAMPLES_PER_REGISTRATION = 5;
 
     public function __construct(
         private FaceQuality $quality,
@@ -109,7 +105,9 @@ class FaceSampleController extends Controller
                 ->whereRaw(Like::sql('name'), [Like::contains($q)])
                 ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
                 ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])))
-            ->when($this->hasEnrollmentFilter($filters), fn ($w) => $w->whereHas('enrollments', $this->enrollmentCondition($year, $filters)))
+            // 年度：その年度に在籍している生徒だけ（?year= がなければ今年度。卒業生の写真は、その年度を選ぶと見える）
+            //   学科・学年・クラスを選んでいたら、その年度の在籍で絞り込む
+            ->whereHas('enrollments', $this->enrollmentCondition($year, $filters))
             // 登録品質のうち、写真の枚数だけで決まるもの（未登録 … 今のモデルの写真がない／1枚だけ）
             ->when($quality === 'none', fn ($w) => $w->whereDoesntHave('faceSamples', $usable))
             ->when($quality === 'few', fn ($w) => $w->whereHas('faceSamples', $usable, '=', 1));
@@ -276,7 +274,13 @@ class FaceSampleController extends Controller
             // すべて：high か low（( … ) or ( … ) のかっこを付けて、ほかの絞り込みと混ざらないようにする）
             'all' => fn ($query) => $query->where(fn ($w) => $w->where($isHigh)->orWhere($isLow)),
         ];
-        $isLookalike = $conditions[$similarity];
+        // 年度：その年度の期間に照合した記録だけ（?year= がなければ今年度。照合ログの一覧と同じ）
+        //   一覧・件数・人数・「何回目か」・生徒の選択肢のすべてで、この期間の照合だけを数える
+        $yearFrom = $year->start_date->copy()->startOfDay();
+        $yearUntil = $year->end_date->copy()->addDay()->startOfDay();
+        //   （回数を数えるサブクエリ（pair）では素のクエリビルダーで呼ばれるので、どちらも受け取る）
+        $inYear = fn (Builder|QueryBuilder $query) => $query->where('created_at', '>=', $yearFrom)->where('created_at', '<', $yearUntil);
+        $isLookalike = fn (Builder|QueryBuilder $query) => $conditions[$similarity]($inYear($query));
 
         // 選択肢ごとの件数と人数（いちばん近かった生徒①の人数）。絞り込みに関係なく、選択肢に表示する
         //   high と low を1回の SQL で数える（照合ログを2回読まない）。条件は $conditions と同じ
@@ -284,7 +288,7 @@ class FaceSampleController extends Controller
         $margin = config()->float('face.margin');
         $high = 'similarity >= ? and margin is not null and margin < ?';
         $low = 'similarity < ?';
-        $row = MatchLog::query()->whereNotNull('student_id')->whereNotNull('similarity')->toBase()
+        $row = MatchLog::query()->where($inYear)->whereNotNull('student_id')->whereNotNull('similarity')->toBase()
             ->selectRaw(
                 "sum(case when {$high} then 1 else 0 end) as high_logs, count(distinct case when {$high} then student_id end) as high_students,"
                 ." sum(case when {$low} then 1 else 0 end) as low_logs, count(distinct case when {$low} then student_id end) as low_students",
@@ -448,17 +452,10 @@ class FaceSampleController extends Controller
     //   古い写真の行を消すのと新しい写真の行を作るのは、同じトランザクションでする（途中で失敗したら、古い写真が残る）
     //   古い写真のファイルは、確定したあとで消す。新しい写真のファイルは、失敗したら消す
     //   行は1枚ずつ消す・作る（FaceIndexObserver が動いて、照合の版が上がる。まとめて delete() すると動かない）
-    public function store(Request $request, Student $student): JsonResponse
+    //   入力のチェック（モデルのバージョン・枚数）は FaceSampleStoreRequest
+    public function store(FaceSampleStoreRequest $request, Student $student): JsonResponse
     {
-        $data = $request->validate([
-            'model_version' => ['required', 'string', Rule::in([config('face.model_version')])],
-            'samples' => ['required', 'array', 'size:'.self::SAMPLES_PER_REGISTRATION],
-            'samples.*.embedding' => ['required', 'array'],
-            'samples.*.image' => ['required', 'string', 'max:3000000'],
-        ], [
-            'model_version.in' => 'モデルのバージョンがサーバー設定と一致しません。',
-            'samples.size' => '顔写真は'.self::SAMPLES_PER_REGISTRATION.'枚そろえて登録してください。撮り直してください。',
-        ]);
+        $data = $request->validated();
 
         // すべて検証してから保存する
         $prepared = [];

@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Requests\Admin;
+
+use App\Models\StudentCard;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+// 入校証の登録・編集（Admin\StudentCardController の store・update）。編集のときは、ルートの {card}
+class StudentCardRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true; // 管理者かは、ルートの auth:admin で確かめ済み
+    }
+
+    // IDm は、保存するときと同じ形（大文字の16進数。空白・コロン・ハイフンは除く）にそろえてからチェックする
+    protected function prepareForValidation(): void
+    {
+        $idm = $this->input('idm');
+        $this->merge(['idm' => StudentCard::normalizeIdm(is_string($idm) ? $idm : null)]);
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    public function rules(): array
+    {
+        $card = $this->route('card');
+
+        return [
+            // 生徒は空（まだ決まっていない）でもよい。選ぶなら、停止中でない生徒だけ（照合・登録の画面と同じ）
+            'student_id' => ['nullable', 'integer', Rule::exists('students', 'id')->where('is_active', true)],
+            'idm' => [
+                'required',
+                'string',
+                'regex:'.StudentCard::IDM_PATTERN, // 16桁の16進数
+                Rule::unique('student_cards', 'idm')->ignore($card instanceof StudentCard ? $card : null),
+            ],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'student_id.exists' => '停止中の生徒には、入校証を登録できません。',
+            'idm.regex' => 'IDm は16桁の16進数（0〜9・A〜F）で入力してください。',
+            'idm.unique' => 'この IDm の入校証は、既に登録されています。',
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function attributes(): array
+    {
+        return [
+            'student_id' => '生徒',
+            'idm' => 'IDm',
+        ];
+    }
+
+    /**
+     * 保存する値（student_cards の列）
+     *   is_active … チェックボックスは、外すと送られてこないので、送られてこなければ「停止」にする
+     *
+     * @return array<string, mixed>
+     */
+    public function toAttributes(): array
+    {
+        return $this->safe(['student_id', 'idm']) + ['is_active' => $this->boolean('is_active')];
+    }
+}

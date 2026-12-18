@@ -33,6 +33,9 @@ jobs:
           extensions: ${{ env.PHP_EXTENSIONS }}
           coverage: none
       - run: composer install --no-interaction --no-progress --prefer-dist
+      # Larastan は Laravel を起動して、コンテナから型を調べる（APP_KEY がないと、暗号化などのクラスが作れずに調べられない）
+      #   手元と同じ結果になるように、テストの job と同じく .env と APP_KEY を用意する
+      - run: cp .env.example .env && php artisan key:generate
       - run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
 
   tests-sqlite:

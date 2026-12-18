@@ -8,6 +8,8 @@ use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\TeacherRequest;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\SchoolClass;
@@ -24,7 +26,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // 教師の一覧・追加・編集・削除と、受け持ちクラス・担当授業の設定（管理者のみ）
@@ -143,10 +144,13 @@ class TeacherController extends Controller
         return view('admin.teachers.form', $this->formData($this->findYear($request), new Teacher(['can_login' => true])));
     }
 
-    public function store(Request $request): RedirectResponse
+    // 入力のチェックは TeacherRequest（受け持ちクラス・担当授業は、?year= の年度の分だけ）
+    public function store(TeacherRequest $request): RedirectResponse
     {
-        $year = $this->findYear($request);
-        [$data, $classIds, $subjectIds] = $this->validated($request, $year);
+        $year = $request->year();
+        $data = $request->toAttributes();
+        $classIds = $request->classIds();
+        $subjectIds = $request->subjectIds();
 
         $teacher = DB::transaction(function () use ($year, $data, $classIds, $subjectIds) {
             $teacher = Teacher::create($data);
@@ -159,7 +163,7 @@ class TeacherController extends Controller
     }
 
     // 教師の詳細と、担当授業の1週間のカレンダー（教師のホームの「担当授業」と同じ。?date= でその日の週）
-    public function show(Request $request, Teacher $teacher, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
+    public function show(DateQueryRequest $request, Teacher $teacher, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         $calendar = $this->calendarWeek($request); // 表示する週（担当授業は年度をまたぐので、範囲は制限しない）
         $monday = $calendar['monday'];
@@ -191,10 +195,12 @@ class TeacherController extends Controller
         return view('admin.teachers.form', $this->formData($this->findYear($request), $teacher));
     }
 
-    public function update(Request $request, Teacher $teacher): RedirectResponse
+    public function update(TeacherRequest $request, Teacher $teacher): RedirectResponse
     {
-        $year = $this->findYear($request);
-        [$data, $classIds, $subjectIds] = $this->validated($request, $year, $teacher);
+        $year = $request->year();
+        $data = $request->toAttributes();
+        $classIds = $request->classIds();
+        $subjectIds = $request->subjectIds();
 
         DB::transaction(function () use ($teacher, $year, $data, $classIds, $subjectIds) {
             $teacher->update($data);
@@ -273,50 +279,5 @@ class TeacherController extends Controller
                 ? (array) old('subject_ids', [])
                 : ($teacher->exists ? $teacher->subjects->where('academic_year_id', $yearId)->pluck('id')->all() : [])),
         ];
-    }
-
-    // [教師の項目, クラスIDの配列, 授業IDの配列] を返す
-    /** @return array{array<string, mixed>, array<int, int>, array<int, int>} */
-    private function validated(Request $request, ?AcademicYear $year, ?Teacher $teacher = null): array
-    {
-        $yearId = $year?->id;
-
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:100'],
-            'login_id' => [
-                'required',
-                'string',
-                'max:50',
-                'regex:/^[a-zA-Z0-9_-]+$/',
-                Rule::unique('teachers')->ignore($teacher),
-            ],
-            // 新規登録では必須。編集では空欄なら今のパスワードのまま
-            // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
-            'password' => [$teacher ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
-            'class_ids' => ['nullable', 'array'],             // 受け持ちクラスは0個でもよい
-            // その年度のクラス・授業だけ
-            'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $yearId)],
-            'subject_ids' => ['nullable', 'array'],           // 担当授業も0個でもよい（あとから授業の画面でも設定できる）
-            'subject_ids.*' => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $yearId)],
-        ], [
-            'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください（空白や全角文字は使えません）。',
-            'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
-        ], [
-            'class_ids.*' => '受け持ちクラス',
-            'subject_ids.*' => '担当授業',
-        ]);
-
-        $classIds = array_map('intval', $data['class_ids'] ?? []);
-        $subjectIds = array_map('intval', $data['subject_ids'] ?? []); // 1つもチェックしていなければ送られてこないので、空の配列にする
-        unset($data['class_ids'], $data['subject_ids']);
-
-        if (blank($data['password'] ?? null)) {
-            unset($data['password']);
-        }
-
-        // ログインできるか（チェックを外すと、ログイン中の教師も次の操作でログアウトになる）
-        $data['can_login'] = $request->boolean('can_login');
-
-        return [$data, $classIds, $subjectIds];
     }
 }

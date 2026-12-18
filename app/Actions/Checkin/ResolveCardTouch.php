@@ -15,8 +15,9 @@ use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\LessonSlot;
 use Carbon\CarbonImmutable;
 
-// 入校証がかざされたあとの、教室のカメラと先生の受付で共通の部分（Camera\MatchController::card・Teacher\CheckinController::card）
+// 入校証がかざされたあとの、教室のカメラと先生の受付で共通の部分（Camera\MatchController・Teacher\CheckinController）
 //   1. 登録されている入校証か → タッチの記録を残す → 使える入校証・生徒か（handle()）
+//      顔認証（store）で一緒に送られてくる IDm も、同じ handle() で確かめる（タッチの記録は残さない）
 //   2. 受講者か … 受付ごとに違う（カメラは教室といまの授業、先生は授業と時限で決まる）ので、呼ぶ側で調べる
 //   3. 記録済みか（alreadyRecorded()）
 //   4. 顔認証へ進む（ready()）
@@ -30,10 +31,16 @@ final class ResolveCardTouch
      *   タッチの記録は、使えない入校証でも残す（だれの入校証が、いつ、どの端末でかざされたか）
      *   同じ request_id の再送では、タッチの記録の行を増やさない（CardRead::recordTouch()）
      *
+     * 顔認証（store）のときは、$requestId・$source を渡さない（タッチの記録を残さない）
+     *   入校証をかざしたのは card のときで、タッチはそこで記録済み。顔認証のたびに記録すると、
+     *   照合ログの画面（入校証）に同じタッチが2回並び、端末にためておいた受付では、届いた時刻のタッチになってしまう
+     *   かざしてから顔を写すまでの間に、入校証・生徒が停止されたときは、card と同じ文で断る
+     *
      * @param  string  $idm  入校証の IDm（大文字の16進数にそろえたもの）
-     * @param  array{camera_id: int}|array{teacher_id: int}  $source  かざされた端末（教室のカメラ、または先生の受付の画面）
+     * @param  string|null  $requestId  タッチの記録の request_id（null ならタッチの記録を残さない）
+     * @param  array{camera_id: int}|array{teacher_id: int}|null  $source  かざされた端末（教室のカメラ、または先生の受付の画面。null ならタッチの記録を残さない）
      */
-    public function handle(string $idm, string $requestId, array $source): Student|CheckinReply
+    public function handle(string $idm, ?string $requestId = null, ?array $source = null): Student|CheckinReply
     {
         $card = StudentCard::with('student.currentEnrollment.schoolClass')
             ->where('idm', $idm)
@@ -47,7 +54,9 @@ final class ResolveCardTouch
             );
         }
 
-        CardRead::recordTouch($card, $student->id, $requestId, $source);
+        if ($requestId !== null && $source !== null) {
+            CardRead::recordTouch($card, $student->id, $requestId, $source);
+        }
 
         if (! $card->is_active || ! $student->is_active) {
             return CheckinReply::of(

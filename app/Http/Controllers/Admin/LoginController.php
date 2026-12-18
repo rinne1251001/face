@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Auth\LoginRequest;
 use App\Services\Auth\LoginAttempts;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,12 +27,10 @@ class LoginController extends Controller
         ]);
     }
 
-    public function login(Request $request, LoginAttempts $attempts): RedirectResponse
+    // 入力のチェックは LoginRequest（ログインID・パスワードが空でないか）
+    public function login(LoginRequest $request, LoginAttempts $attempts): RedirectResponse
     {
-        $credentials = $request->validate([
-            'login_id' => ['required', 'string', 'max:50'],
-            'password' => ['required', 'string'],
-        ]);
+        $credentials = $request->credentials();
 
         $attempts->ensureCanTry('admin', $credentials['login_id']);
 

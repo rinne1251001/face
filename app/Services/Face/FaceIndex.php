@@ -10,7 +10,7 @@ use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -40,7 +40,10 @@ final class FaceIndex
 {
     public function __construct(
         private readonly CacheRepository $cache, // 全校の索引の置き場所（キーに版番号が入るので、サーバーごとでもよい）
-        private readonly Encrypter $encrypter,   // 全校の平均ベクトルは、暗号化してからキャッシュに置く（生体データ用の鍵。FaceDataEncrypter）
+        // 全校の平均ベクトルは、暗号化してからキャッシュに置く（生体データ用の鍵。FaceDataEncrypter）
+        //   使うのは encryptString()・decryptString() だけなので、その2つがある StringEncrypter で受け取る
+        //   （Encrypter の契約にはこの2つがない。PHPStan が .env の APP_KEY に左右されずに確かめられるように）
+        private readonly StringEncrypter $encrypter,
         private readonly FaceIndexVersion $version,
         private readonly FaceMemory $memory,     // 復号済みの平均ベクトルと候補の特徴量の置き場所（プロセスのメモリ・APCu）
         private readonly string $modelVersion,

@@ -7,7 +7,8 @@
                 {{-- key はコントローラーの applySort() に渡している列のキー --}}
                 @include('partials.sort-header', ['key' => 'name', 'label' => '学科名'])
                 @include('partials.sort-header', ['key' => 'years', 'label' => '修業年限'])
-                @include('partials.sort-header', ['key' => 'students', 'label' => '生徒数（卒業生を含む）'])
+                {{-- 生徒数は、今年度（$year）にこの学科に在籍している生徒の数（卒業生は数えない） --}}
+                @include('partials.sort-header', ['key' => 'students', 'label' => '生徒数（'.($year?->label ?? '今年度').'）'])
                 <th>操作</th>
             </tr>
         </thead>
@@ -19,8 +20,8 @@
                     <td>{{ $department->students_count }}人</td>
                     <td>
                         <a class="edit-button" href="{{ route('admin.departments.edit', $department) }}">編集</a>
-                        {{-- 生徒がいる学科は削除できないので、ボタンも出さない --}}
-                        @if ($department->students_count === 0)
+                        {{-- 生徒がいる学科（卒業生も含めて、どこかの年度に在籍がある学科）は削除できないので、ボタンも出さない --}}
+                        @if ($department->enrollments_count === 0)
                             <form method="POST" action="{{ route('admin.departments.destroy', $department) }}" style="display: inline"
                                 onsubmit="return confirm('この学科を削除しますか？')">
                                 @csrf

@@ -9,6 +9,7 @@ use App\Http\Controllers\Concerns\FiltersByEnrollment;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\StudentCardRequest;
 use App\Models\AcademicYear;
 use App\Models\Student;
 use App\Models\StudentCard;
@@ -16,7 +17,6 @@ use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // クラス宣言
@@ -62,8 +62,12 @@ class StudentCardController extends Controller
                     ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
                     ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)]))
                 ->orWhereRaw(Like::sql('idm'), [Like::contains(mb_strtoupper($q))])))
-            // 学科・学年・クラス：持ち主の、その年度の在籍で絞り込む
-            ->when($this->hasEnrollmentFilter($filters), fn ($w) => $w->whereHas('student.enrollments', $this->enrollmentCondition($year, $filters)))
+            // 年度：持ち主がその年度に在籍している入校証だけ（?year= がなければ今年度。卒業生の入校証は、その年度を選ぶと見える）
+            //   持ち主のいない入校証は、どの年度にも出す（年度に関係なく、だれかに紐づけるのを待っているため）
+            //   学科・学年・クラスを選んでいたら、持ち主の、その年度の在籍で絞り込む（持ち主のいない入校証は出さない）
+            ->where(fn ($w) => $w
+                ->whereHas('student.enrollments', $this->enrollmentCondition($year, $filters))
+                ->when(! $this->hasEnrollmentFilter($filters), fn ($w) => $w->orWhereNull('student_id')))
             ->when($studentId === 'none', fn ($w) => $w->whereNull('student_id'))
             ->when(is_int($studentId) && $studentId > 0, fn ($w) => $w->where('student_id', $studentId))
             ->when($active !== '', fn ($w) => $w->where('is_active', $active === 'yes'));
@@ -117,11 +121,10 @@ class StudentCardController extends Controller
     }
 
     // 新規作成保存処理
-    public function store(Request $request): RedirectResponse
+    // 入力のチェック（IDm は大文字の16進数にそろえてから）は StudentCardRequest
+    public function store(StudentCardRequest $request): RedirectResponse
     {
-        $validated = $this->validated($request);
-
-        $card = StudentCard::create($validated);
+        $card = StudentCard::create($request->toAttributes());
 
         return redirect()->route('admin.cards.show', $card)->with('status', '入校証を追加しました。');
     }
@@ -135,9 +138,9 @@ class StudentCardController extends Controller
     }
 
     // 編集画面
-    public function update(Request $request, StudentCard $card): RedirectResponse
+    public function update(StudentCardRequest $request, StudentCard $card): RedirectResponse
     {
-        $card->update($this->validated($request, $card));
+        $card->update($request->toAttributes());
 
         return redirect()->route('admin.cards.show', $card)->with('status', '入校証を更新しました。');
     }
@@ -156,35 +159,5 @@ class StudentCardController extends Controller
         $card->delete();
 
         return redirect()->route('admin.cards.index');
-    }
-
-    /** @return array<string, mixed> */
-    private function validated(Request $request, ?StudentCard $card = null): array
-    {
-        // IDm は、保存するときと同じ形（大文字の16進数。空白・コロン・ハイフンは除く）にそろえてからチェックする
-        $request->merge(['idm' => StudentCard::normalizeIdm(is_string($request->input('idm')) ? $request->input('idm') : null)]);
-
-        $data = $request->validate([
-            // 生徒は空（まだ決まっていない）でもよい。選ぶなら、停止中でない生徒だけ（照合・登録の画面と同じ）
-            'student_id' => ['nullable', 'integer', Rule::exists('students', 'id')->where('is_active', true)],
-            'idm' => [
-                'required',
-                'string',
-                'regex:'.StudentCard::IDM_PATTERN, // 16桁の16進数
-                Rule::unique('student_cards', 'idm')->ignore($card),
-            ],
-        ], [
-            'student_id.exists' => '停止中の生徒には、入校証を登録できません。',
-            'idm.regex' => 'IDm は16桁の16進数（0〜9・A〜F）で入力してください。',
-            'idm.unique' => 'この IDm の入校証は、既に登録されています。',
-        ], [
-            'student_id' => '生徒',
-            'idm' => 'IDm',
-        ]);
-
-        // チェックボックスは、外すと送られてこないので、送られてこなければ「停止」にする
-        $data['is_active'] = $request->boolean('is_active');
-
-        return $data;
     }
 }

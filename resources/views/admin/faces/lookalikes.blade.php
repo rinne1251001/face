@@ -32,53 +32,61 @@
     <div class="content-wrapper">
 
         <div class="page-header">
-            <h1>そっくり一覧</h1>
+            <h1>そっくり一覧（{{ $year->label }}）</h1>
         </div>
 
         <div class="index-container">
-            {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
-            <form class="search-container" method="GET" action="{{ route('admin.faces.lookalikes') }}" role="search">
-                <div class="search-row">
-                    <input type="search" name="q" value="{{ $q }}" placeholder="①・②の名前・学籍番号で検索..." aria-label="照合した生徒を検索">
-                    <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+            <div class="search-wrapper">
+                <div class="year-container">
+                    {{-- 年度の切り替え（?year= がなければ今年度。選んだ年度の期間に照合した記録だけ出す。照合ログの一覧と同じ） --}}
+                    @include('admin.partials.year-switch', ['year' => $year])
                 </div>
-                <div class="filter-selects">
-                    {{-- 選ぶと、すぐにその条件で表示し直す（選択肢ごとに、件数と人数を出す。この件数は絞り込みに関係なく全部の数） --}}
-                    {{-- wide：選択肢の文が長いので、2列並ぶ幅のときは2列分使う（1列のときは1列のまま。app.css） --}}
-                    <select class="wide" name="similarity" aria-label="表示する照合" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="類似度"><selectedcontent></selectedcontent></button>
-                        {{-- value を空にすると、はじめて開いたとき（指定なし＝類似度が高い照合）と見分けられないので all にする --}}
-                        <option value="all" @selected($similarity === 'all')>すべての照合（類似度が高い・低いの両方）</option>
-                        <option value="high" @selected($similarity === 'high')>類似度が{{ $threshold }}以上（そっくりな生徒がいる照合）</option>
-                        <option value="low" @selected($similarity === 'low')>類似度が{{ $threshold }}より低い（だれにも似ていない顔・margin に関係なくすべて）</option>
-                    </select>
-                    {{-- 学科・学年・クラス（①か②の、今年度の在籍で絞り込む） --}}
-                    @include('admin.partials.enrollment-filters')
-                    {{-- 名前：①か②がその生徒（選択肢は、この一覧に出てくる生徒だけ。フリガナ順） --}}
-                    <select name="student_id" aria-label="生徒で絞り込む" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="名前"><selectedcontent></selectedcontent></button>
-                        <option value="">すべての生徒</option>
-                        @foreach ($students as $student)
-                            <option value="{{ $student->id }}" @selected($studentId === $student->id)>{{ $student->name }}（{{ $student->student_number }}）</option>
-                        @endforeach
-                    </select>
-                    {{-- 回数：同じ2人の組み合わせが、この一覧に全部で何回出ているか --}}
-                    <select name="count" aria-label="回数で絞り込む" onchange="this.form.requestSubmit()">
-                        <button data-placeholder="回数"><selectedcontent></selectedcontent></button>
-                        <option value="">すべての回数</option>
-                        @foreach ($pairCountRanges as $value => $range)
-                            <option value="{{ $value }}" @selected($pairCount === (string) $value)>{{ $range['label'] }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                {{-- 検索しても、いまの並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
-                <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
-                <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
-                {{-- 絞り込んでいるときだけ出す（high・low・all の選択はそのまま） --}}
-                @if ($filtering)
-                    <a class="clear-link" href="{{ route('admin.faces.lookalikes', ['similarity' => $similarity]) }}">クリア</a>
-                @endif
-            </form>
+
+                {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
+                <form class="search-container" method="GET" action="{{ route('admin.faces.lookalikes') }}" role="search">
+                    <div class="search-row">
+                        <input type="search" name="q" value="{{ $q }}" placeholder="①・②の名前・学籍番号で検索..." aria-label="照合した生徒を検索">
+                        <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
+                    </div>
+                    <div class="filter-selects">
+                        {{-- 選ぶと、すぐにその条件で表示し直す（選択肢ごとに、件数と人数を出す。この件数は絞り込みに関係なく全部の数） --}}
+                        {{-- wide：選択肢の文が長いので、2列並ぶ幅のときは2列分使う（1列のときは1列のまま。app.css） --}}
+                        <select class="wide" name="similarity" aria-label="表示する照合" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="類似度"><selectedcontent></selectedcontent></button>
+                            {{-- value を空にすると、はじめて開いたとき（指定なし＝類似度が高い照合）と見分けられないので all にする --}}
+                            <option value="all" @selected($similarity === 'all')>すべての照合（類似度が高い・低いの両方）</option>
+                            <option value="high" @selected($similarity === 'high')>類似度が{{ $threshold }}以上（そっくりな生徒がいる照合）</option>
+                            <option value="low" @selected($similarity === 'low')>類似度が{{ $threshold }}より低い（だれにも似ていない顔・margin に関係なくすべて）</option>
+                        </select>
+                        {{-- 学科・学年・クラス（①か②の、選んだ年度の在籍で絞り込む） --}}
+                        @include('admin.partials.enrollment-filters')
+                        {{-- 名前：①か②がその生徒（選択肢は、この一覧に出てくる生徒だけ。フリガナ順） --}}
+                        <select name="student_id" aria-label="生徒で絞り込む" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="名前"><selectedcontent></selectedcontent></button>
+                            <option value="">すべての生徒</option>
+                            @foreach ($students as $student)
+                                <option value="{{ $student->id }}" @selected($studentId === $student->id)>{{ $student->name }}（{{ $student->student_number }}）</option>
+                            @endforeach
+                        </select>
+                        {{-- 回数：同じ2人の組み合わせが、この一覧に全部で何回出ているか --}}
+                        <select name="count" aria-label="回数で絞り込む" onchange="this.form.requestSubmit()">
+                            <button data-placeholder="回数"><selectedcontent></selectedcontent></button>
+                            <option value="">すべての回数</option>
+                            @foreach ($pairCountRanges as $value => $range)
+                                <option value="{{ $value }}" @selected($pairCount === (string) $value)>{{ $range['label'] }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    {{-- 検索しても、いまの年度・並び順のままにする（data-sync-query：並び替えたときに ajax-list.js が値を書き換える） --}}
+                    <input type="hidden" name="year" value="{{ $year->year }}">
+                    <input type="hidden" name="sort" value="{{ $sort }}" data-sync-query>
+                    <input type="hidden" name="direction" value="{{ $direction }}" data-sync-query>
+                    {{-- 絞り込んでいるときだけ出す（年度と、high・low・all の選択はそのまま） --}}
+                    @if ($filtering)
+                        <a class="clear-link" href="{{ route('admin.faces.lookalikes', ['year' => $year->year, 'similarity' => $similarity]) }}">クリア</a>
+                    @endif
+                </form>
+            </div>
 
             {{-- data-ajax-list：この中の data-ajax が付いたリンク（並び替え・ページ送り）を押すと、リロードせずにここだけ入れ替わる --}}
             <div data-ajax-list>

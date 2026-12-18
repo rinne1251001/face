@@ -6,6 +6,11 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Requests\Admin\Schedules\CalendarDayRequest;
+use App\Http\Requests\Admin\Schedules\ClassLessonsRequest;
+use App\Http\Requests\Admin\Schedules\LessonChangeRequest;
+use App\Http\Requests\Admin\Schedules\ScheduleIndexRequest;
+use App\Http\Requests\Admin\Schedules\SpecialClassRequest;
 use App\Models\AcademicYear;
 use App\Models\CalendarDay;
 use App\Models\ClassLessonChange;
@@ -22,7 +27,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -34,23 +38,17 @@ class ScheduleController extends Controller
 {
     use UsesAcademicYear; // ensureDateEditable()（読み取り専用の年度の日付は変更させない）
 
-    // 休校・振替を、一度に登録できる日数（期間なら1年分まで）
-    private const MAX_DAYS = 366;
-
     public function __construct(private readonly SubjectClassMap $classMap) {}
 
     // 1週間の時間割（?date=2026-11-09 でその日を含む週。省略すると今週）と、月のカレンダー
     // 月のカレンダーは ?month=2026-12 でその月。省略すると ?date= の日付（なければ今日）の月
-    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable): View|RedirectResponse
+    //   ?date=・?month= の形は ScheduleIndexRequest で確かめる
+    public function index(ScheduleIndexRequest $request, SchoolCalendar $calendar, WeekTimetable $timetable): View|RedirectResponse
     {
         if (! AcademicYear::query()->exists()) {
             return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
         }
 
-        $request->validate([
-            'date' => ['nullable', 'date_format:Y-m-d'],
-            'month' => ['nullable', 'date_format:Y-m'],
-        ]);
         $monday = Carbon::parse($request->query('date', today()->toDateString()))->startOfWeek(Carbon::MONDAY);
         $month = $request->filled('month')
             ? Carbon::createFromFormat('!Y-m', (string) $request->query('month'))
@@ -188,39 +186,10 @@ class ScheduleController extends Controller
     //   day_of_week … 何曜日の時間割で授業をするか（空なら休校）。振替は1日だけ選んだときだけ
     //   week        … どの週の曜日か（その週の月曜日の日付。省略すると、登録する日と同じ週）
     //   例：11/7（土）に、11/3（火・祝日）の授業をする → dates=[11/7]、day_of_week=2、week=11/2
-    public function storeDay(Request $request): RedirectResponse
+    //   入力のチェックは CalendarDayRequest（空の日付の欄は、チェックの前に除く）
+    public function storeDay(CalendarDayRequest $request): RedirectResponse
     {
-        // 個別の日付の、空の欄は無視する（「＋ 日付を追加」で増やして、何も入れなかった欄）
-        if ($request->has('dates')) {
-            $request->merge(['dates' => $request->collect('dates')->filter(fn ($value) => filled($value))->values()->all()]);
-        }
-
-        $data = $request->validate([
-            'date_mode' => ['required', Rule::in(['dates', 'range'])],
-            // 個別に選ぶ：日付を1つ以上（同じ日付を2回は入れない）
-            'dates' => ['exclude_unless:date_mode,dates', 'required', 'array', 'max:'.self::MAX_DAYS],
-            'dates.*' => ['exclude_unless:date_mode,dates', 'date_format:Y-m-d', 'distinct'],
-            // 期間で選ぶ：開始日〜終了日の毎日（1日だけなら、開始日と終了日を同じ日に）
-            'start_date' => ['exclude_unless:date_mode,range', 'required', 'date_format:Y-m-d'],
-            'end_date' => ['exclude_unless:date_mode,range', 'required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
-            'day_of_week' => ['nullable', 'integer', Rule::in(array_keys(Subject::DAYS))], // 空なら休校
-            'week' => ['nullable', 'date_format:Y-m-d'],
-            'note' => ['nullable', 'string', 'max:100'],
-        ], [
-            'dates.required' => '日付を1つ以上選んでください。',
-            'dates.max' => '日付は、一度に'.self::MAX_DAYS.'日までにしてください。',
-            'dates.*.distinct' => ':attributeが、ほかの欄と同じ日付です。',
-            'end_date.after_or_equal' => '終了日は、開始日と同じ日か、それより後にしてください。',
-        ], [
-            'date_mode' => '日付の選び方',
-            'dates' => '日付',
-            'dates.*' => ':position番目の日付',
-            'start_date' => '開始日',
-            'end_date' => '終了日',
-            'day_of_week' => '時間割',
-            'week' => '週',
-            'note' => 'メモ',
-        ]);
+        $data = $request->validated();
 
         $dates = $this->selectedDates($data);
         foreach ($dates as $date) {
@@ -262,8 +231,8 @@ class ScheduleController extends Controller
         if ($data['date_mode'] === 'range') {
             $start = Carbon::parse((string) $data['start_date']);
             $end = Carbon::parse((string) $data['end_date']);
-            if ($start->diffInDays($end) + 1 > self::MAX_DAYS) {
-                throw ValidationException::withMessages(['end_date' => '期間は、'.self::MAX_DAYS.'日までにしてください。']);
+            if ($start->diffInDays($end) + 1 > CalendarDayRequest::MAX_DAYS) {
+                throw ValidationException::withMessages(['end_date' => '期間は、'.CalendarDayRequest::MAX_DAYS.'日までにしてください。']);
             }
             $dates = [$start->copy()];
             for ($date = $start->copy()->addDay(); $date->lte($end); $date->addDay()) {
@@ -369,23 +338,10 @@ class ScheduleController extends Controller
     }
 
     // 変則授業を登録する（同じ授業・同じ日付がすでにあれば上書き）
-    public function storeSpecialClass(Request $request): RedirectResponse
+    //   入力のチェックは SpecialClassRequest
+    public function storeSpecialClass(SpecialClassRequest $request): RedirectResponse
     {
-        $max = Subject::maxPeriod();
-        $data = $request->validate([
-            'subject_id' => ['required', 'integer', 'exists:subjects,id'],
-            'date' => ['required', 'date_format:Y-m-d'],
-            'period_start' => ['required', 'integer', "between:1,$max"],
-            // 終了時限は開始時限以上（1限だけなら開始と同じ）
-            'period_end' => ['required', 'integer', "between:1,$max", 'gte:period_start'],
-            'note' => ['nullable', 'string', 'max:100'],
-        ], [], [
-            'subject_id' => '授業',
-            'date' => '日付',
-            'period_start' => '開始時限',
-            'period_end' => '終了時限',
-            'note' => 'メモ',
-        ]);
+        $data = $request->validated();
 
         $this->ensureDateEditable($data['date']);
 
@@ -415,55 +371,17 @@ class ScheduleController extends Controller
     }
 
     // あるクラスの、ある日の授業の一覧（授業変更の画面で「どの授業か」を選ぶために、画面の JavaScript から呼ぶ）
-    public function lessons(Request $request): JsonResponse
+    //   入力のチェックは ClassLessonsRequest
+    public function lessons(ClassLessonsRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'school_class_id' => ['required', 'integer', 'exists:school_classes,id'],
-            'date' => ['required', 'date_format:Y-m-d'],
-        ]);
-
-        return response()->json($this->lessonsFor((int) $data['school_class_id'], Carbon::parse($data['date'])));
+        return response()->json($this->lessonsFor($request->classId(), $request->lessonDate()));
     }
 
     // クラスの授業変更を登録する
-    public function storeLessonChange(Request $request): RedirectResponse
+    //   入力の形のチェックは LessonChangeRequest。その日の年度のクラス・授業か・その授業を受けるかなどは、ここで確かめる
+    public function storeLessonChange(LessonChangeRequest $request): RedirectResponse
     {
-        $max = Subject::maxPeriod();
-        $lessonFormat = 'regex:/^\d+:\d+:\d+$/'; // 「授業ID:開始時限:終了時限」
-
-        $data = $request->validate([
-            'school_class_id' => ['required', 'integer', 'exists:school_classes,id'],
-            'type' => ['required', Rule::in(array_keys(ClassLessonChange::TYPES))],
-            'date' => ['required', 'date_format:Y-m-d'],
-            'lesson' => ['exclude_if:type,add', 'required', $lessonFormat],
-            // 元の授業のうち、変更する時限（2時限以上続く授業で一部だけ変えるとき。省略すると全部）
-            'lesson_period_start' => ['exclude_if:type,add', 'nullable', 'integer', "between:1,$max"],
-            'lesson_period_end' => ['exclude_if:type,add', 'nullable', 'integer', "between:1,$max", 'gte:lesson_period_start'],
-            'to_subject_id' => ['exclude_unless:type,change,add', 'required', 'integer', 'exists:subjects,id'],
-            'to_date' => ['exclude_unless:type,move,swap', 'required', 'date_format:Y-m-d'],
-            'to_period_start' => ['exclude_unless:type,move,add', 'required', 'integer', "between:1,$max"],
-            'to_period_end' => ['exclude_unless:type,move,add', 'required', 'integer', "between:1,$max", 'gte:to_period_start'],
-            'to_lesson' => ['exclude_unless:type,swap', 'required', $lessonFormat],
-            // 相手の授業のうち、入れ替える時限（2時限以上続く授業で一部だけ入れ替えるとき。省略すると全部）
-            'to_lesson_period_start' => ['exclude_unless:type,swap', 'nullable', 'integer', "between:1,$max"],
-            'to_lesson_period_end' => ['exclude_unless:type,swap', 'nullable', 'integer', "between:1,$max", 'gte:to_lesson_period_start'],
-            'note' => ['nullable', 'string', 'max:100'],
-        ], [], [
-            'school_class_id' => 'クラス',
-            'type' => '変更の種類',
-            'date' => '日付',
-            'lesson' => '授業',
-            'lesson_period_start' => '変更する時限（開始）',
-            'lesson_period_end' => '変更する時限（終了）',
-            'to_subject_id' => '代わりにする授業',
-            'to_date' => '移動先・入れ替える相手の日付',
-            'to_period_start' => '開始時限',
-            'to_period_end' => '終了時限',
-            'to_lesson' => '入れ替える相手の授業',
-            'to_lesson_period_start' => '入れ替える時限（開始）',
-            'to_lesson_period_end' => '入れ替える時限（終了）',
-            'note' => 'メモ',
-        ]);
+        $data = $request->validated();
 
         $classId = (int) $data['school_class_id'];
         $type = (string) $data['type'];

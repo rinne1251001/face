@@ -6,6 +6,7 @@ namespace Tests\Feature\Checkin;
 
 use App\Models\Attendance;
 use App\Models\AttendanceChange;
+use App\Models\CardRead;
 use App\Models\MatchLog;
 use App\Models\Student;
 use App\Models\Subject;
@@ -134,6 +135,33 @@ class TeacherCheckinTest extends TestCase
 
         $this->checkin($payload)->assertOk()->assertJsonPath('result', 'challenge_failed');
         $this->assertSame('unknown', $this->audit->getRecords()[0]->context['reason']);
+    }
+
+    // 入校証＋顔認証：顔認証で一緒に届く IDm も、card と同じ ResolveCardTouch::handle() で確かめる（カメラの受付と同じ文）
+    //   タッチの記録は card のときの1行だけ（顔認証では増やさない）
+    public function test_card_then_face_uses_same_card_check_as_card_touch(): void
+    {
+        $card = $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => true]);
+
+        $this->postJson(route('teacher.checkin.card', $this->subject), ['idm' => '0123456789ABCDEF', 'period' => 1, 'request_id' => (string) Str::uuid()])
+            ->assertOk()->assertJsonPath('result', 'ready');
+
+        // かざしてから顔を写すまでの間に、入校証が停止された
+        $card->update(['is_active' => false]);
+        $this->checkin($this->payload() + ['idm' => '0123456789ABCDEF'])
+            ->assertOk()
+            ->assertJsonPath('result', 'card_inactive')
+            ->assertJsonPath('message', '使用停止中の入校証です。');
+        $this->checkin($this->payload() + ['idm' => 'FFFFFFFFFFFFFFFF'])
+            ->assertOk()
+            ->assertJsonPath('result', 'unknown_card')
+            ->assertJsonPath('message', '登録されていない入校証です。管理者に登録を依頼してください。');
+
+        $card->update(['is_active' => true]);
+        $this->checkin($this->payload() + ['idm' => '0123456789ABCDEF'])
+            ->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->assertSame(1, CardRead::query()->count());
     }
 
     /** @param  array<string, mixed>  $payload */

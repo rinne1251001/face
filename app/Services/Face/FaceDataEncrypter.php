@@ -62,7 +62,7 @@ final class FaceDataEncrypter extends Encrypter
         $previous = self::listOf(config('face.encryption.previous_keys', []));
         if ($faceKey === '') {
             $previous = [...$previous, ...$appPrevious]; // APP_KEY を使う間は、APP_KEY の前の鍵も読めるように（これまでと同じ）
-        } elseif (config()->boolean('face.encryption.accept_app_key', true)) {
+        } elseif (config()->boolean('face.encryption.accept_app_key', false)) {
             $previous = [...$previous, $appKey, ...$appPrevious]; // APP_KEY から移る間は、APP_KEY で暗号化した分も読めるように
         }
 

@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\CameraRequest;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\Camera;
 use App\Models\Classroom;
 use App\Services\ClassroomLessons;
@@ -16,7 +18,6 @@ use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class CameraController extends Controller
@@ -97,16 +98,17 @@ class CameraController extends Controller
     }
 
     // 新規作成保存処理
-    public function store(Request $request): RedirectResponse
+    // 入力のチェックは CameraRequest
+    public function store(CameraRequest $request): RedirectResponse
     {
-        $camera = Camera::create($this->validated($request));
+        $camera = Camera::create($request->toAttributes());
 
         return redirect()->route('admin.cameras.show', $camera);
     }
 
     // 詳細画面
     // カメラの詳細と、カメラのある教室で行う授業の1週間のカレンダー（このカメラが受け付ける授業。?date= でその日の週）
-    public function show(Request $request, Camera $camera, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
+    public function show(DateQueryRequest $request, Camera $camera, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
     {
         $classroom = $camera->classroom;
         $calendar = $this->calendarWeek($request); // 表示する週（教室は年度によらないので、範囲は制限しない）
@@ -132,10 +134,10 @@ class CameraController extends Controller
     }
 
     // 編集保存処理
-    public function update(Request $request, Camera $camera): RedirectResponse
+    public function update(CameraRequest $request, Camera $camera): RedirectResponse
     {
-        // store と同じ validated() を利用（パスワード空欄時は更新しない）
-        $camera->update($this->validated($request, $camera));
+        // store と同じ CameraRequest を利用（パスワード空欄時は更新しない）
+        $camera->update($request->toAttributes());
 
         return redirect()->route('admin.cameras.show', $camera);
     }
@@ -146,36 +148,5 @@ class CameraController extends Controller
         $camera->delete();
 
         return redirect()->route('admin.cameras.index');
-    }
-
-    // バリデーション処理
-    /** @return array<string, mixed> */
-    private function validated(Request $request, ?Camera $camera = null): array // Camara → Camera に修正
-    {
-        $data = $request->validate([
-            // 1つの教室に1台（編集のときは、このカメラ自身を除いて確かめる）
-            'classroom_id' => ['required', 'exists:classrooms,id', Rule::unique('cameras', 'classroom_id')->ignore($camera)],
-            // ログインID：必須（編集画面にも今のIDが入っている）。半角の英数字・ハイフン・アンダーバーだけ。ほかのカメラと重ならない
-            'login_id'     => ['required', 'string', 'min:5', 'max:50', 'alpha_dash:ascii', Rule::unique('cameras', 'login_id')->ignore($camera)],
-            // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
-            'password'     => [$camera ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
-        ], [
-            'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
-            'classroom_id.unique' => 'この教室には、もうカメラがあります。',
-            'login_id.unique' => 'このログインIDは、ほかのカメラで使われています。',
-        ], [
-            'classroom_id' => '教室名',
-            'login_id'     => 'ログインID',
-            'password'     => 'パスワード',
-        ]);
-
-        if (blank($data['password'] ?? null)) {
-            unset($data['password']);
-        }
-
-        // ログインできるか（チェックを外すと送られてこないので false。ログイン中のカメラも、次の操作でログアウトになる）
-        $data['can_login'] = $request->boolean('can_login');
-
-        return $data; // [$data] ではなく $data をそのまま返す
     }
 }

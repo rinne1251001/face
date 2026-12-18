@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Teacher;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\ClassLessonChange;
@@ -17,7 +18,6 @@ use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
@@ -28,10 +28,9 @@ class DashboardController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     // ?date=2026-11-24 で、その日を含む週のカレンダー（省略すると今週）
-    public function index(Request $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
+    //   ?date= の形は DateQueryRequest で確かめる
+    public function index(DateQueryRequest $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
-        $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
-
         $teacher = $this->currentTeacher($request);
         $today = today();
 

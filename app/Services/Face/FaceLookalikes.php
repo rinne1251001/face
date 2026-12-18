@@ -8,7 +8,7 @@ use App\Jobs\RebuildFaceIndex;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -46,7 +46,9 @@ final readonly class FaceLookalikes
         private FaceIndex $index,
         private FaceIndexVersion $version,
         private CacheRepository $cache,   // 控え（前回の平均ベクトル）と、計算済みの版を置く場所
-        private Encrypter $encrypter,     // 控えは生体データ用の鍵で暗号化してから置く（FaceDataEncrypter。平文の特徴量をディスクに置かない）
+        // 控えは生体データ用の鍵で暗号化してから置く（FaceDataEncrypter。平文の特徴量をディスクに置かない）
+        //   使うのは encryptString()・decryptString() だけなので StringEncrypter で受け取る（FaceIndex と同じ）
+        private StringEncrypter $encrypter,
         private string $modelVersion,
         private float $similarity,        // これ以上似ている2人を紐づける
         private float $fullRebuildRatio = 0.3, // 変わった生徒がこの割合を超えたら、全員分を計算し直す

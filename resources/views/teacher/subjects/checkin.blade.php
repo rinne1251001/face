@@ -44,9 +44,13 @@
             border-radius: 20px;
             box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.1);;
         }
-        /* 顔認証の間は、顔が見えるように上に細く出す（下は文字の高さまで） */
+        /* 顔認証の間は、顔が見えるように上に細く出す（下は文字の高さまで）
+           顔の向きや傾きが見えるように、すりガラス（ぼかしと白い膜）は付けない。文字の枠（> div）の色はそのまま */
         .camera-notice.is-top {
             bottom: auto;
+            background-color: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
         }
         /* 文字の大きさはカメラの幅（--camera-w）に合わせる。HTML の文字なので、拡大してもぼやけない */
         .camera-notice-title {
