@@ -33,15 +33,21 @@ final readonly class OccurredAt
 
     /**
      * 端末にためてから送った受付か
-     *   かざした・写した時刻（端末の時刻）から、サーバーに届くまでに $inlineSeconds 秒より長くかかったもの
-     *   端末の時刻が送られてこなかった受付は、ためてから送ったとはみなさない
-     *   （どの時刻で判定するかを決め直したあと（within()）でも、端末が送ってきた時刻そのもので比べる）
-     *   ※ この「遅れ」も端末の申告なので、教室のカメラの一時停止をすり抜けるのに使える。
+     *   ・判定に端末の時刻を使う受付（fromClient()。CheckinTime::resolve() で Client・ClientDelayed になったもの）で、
+     *   ・かざした・写した時刻（端末の時刻）から、サーバーに届くまでに $inlineSeconds 秒より長くかかったもの
+     *   教室のカメラの一時停止の判定（Camera\MatchController）と、受付の回数制限の枠（QueuedCheckin）で使う
+     *   端末の時刻が送られてこなかった受付と、届いた時刻で判定する受付（前の日・max_delayed_seconds より前・先の時刻）は、
+     *   ためてから送ったとはみなさない
+     *     → ためておいた受付として一時停止をすり抜けたり、送り直しの枠を使ったりするには、その時刻で出席・遅刻を判定され、
+     *       max_client_lag_seconds を超える遅れなら要確認の印も付く（遅れたふりをするだけでは済まない）
+     *   CheckinTime::resolve() の結果で調べる（within() で届いた時刻に決め直したあとのものは、届いた時刻で判定するので false）
+     *   ※ この「遅れ」も端末の申告なので、完全には防げない。
      *     端末の署名（送る中身への署名をサーバーで確かめる）を入れるときに、captured_at も署名の対象にする
      */
     public function wasQueued(int $inlineSeconds): bool
     {
-        return $this->clientCapturedAt !== null
+        return $this->fromClient()
+            && $this->clientCapturedAt !== null
             && $this->receivedAt->getTimestamp() - $this->clientCapturedAt->getTimestamp() > $inlineSeconds;
     }
 

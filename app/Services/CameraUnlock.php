@@ -18,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 //     ・先生のログインIDとパスワード（ログインできない設定の先生は通さない）
 //   間違いの数え方
 //     ・カメラごと・IPアドレスごと：decaySeconds 秒に maxAttempts 回まで（合っていたら数え直す。config/school.php の camera_unlock）
-//     ・ログインIDごと：ログイン画面とは別に数える（LoginAttempts の kiosk。config/school.php の password_attempts.kiosk）
+//     ・ログインID＋接続元ごと・ログインIDごと：ログイン画面とは別に数える（LoginAttempts の kiosk。config/school.php の password_attempts.kiosk）
 //       教室の端末は生徒も触れるので、わざと間違えても、先生の職員用ログイン・カメラのログインは止まらないようにする。
 //       教室のカメラを何台も回って、同じ先生のパスワードを試し続けることはできない（台数にかかわらず、ログインIDごとに数える）
 //     ・ログイン画面のほうで止まっている（間違いが続いた）ログインIDは、ここでも受け付けない
@@ -57,8 +57,9 @@ final readonly class CameraUnlock
         $kioskId = "{$loginGuard}:{$countedId}";
 
         // 確かめる前に止める：ログイン画面で止まっているか、教室の端末での間違いが続いたログインID
-        $this->attempts->ensureCanTry($loginGuard, $countedId, 'password');
-        $this->attempts->ensureCanTry('kiosk', $kioskId, 'password');
+        $ip = (string) $request->ip();
+        $this->attempts->ensureCanTry($loginGuard, $countedId, $ip, 'password');
+        $this->attempts->ensureCanTry('kiosk', $kioskId, $ip, 'password');
 
         $matches = $isCamera
             ? Hash::check($password, $camera->password)
@@ -66,12 +67,12 @@ final readonly class CameraUnlock
 
         if (! $matches) {
             RateLimiter::hit($key, $this->decaySeconds);
-            $this->attempts->failed('kiosk', $kioskId);
+            $this->attempts->failed('kiosk', $kioskId, $ip);
             throw ValidationException::withMessages(['password' => 'ログインIDまたはパスワードが違います。']);
         }
 
         RateLimiter::clear($key);
-        $this->attempts->succeeded('kiosk', $kioskId);
+        $this->attempts->succeeded('kiosk', $kioskId, $ip);
     }
 
     // 先生のログインIDとパスワード（ログインできない設定の先生は通さない）

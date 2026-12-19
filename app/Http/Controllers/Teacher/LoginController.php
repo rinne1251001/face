@@ -17,7 +17,7 @@ use Illuminate\View\View;
 
 // 教師のログイン・ログアウト
 //   パスワードの間違いは、ルートの throttle:login（ログインID＋IP ごと）に加えて、
-//   ログインIDごとにも数える（カメラの画面のパスワード確認と同じ数。LoginAttempts）
+//   ログインID＋接続元ごと（少なめ）と、ログインIDごと（多め）にも数える（カメラの画面のパスワード確認と同じ数。LoginAttempts）
 class LoginController extends Controller
 {
     public function show(): View
@@ -33,19 +33,20 @@ class LoginController extends Controller
     public function login(TeacherLoginRequest $request, LoginAttempts $attempts): RedirectResponse
     {
         $credentials = $request->credentials();
+        $ip = (string) $request->ip(); // 接続元（パスワードの間違いを、ログインID＋接続元ごとにも数える）
 
-        $attempts->ensureCanTry('teacher', $credentials['login_id']);
+        $attempts->ensureCanTry('teacher', $credentials['login_id'], $ip);
 
         // can_login が false の教師は、IDとパスワードが合っていてもログインできない
         if (! Auth::guard('teacher')->attempt($credentials + ['can_login' => true], $request->boolean('remember'))) {
-            $attempts->failed('teacher', $credentials['login_id']);
+            $attempts->failed('teacher', $credentials['login_id'], $ip);
 
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');
         }
 
-        $attempts->succeeded('teacher', $credentials['login_id']);
+        $attempts->succeeded('teacher', $credentials['login_id'], $ip);
         $request->session()->regenerate();
 
         // ログイン前に開こうとしていた教師の画面があればそこへ、なければ教師ホームへ

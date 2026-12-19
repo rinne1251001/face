@@ -2,413 +2,273 @@
 
 declare(strict_types=1);
 
-namespace App\Http\Controllers\Camera;
+namespace App\Http\Controllers\Admin;
 
-use App\Actions\Checkin\FaceMatchStatus;
-use App\Actions\Checkin\MatchFace;
-use App\Actions\Checkin\RecordAttendance;
-use App\Actions\Checkin\ResolveCardTouch;
-use App\Enums\AttendanceMethod;
-use App\Enums\AttendanceStatus;
-use App\Enums\CheckinMode;
+use App\Http\Controllers\Concerns\SortsList;
+use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Camera\CameraCardRequest;
-use App\Http\Requests\Camera\CameraCheckinRequest;
-use App\Http\Requests\Camera\CameraModeRequest;
-use App\Http\Resources\CheckinResource;
+use App\Models\AcademicYear;
+use App\Models\Attendance;
 use App\Models\Camera;
+use App\Models\CardRead;
+use App\Models\Department;
+use App\Models\MatchLog;
+use App\Models\Student;
 use App\Models\Subject;
-use App\Services\CameraUnlock;
-use App\Services\Checkin\ChallengeIssuer;
-use App\Services\Checkin\CheckinReply;
-use App\Services\Checkin\CheckinResponse;
-use App\Services\Checkin\CheckinResult;
-use App\Services\Checkin\CheckinTime;
-use App\Services\Checkin\ClassroomAttendees;
-use App\Services\Checkin\ClassroomLessonCache;
-use App\Services\Checkin\OccurredAt;
-use App\Services\Checkin\RoomAttendees;
-use App\Services\CheckinWindow;
-use App\Services\Face\FaceIndex;
-use App\Services\Face\FaceLookalikes;
-use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
-use Illuminate\Http\JsonResponse;
+use App\Models\Teacher;
+use App\Support\Like;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Vite;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
-use Throwable;
 
-// 教室に置いたカメラの出席受付（記録するのは今日の日付だけ）
-//   流れは先生の受付（Teacher\CheckinController）と同じ：入校証をかざす（card）→ 顔認証（store）
-//   先生の受付と違うところ
-//     ・どの授業の出席を取るかは、時刻と教室で自動で決まる（ClassroomLessons）
-//       受付時間が重なるとき（例：9:30〜9:50 は1限の遅刻と2限の出席）は、生徒が受けている授業をまとめて記録する
-//     ・受付の一時停止・受付の方法の切り替えは、パスワードを入れないとできない（mode）
-//       今の状態はカメラの行（cameras.checkin_mode・paused_at）に入れておき、サーバーでも確かめる（画面を書き換えて送られても受け付けない）
-//       セッションには入れない（セッションはリクエストの最後にまるごと書き戻されるので、同時に動いていたリクエストが
-//       切り替える前の状態で上書きしてしまう）。変えるときは Camera::updateCheckinState() で、その列だけを UPDATE する
-//   出席・遅刻の判定に使う時刻は、1回の受付で1つだけ（CheckinTime が決める $occurred->at）
-//     端末から captured_at（かざした・写した時刻）が届き、到着時刻との差が許容範囲なら、その時刻を使う
-//     回線が切れていて、あとから届いた送信も、同じ日の受付時間の中なら記録する（先生の確認が必要の印を付ける）
-//     closed を返すのは、端末の時刻でもサーバーに届いた時刻でも受付時間の外のときだけ（OccurredAt::within()）
-//   なりすまし対策・使い捨ての値・照合・使い回しの検知・照合ログは、先生の受付と共通の MatchFace（App\Actions\Checkin）
-//     照合の相手は「この教室で受付中の授業を、この教室で受ける生徒」と、そのそっくりさん（FaceLookalikes）だけ。全校では探さない
-//   返事は、先生の受付と同じ形（App\Http\Resources\CheckinResource）
-//   この教室で受ける生徒は ClassroomAttendees が決める（受講の判定は、先生の受付・出席一覧と同じ LessonRoster）
-//   受付のたびに読むのは、教室の授業と受講生のキャッシュと、授業のモデルを読む SQL 1回だけ
-//   入力のチェックは CameraCardRequest（card）と CameraCheckinRequest（store）。request_id などの文は ReadsCheckinMeta で共通
-//   request_id は必須（再送を見分けるキー。サーバーで作ると、送り直しのたびに別の受付になってしまう）
-//   記録した出席・タッチの記録には、このカメラ（camera_id）も残す（監査のため）
 class MatchController extends Controller
 {
-    public function __construct(
-        private CheckinTime $checkinTime,
-        private ClassroomLessonCache $roomLessons, // 教室ごとの「その日の授業」のキャッシュ（画面の上の「いまの授業」）
-        private ClassroomAttendees $attendees,     // この教室で、いま受付時間の授業を受ける生徒
-        private FaceIndex $faceIndex,
-        private FaceLookalikes $lookalikes,        // 顔が似ている生徒どうしの紐づけ（照合の候補に足す）
-        private int $queuedAfterSeconds,           // これより遅れて届いた受付は「端末にためておいた受付」（config/school.php の checkin.queued_after_seconds）
-        private int $warmAheadSeconds,             // この秒数のうちに受付が始まる授業の照合の候補も、先に用意しておく（config/face.php の index.warm_ahead_seconds）
-    ) {}
+    use SortsList; // applySort()
+    use UsesAcademicYear; // yearOrFail()
 
-    // 受付の画面（返事を返したあとで、照合の準備をする。prepareFaces()）
-    public function index(Request $request, ChallengeIssuer $issuer): View
+    // 照合方法での絞り込みの選択肢
+    //   card_face・face … 照合ログを、その照合で記録した出席の method で絞り込む
+    //   card           … 入校証だけの受付は顔認証をしない（照合ログが残らない）ので、
+    //                    照合ログの代わりに、入校証をタッチした記録（card_reads）を出す
+    private const METHODS = [
+        'card_face' => '顔認証＋入校証',
+        'face' => '顔認証',
+        'card' => '入校証',
+    ];
+
+    // 結果での絞り込みの選択肢
+    private const RESULTS = [
+        'accepted' => '成功',
+        'rejected' => '失敗',
+    ];
+
+    // 類似度での絞り込みの選択肢（min 以上・max 未満。null なら下限・上限なし）
+    //   本人と認める類似度（しきい値）は config の face.threshold（ふつうは 75%）
+    private const SIMILARITY_RANGES = [
+        '90-' => ['label' => '90%以上', 'min' => 0.9, 'max' => null],
+        '75-90' => ['label' => '75〜90%', 'min' => 0.75, 'max' => 0.9],
+        '50-75' => ['label' => '50〜75%', 'min' => 0.5, 'max' => 0.75],
+        '-50' => ['label' => '50%未満', 'min' => null, 'max' => 0.5],
+    ];
+
+    // margin（いちばん近い生徒と、2番目に近い生徒の類似度の差）での絞り込みの選択肢
+    //   差が小さいほど、ほかの生徒とまぎらわしい（照合で求める差は config の face.margin。ふつうは 5%）
+    private const MARGIN_RANGES = [
+        '-5' => ['label' => '5%未満（まぎらわしい）', 'min' => null, 'max' => 0.05],
+        '5-10' => ['label' => '5〜10%', 'min' => 0.05, 'max' => 0.1],
+        '10-' => ['label' => '10%以上', 'min' => 0.1, 'max' => null],
+    ];
+
+    public function link(): View
     {
-        $now = $this->checkinTime->now();
-        $camera = $this->camera($request);
-        defer(fn () => $this->prepareFaces($camera, $now));
-
-        return view('camera.match', [
-            'camera' => $camera,
-            'header' => $this->header($camera, $now),
-            'state' => $camera->checkinState(),
-            'challengePool' => $issuer->poolSize(), // 使い捨ての値を、端末に何個までためておくか
-        ]);
+        return view('admin.matches.link');
     }
 
-    // 画面の上の「いまの授業」（画面が定期的に読み込んで、授業を自動で切り替える）
-    // server_time_ms … サーバーの現在時刻（UNIX時刻のミリ秒）。端末が自分の時計とのずれを知るために使う
-    // 返事を返したあとで、照合の準備をする（prepareFaces()。カメラは待たない）
-    public function lessons(Request $request): JsonResponse
+    // 照合ログの一覧（選んだ年度の照合だけ。検索・絞り込み・並び替え。最初は新しい順）
+    //   学科・学年・クラス・生徒・授業は、その年度の在籍・授業で絞り込む
+    public function index(Request $request): Response|RedirectResponse
     {
-        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
-        $camera = $this->camera($request);
-        defer(fn () => $this->prepareFaces($camera, $receivedAt));
-
-        return response()->json(
-            $this->header($camera, $receivedAt)
-            + $camera->checkinState()
-            + [
-                'server_time_ms' => $receivedAt->getTimestampMs(),
-                'asset_version' => Vite::manifestHash(), // 画面のファイル（JS・CSS）の版。デプロイで変わる
-            ],
-        );
-    }
-
-    // 顔認証で使う使い捨ての値と、求める動作をまとめて発行する（端末は回線が切れても使えるよう、先にもらっておく）
-    public function challenges(Request $request, ChallengeIssuer $issuer): JsonResponse
-    {
-        return response()->json([
-            'enabled' => $issuer->enabled(),
-            // まだ使われていない値は、このログインの分だけを数える（ログアウトとログインを繰り返しても、もらえなくならないように）
-            'challenges' => $issuer->issue(
-                ['camera_id' => $this->camera($request)->id],
-                $issuer->loginKey($request->session(), 'camera'),
-                $this->checkinTime->now(),
-            ),
-        ]);
-    }
-
-    // 受付の一時停止・再開と、受付の方法の切り替え（パスワードがいる）
-    //   カメラの行の、その列だけを書き換える（同時に動いているほかのリクエストに上書きされない。Camera::updateCheckinState()）
-    //   入力のチェックは CameraModeRequest
-    public function mode(CameraModeRequest $request, CameraUnlock $unlock): JsonResponse
-    {
-        $camera = $this->camera($request);
-        $unlock->check($request, $camera);
-
-        // [受付の方法, 一時停止するか]（null は変えない）
-        $action = $request->action();
-        [$mode, $paused] = match ($action) {
-            'pause' => [null, true],
-            'resume' => [null, false],
-            default => [CheckinMode::from($action), null],
-        };
-        $camera->updateCheckinState($mode, $paused);
-
-        return response()->json($camera->checkinState());
-    }
-
-    // 入校証がかざされたとき：持ち主を調べて、顔認証に進めるかを返す
-    // 入校証のみの受付のときは、顔認証をしないで、ここで出席を記録する
-    // 入校証の持ち主・記録済みか・顔認証へ進む返事は、先生の受付と共通の ResolveCardTouch（App\Actions\Checkin）
-    public function card(CameraCardRequest $request, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
-    {
-        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
-        $camera = $this->camera($request);
-        $source = ['camera_id' => $camera->id]; // 記録した端末（出席・タッチの記録に残す）
-        $requestId = $request->requestId();
-
-        // 出席・遅刻の判定に使う時刻（この受付の中では、ずっとこの時刻を使う）
-        $occurred = $this->checkinTime->resolve($request->capturedAt(), $receivedAt);
-
-        // 0. 受け付けてよいか（一時停止中・顔認証のみの受付中・この教室の受付時間の外なら、ここで止める）
-        $mode = $camera->checkinMode();
-        [$stopped, $occurred] = $this->gate($camera, $mode === CheckinMode::Face, $occurred);
-        if ($stopped !== null) {
-            return $stopped;
+        if (! AcademicYear::query()->exists()) {
+            return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
         }
+        $year = $this->yearOrFail($request);
 
-        // 1. 登録されている入校証か → タッチの記録を残す（どのカメラでかざされたか）→ 使える入校証・生徒か（先生の受付と同じ）
-        $student = $resolveCard->handle($request->idm(), $requestId, $source);
-        if ($student instanceof CheckinReply) {
-            return CheckinResource::reply($student);
-        }
+        // 検索の文字（文字以外が送られてきたときは絞り込まない）
+        $input = $request->query('q');
+        $q = is_string($input) ? trim($input) : '';
+        // 数字で選ぶもの（選んでいなければ 0）
+        $departmentId = $request->integer('department_id');
+        $grade = $request->integer('grade');
+        $classId = $request->integer('class_id');
+        $studentId = $request->integer('student_id');
+        $subjectId = $request->integer('subject_id');
+        $teacherId = $request->integer('teacher_id');
+        $cameraId = $request->integer('camera_id');
+        // 選択肢のキーで選ぶもの（選択肢にない値は「すべて」）
+        $method = $this->choice($request, 'method', self::METHODS);
+        $result = $this->choice($request, 'result', self::RESULTS);
+        $similarity = $this->choice($request, 'similarity', self::SIMILARITY_RANGES);
+        $margin = $this->choice($request, 'margin', self::MARGIN_RANGES);
 
-        // 2. この教室の、いまの授業の受講者か（受講者でなければ、顔認証には進まない）
-        $slots = $this->attendeesAt($camera, $occurred->at)->slotsFor($student->id);
-        if ($slots === []) {
-            return CheckinResource::reply($this->notEnrolledReply());
-        }
+        // 入校証を選んだときは、照合ログではなく、入校証をタッチした記録（card_reads）を出す
+        //   どちらも「いつ（created_at）・どの生徒（student_id）」を持っているので、日時・生徒・検索の絞り込みは同じ書き方でできる
+        $isCard = $method === 'card';
+        /** @var Builder<Model> $query */
+        $query = $isCard
+            ? CardRead::query()->with('student')
+            : MatchLog::query()->with(['student', 'teacher', 'camera.classroom', 'attendance']);
+        $table = $isCard ? 'card_reads' : 'match_logs';
 
-        // 3. 入校証のみの受付なら、ここで記録する（記録の方法は card）
-        //    「記録済みか」の確認より先に置く。同じ request_id の再送は RecordAttendance が
-        //    「今回の記録」として返すので、送り直しても返事は「記録しました」のまま
-        if ($mode === CheckinMode::Card) {
-            $outcome = $record->handle($student, $slots, AttendanceMethod::Card, $occurred, $requestId, $source);
+        $query
+            // 選んだ年度の記録だけ（年度の開始日の0時 〜 終了日の翌日の0時より前）
+            //   列を DATE() で包まずに比べる（包むと (created_at, id) の索引が使えず、照合ログを全部読むことになる）
+            ->where("{$table}.created_at", '>=', $year->start_date->copy()->startOfDay())
+            ->where("{$table}.created_at", '<', $year->end_date->copy()->addDay()->startOfDay())
+            // 学科・学年・クラス：その生徒（照合ログはいちばん近かった生徒）の、その年度の在籍で絞り込む
+            ->when($departmentId > 0 || $grade > 0 || $classId > 0, fn ($w) => $w->whereHas('student.enrollments', fn ($e) => $e
+                ->where('academic_year_id', $year->id)
+                ->when($departmentId > 0, fn ($e) => $e->where('department_id', $departmentId))
+                ->when($grade > 0, fn ($e) => $e->where('grade', $grade))
+                ->when($classId > 0, fn ($e) => $e->where('school_class_id', $classId))))
+            ->when($studentId > 0, fn ($w) => $w->where("{$table}.student_id", $studentId))
+            // キーワード：その生徒の名前・フリガナ・学籍番号、その年度の出席番号・クラス名
+            ->when($q !== '', fn ($w) => $w->whereHas('student', fn ($s) => $s->where(fn ($s) => $s
+                ->whereRaw(Like::sql('name'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
+                ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)])
+                ->orWhereHas('enrollments', fn ($e) => $e
+                    ->where('academic_year_id', $year->id)
+                    ->where(fn ($e) => $e
+                        ->whereRaw(Like::sql('attend_number'), [Like::contains($q)])
+                        ->orWhereHas('schoolClass', fn ($c) => $c->whereRaw(Like::sql('name'), [Like::contains($q)])))))));
 
-            return CheckinResource::reply(CheckinResponse::from($outcome));
-        }
-
-        // 4. どの授業も記録済みなら、顔認証はしない（その日の記録は SQL 1回で読む）
-        $already = $resolveCard->alreadyRecorded($student, $slots, $occurred->at);
-        if ($already !== null) {
-            return CheckinResource::reply($already);
-        }
-
-        // 5. 顔認証へ進む
-        return CheckinResource::reply($resolveCard->ready($student));
-    }
-
-    // カメラの画面から特徴量を受け取り、照合して出席を記録する
-    // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
-    // 入力のチェックは CameraCheckinRequest がする（IDm は大文字の16進数にそろえてある）
-    // なりすまし対策・使い捨ての値・照合・照合ログは、先生の受付と同じ MatchFace がする。ここでは「どの授業を記録するか」だけを決める
-    public function store(CameraCheckinRequest $request, MatchFace $matchFace, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
-    {
-        $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
-        $occurred = $this->checkinTime->resolve($request->capturedAt(), $receivedAt);
-        $camera = $this->camera($request);
-        $source = ['camera_id' => $camera->id]; // だれの受付か（照合ログ・出席の記録に残す）
-
-        // 0. 受け付けてよいか（照合する前に止める。照合ログを残さないため）
-        //    入校証あり → 入校証＋顔認証の受付中だけ ／ 入校証なし → 顔認証のみの受付中だけ
-        $expected = $request->filled('idm') ? CheckinMode::CardFace : CheckinMode::Face;
-        [$stopped, $occurred] = $this->gate($camera, $camera->checkinMode() !== $expected, $occurred);
-        if ($stopped !== null) {
-            return $stopped;
-        }
-
-        // 入校証の持ち主（入校証を使わない受付のときは null のまま）
-        //   card と同じ ResolveCardTouch::handle() で確かめる（返す文も同じ。先生の受付とも同じ）
-        //   タッチの記録は card のときに残しているので、ここでは request_id・端末を渡さない（記録を増やさない）
-        $cardStudent = null;
-        if ($request->filled('idm')) {
-            $owner = $resolveCard->handle($request->string('idm')->toString()); // IDm は CameraCheckinRequest で大文字の16進数にそろえてある
-            if ($owner instanceof CheckinReply) {
-                return CheckinResource::reply($owner);
-            }
-            $cardStudent = $owner;
-        }
-
-        // 1. この教室で受付中の授業を、この教室で受ける生徒（ClassroomAttendees。受講の判定は LessonRoster）
-        //    入校証の持ち主が入っていなければ、照合せずに断る（card で確かめ済みなので、ふつうは来ない）
-        $attendees = $this->attendeesAt($camera, $occurred->at);
-        if ($cardStudent !== null && ! $attendees->has($cardStudent->id)) {
-            return CheckinResource::reply($this->notEnrolledReply());
-        }
-
-        // 2. 使い捨ての値 → なりすまし対策 → 照合 → 使い回しの検知 → 照合ログ（MatchFace）
-        //    候補は、受講者と、そのそっくりさん（受講者でないそっくりさんを、受講者のだれかとして記録しないため）
-        //    入校証あり … 持ち主の写真と、ほかの候補の写真を比べる（verify）
-        //    入校証なし … 候補の中だけで照合する（identifyAmong）。候補にいなければ「一致しない」（全校では探さない）
-        //    なりすましで断ったときも、だれの入校証で試されたかを残すため、照合ログは書く
-        $candidates = $this->lookalikes->withLookalikes($attendees->studentIds());
-        $match = $matchFace->handle(
-            $request->faceSubmission(),
-            $cardStudent,
-            $cardStudent !== null ? array_values(array_diff($candidates, [$cardStudent->id])) : $candidates,
-            $source, // カメラの受付（先生の受付なら teacher_id が入る）
-            $occurred,
-        );
-        // なりすまし・使い回し・入校証の持ち主と不一致（別の生徒の名前は出さない）・候補のだれとも不一致
-        if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
-            return CheckinResource::reply(CheckinResponse::rejected($match, $cardStudent));
-        }
-        $student = $match->student;
-
-        // 3. 一致したのが、受講者ではない「そっくりさん」だった（名前は出さない）
-        $slots = $attendees->slotsFor($student->id);
-        if ($slots === []) {
-            return CheckinResource::reply($this->notEnrolledReply());
-        }
-
-        // 4. 出席か遅刻を記録する（入校証をかざしてから顔認証をしたら card_face、顔認証だけなら face）
-        $outcome = $record->handle(
-            $student,
-            $slots,
-            $cardStudent !== null ? AttendanceMethod::CardFace : AttendanceMethod::Face,
-            $occurred,
-            $request->requestId(),
-            $source,
-            $match->log?->id,
-        );
-
-        return CheckinResource::reply(CheckinResponse::from($outcome));
-    }
-
-    // 照合の準備（lessons() の返事を返したあと。画面が授業の一覧を読み直すたび＝最大60秒ごと）
-    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。全員分が必要なときは、
-    //      ここでは計算せずにジョブ・コマンドにまわす。FaceLookalikes::refreshIfStale(allowFullRebuild: false)）
-    //   2. いま受付中の授業と、warmAheadSeconds 秒のうちに受付が始まる授業の候補（受講者とそのそっくりさん）の
-    //      特徴量を、メモリ（APCu）に置いておく。最初に受付する生徒も、写真の読み込み・復号を待たない
-    //   失敗しても受付は止めない（記録して、次の読み直しでやり直す）
-    private function prepareFaces(Camera $camera, CarbonImmutable $now): void
-    {
-        try {
-            $this->lookalikes->refreshIfStale(allowFullRebuild: false);
-
-            $warmed = [];
-            foreach ([$now, $now->addSeconds($this->warmAheadSeconds)] as $at) {
-                if (! $at->isSameDay($now)) {
-                    continue;
-                }
-                $roster = $this->attendeesAt($camera, $at)->studentIds();
-                if ($roster === []) {
-                    continue;
-                }
-                $candidates = $this->lookalikes->withLookalikes($roster);
-                $key = implode(',', $candidates);
-                if (! isset($warmed[$key])) {
-                    $warmed[$key] = true;
-                    $this->faceIndex->warmCandidates($candidates);
-                }
-            }
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    // この教室で $at に受付時間の授業と、それをこの教室で受ける生徒（ClassroomAttendees）
-    private function attendeesAt(Camera $camera, CarbonImmutable $at): RoomAttendees
-    {
-        return $this->attendees->at($camera->classroom_id, $at);
-    }
-
-    // ログイン中のカメラ（教室も読み込む）
-    private function camera(Request $request): Camera
-    {
-        /** @var Camera $camera */
-        $camera = $request->user('camera');
-
-        return $camera->loadMissing('classroom');
-    }
-
-    // 受け付けてよいか。受け付けないときは返事、受け付けるときは判定に使う時刻（決め直したもの）
-    //   $wrongMode … 画面の受付の方法が、カメラの行の受付の方法と違う（別のタブ・別の端末で切り替えた、など）
-    //   端末の時刻で受付時間の外でも、サーバーに届いた時刻で中なら、届いた時刻で受け付ける（OccurredAt::within()）
-    //   端末にためておいた受付（回線が切れていた間の分）は、かざした・写した時点では受付中だったので、
-    //   あとから一時停止していても断らない（授業の終わりに一時停止したあとで、まとめて届くことがある）
-    //   受付の方法の違いは、ためておいた受付でも断る（入校証のみへのすり替えを防ぐ）。端末は「記録されなかった受付」に残す
-    //   受付の状態（一時停止・受付の方法）は、このリクエストでログインの確認のときに読んだカメラの行の値（Camera::checkinState()）
-    /** @return array{0: JsonResponse|null, 1: OccurredAt} */
-    private function gate(Camera $camera, bool $wrongMode, OccurredAt $occurred): array
-    {
-        if (! $occurred->wasQueued($this->queuedAfterSeconds) && $camera->isPaused()) {
-            return [CheckinResource::reply(CheckinReply::of(CheckinResult::Paused, '受付を一時停止しています。')), $occurred];
-        }
-        if ($wrongMode) {
-            return [CheckinResource::reply(CheckinReply::of(CheckinResult::ModeChanged, '受付の方法が変わりました。もう一度お願いします。')), $occurred];
-        }
-
-        $within = $occurred->within(fn (CarbonImmutable $at): bool => $this->header($camera, $at)['open']);
-        if ($within === null) {
-            $header = $this->header($camera, $occurred->receivedAt);
-
-            return [CheckinResource::reply(CheckinReply::of(CheckinResult::Closed, "受付時間外です。{$header['lessons'][0]['sub']}")), $occurred];
-        }
-
-        return [null, $within];
-    }
-
-    // 画面の上に出す「いまの授業」
-    //   open       … この教室で、いま受付時間の授業があるか
-    //   lessons    … 画面の上に出す行（title が大きい文字、sub が小さい文字）
-    //   refresh_in … 次に表示が変わる（受付が始まる・遅刻になる・受付が終わる）までの秒数（最大60秒）
-    // 授業の一覧は ClassroomLessonCache から読む（ClassroomLessons::in() は年度の全授業と受講生を読むので、
-    // ポーリングや受付のたびには呼ばない。キャッシュは時間割を変えるとすぐ、それ以外の変更は設定の秒数で作り直される）
-    /** @return array{open: bool, lessons: list<array{title: string, sub: string}>, refresh_in: int} */
-    private function header(Camera $camera, CarbonInterface $now): array
-    {
-        $today = CarbonImmutable::instance($now)->startOfDay();
-        // キャッシュには授業ID・授業名・時限だけが入っているので、受付時間（window）はここで付ける
-        $lessons = array_map(
-            fn (array $lesson) => $lesson + ['window' => CheckinWindow::for($today, $lesson['period'])],
-            $this->roomLessons->forClassroom($camera->classroom_id, $today),
-        );
-        $day = Subject::DAYS[$today->dayOfWeekIso].'曜';
-
-        $open = array_values(array_filter($lessons, fn (array $lesson) => $lesson['window']->isOpenAt($now)));
-        if ($open !== []) {
-            $items = array_map(fn (array $lesson) => [
-                'title' => $lesson['subject_name'],
-                'sub' => "{$day}{$lesson['period']}限（{$this->windowLabel($lesson['window'], $now)}）",
-            ], $open);
+        if ($isCard) {
+            $query
+                // 結果：登録されている入校証（持ち主がいる）なら成功、登録されていない入校証なら失敗
+                ->when($result === 'accepted', fn ($w) => $w->whereNotNull('card_reads.student_id'))
+                ->when($result === 'rejected', fn ($w) => $w->whereNull('card_reads.student_id'))
+                // 授業：同じ生徒が、タッチした日に「入校証」で出席を記録した授業
+                ->when($subjectId > 0, fn ($w) => $w->whereExists(fn ($a) => $a
+                    ->from('attendances')
+                    ->whereColumn('attendances.student_id', 'card_reads.student_id')
+                    ->where('attendances.method', 'card')
+                    ->where('attendances.subject_id', $subjectId)
+                    ->whereRaw('date(attendances.date) = date(card_reads.created_at)')))
+                // 教師・カメラ・類似度・margin は、入校証のタッチの記録にはないので、選んでいたら1件も出さない
+                ->when($teacherId > 0 || $cameraId > 0 || $similarity !== '' || $margin !== '', fn ($w) => $w->whereRaw('1 = 0'));
         } else {
-            // 受付時間の外：次の授業を出す
-            $next = collect($lessons)->first(fn (array $lesson) => $lesson['window']->opensAt->gt($now));
-            $items = [[
-                'title' => '受付時間外',
-                'sub' => match (true) {
-                    $next !== null => "次の授業は {$next['period']}限 {$next['subject_name']}（{$next['window']->opensAt->format('G:i')}から受付）",
-                    $lessons === [] => '今日は、この教室の授業はありません',
-                    default => '今日の授業は終わりました',
-                },
-            ]];
+            $query
+                // 授業・照合方法：その照合で記録した出席で絞り込む（出席を記録しなかった照合は当てはまらない）
+                ->when($subjectId > 0, fn ($w) => $w->whereHas('attendance', fn ($a) => $a->where('subject_id', $subjectId)))
+                ->when($method !== '', fn ($w) => $w->whereHas('attendance', fn ($a) => $a->where('method', $method)))
+                ->when($teacherId > 0, fn ($w) => $w->where('teacher_id', $teacherId))
+                ->when($cameraId > 0, fn ($w) => $w->where('camera_id', $cameraId))
+                ->when($result !== '', fn ($w) => $w->where('accepted', $result === 'accepted'))
+                ->when($similarity !== '', fn ($w) => $this->whereRange($w, 'similarity', self::SIMILARITY_RANGES[$similarity]))
+                ->when($margin !== '', fn ($w) => $this->whereRange($w, 'margin', self::MARGIN_RANGES[$margin]));
         }
 
-        // 次に表示が変わる時刻（受付の開始・遅刻になる分・受付の終了の次の分）までの秒数
-        $changes = collect($lessons)
-            ->flatMap(fn (array $lesson) => [
-                $lesson['window']->opensAt,
-                $lesson['window']->startsAt->copy()->addMinute(),
-                $lesson['window']->closesAt->copy()->addMinute(),
+        // 並び替え（何も指定がなければ、日時の新しい順）
+        [$sort, $direction] = $this->applySort($query, $request, $this->sortColumns($table), 'created', 'desc');
+
+        $logs = $query
+            ->orderByDesc("{$table}.created_at") // 同じ値どうしは新しい順
+            ->orderBy("{$table}.id", $sort === 'created' ? $direction : 'desc') // 同じ時刻なら、あとに記録したほうが先（古い順のときは逆）
+            ->paginate(config('app.per_page'))
+            ->withQueryString(); // ページ送り・並び替えのリンクにも、年度・検索・絞り込みの条件を付ける
+
+        // 入校証のタッチには「出席記録」の列がないので、そのタッチで記録した出席を探して付ける
+        if ($isCard) {
+            /** @var Collection<int, CardRead> $reads */
+            $reads = $logs->getCollection();
+            $this->attachCardAttendances($reads);
+        }
+
+        $filtering = $q !== '' || $departmentId > 0 || $grade > 0 || $classId > 0 || $studentId > 0 || $subjectId > 0
+            || $teacherId > 0 || $cameraId > 0 || $method !== '' || $result !== '' || $similarity !== '' || $margin !== '';
+
+        // Ajax（並び替え・ページ送り）のときは、一覧の表の部分だけを返す
+        if ($request->ajax()) {
+            return response()
+                ->view('admin.matches.partials.list', compact('logs', 'filtering', 'sort', 'direction'))
+                ->header('Vary', 'X-Requested-With');
+        }
+
+        return response()
+            ->view('admin.matches.index', [
+                'year' => $year,
+                'logs' => $logs,
+                // 絞り込みの選択肢
+                'departments' => Department::orderBy('id')->get(),
+                'maxGrade' => Department::maxYears(),
+                'classes' => $year->schoolClasses()->orderBy('grade')->orderBy('name')->get(),
+                // 生徒：その年度に在籍している生徒（学科・学年・クラスを選んでいたら、その生徒だけ）
+                'students' => Student::query()
+                    ->whereHas('enrollments', fn ($e) => $e
+                        ->where('academic_year_id', $year->id)
+                        ->when($departmentId > 0, fn ($e) => $e->where('department_id', $departmentId))
+                        ->when($grade > 0, fn ($e) => $e->where('grade', $grade))
+                        ->when($classId > 0, fn ($e) => $e->where('school_class_id', $classId)))
+                    ->orderBy('furigana')
+                    ->get(['id', 'name', 'student_number']),
+                'subjects' => Subject::with('schedules')->where('academic_year_id', $year->id)->orderBySchedule()->get(),
+                'teachers' => Teacher::orderBy('name')->get(['id', 'name']),
+                'cameras' => Camera::with('classroom')->get()->sortBy(fn (Camera $camera) => $camera->classroom->name ?? '')->values(),
+                'methods' => self::METHODS,
+                'results' => self::RESULTS,
+                'similarityRanges' => self::SIMILARITY_RANGES,
+                'marginRanges' => self::MARGIN_RANGES,
+                ...compact('q', 'departmentId', 'grade', 'classId', 'studentId', 'subjectId', 'teacherId', 'cameraId',
+                    'method', 'result', 'similarity', 'margin', 'filtering', 'sort', 'direction'),
             ])
-            ->filter(fn (CarbonInterface $time) => $time->gt($now));
-        $refreshIn = $changes->isEmpty() ? 60 : (int) ceil($now->diffInSeconds($changes->min()));
-
-        return ['open' => $open !== [], 'lessons' => $items, 'refresh_in' => max(1, min(60, $refreshIn))];
+            ->header('Vary', 'X-Requested-With');
     }
 
-    // 受付時間の表示：出席になる間は「8:30~9:00」、遅刻になる間は「遅刻 9:01~9:50」
-    private function windowLabel(CheckinWindow $window, CarbonInterface $now): string
+    // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）
+    //   $table … match_logs（照合ログ）か card_reads（入校証のタッチ）
+    /** @return array<string, mixed> */
+    private function sortColumns(string $table): array
     {
-        return $window->statusAt($now) === AttendanceStatus::Late
-            ? '遅刻 '.$window->startsAt->copy()->addMinute()->format('G:i').'~'.$window->closesAt->format('G:i')
-            : $window->opensAt->format('G:i').'~'.$window->startsAt->format('G:i');
+        return [
+            'created' => "{$table}.created_at",
+            // 生徒：その生徒のフリガナ（生徒は別のテーブルなので、サブクエリで取り出す。該当なしは昇順で先頭）
+            'student' => Student::select('furigana')->whereColumn('students.id', "{$table}.student_id"),
+            // 類似度：入校証のタッチには類似度がないので、日時の順にする
+            'similarity' => $table === 'card_reads' ? 'card_reads.created_at' : 'match_logs.similarity',
+        ];
     }
 
-    // 受講者でないときの返事には、生徒の名前・クラスも、ほかの教室の名前も入れない（どの受付の方法でも同じ文）
-    //   入校証だけなら、拾った入校証をかざすだけで、持ち主の名前やいまいる教室がわかってしまう
-    //   顔認証だけなら、照合が受講者でないそっくりさんを選んだときに、その人の名前がわかってしまう
-    //   （入校証＋顔認証で顔が一致しないときは、MatchFace が mismatch を返すので、ここには来ない）
-    //   message … 状態の行に出す文
-    //   hint    … カメラの上の案内と、顔の枠に出す文
-    private function notEnrolledReply(): CheckinReply
+    // 入校証のタッチ（表に出す分）に、そのタッチで記録した出席を付ける（$read->attendance。表の「出席記録」に使う）
+    //   入校証のみの受付は、タッチしたその場で出席を記録するので、
+    //   同じ生徒の「入校証」の出席のうち、タッチした時刻から10秒以内に記録したものを、そのタッチの出席とする
+    /** @param  Collection<int, CardRead>  $reads */
+    private function attachCardAttendances(Collection $reads): void
     {
-        $hint = 'この教室の今の授業の受講者ではありません';
+        if ($reads->isEmpty()) {
+            return;
+        }
 
-        return CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint]);
+        $attendances = Attendance::query()
+            ->where('method', 'card')
+            ->whereIn('student_id', $reads->pluck('student_id')->filter()->unique()->values())
+            ->whereBetween('created_at', [$reads->min('created_at')->copy()->subSecond(), $reads->max('created_at')->copy()->addSeconds(10)])
+            ->get()
+            ->groupBy('student_id');
+
+        foreach ($reads as $read) {
+            /** @var Collection<int, Attendance> $own その生徒の「入校証」の出席 */
+            $own = $attendances->get($read->student_id, new Collection);
+            $read->setRelation('attendance', $own->first(
+                fn (Attendance $attendance) => (bool) $attendance->created_at?->between($read->created_at->copy()->subSecond(), $read->created_at->copy()->addSeconds(10)),
+            ));
+        }
+    }
+
+    // URL の値が選択肢のキーなら、その値。そうでなければ ''（すべて）
+    /** @param  array<array-key, mixed>  $options */
+    private function choice(Request $request, string $key, array $options): string
+    {
+        $value = $request->query($key);
+
+        return is_string($value) && array_key_exists($value, $options) ? $value : '';
+    }
+
+    // 列の値が範囲（min 以上・max 未満）に入っている照合だけにする
+    /**
+     * @param  Builder<Model>  $query
+     * @param  array{label: string, min: float|null, max: float|null}  $range
+     */
+    private function whereRange(Builder $query, string $column, array $range): void
+    {
+        if ($range['min'] !== null) {
+            $query->where($column, '>=', $range['min']);
+        }
+        if ($range['max'] !== null) {
+            $query->where($column, '<', $range['max']);
+        }
     }
 }

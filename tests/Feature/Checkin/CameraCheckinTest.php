@@ -10,6 +10,7 @@ use App\Models\Camera;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\Subject;
+use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\ClassroomAttendees;
 use Carbon\CarbonImmutable;
 use Database\Factories\ClassroomFactory;
@@ -139,6 +140,25 @@ class CameraCheckinTest extends TestCase
 
         $this->assertSame(0, CardRead::query()->count());
         $this->assertSame(0, Attendance::query()->count());
+    }
+
+    // 一時停止中でも、端末にためておいた受付（その時刻で判定する、30秒より遅れて届いたもの）は断らない
+    //   前の日・6時間より前・先の時刻は、届いた時刻で判定するので、ためておいた受付とはみなさず、一時停止中なら断る
+    public function test_paused_camera_lets_through_only_queued_sends_judged_by_device_time(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::CardFace, paused: true);
+        $touch = fn (int $secondsAgo) => $this->postJson(route('camera.checkin.card'), [
+            'idm' => 'FFFFFFFFFFFFFFFF',
+            'request_id' => (string) Str::uuid(),
+            'captured_at' => now()->utc()->subSeconds($secondsAgo)->format(CheckinTime::CLIENT_FORMAT),
+        ])->assertOk();
+
+        $touch(0)->assertJsonPath('result', 'paused');                // 受付の場の送信
+        $touch(60)->assertJsonPath('result', 'unknown_card');         // ためておいた受付（端末の時刻で判定）
+        $touch(10 * 60)->assertJsonPath('result', 'unknown_card');    // ためておいた受付（要確認になる遅れ）
+        $touch(24 * 3600)->assertJsonPath('result', 'paused');        // 前の日の時刻
+        $touch(7 * 3600)->assertJsonPath('result', 'paused');         // max_delayed_seconds（6時間）より前
+        $touch(-60)->assertJsonPath('result', 'paused');              // 先の時刻
     }
 
     // クラスのある授業で、授業の年度に在籍していてクラスだけ未定の生徒も、この教室のカメラで受け付ける

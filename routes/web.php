@@ -24,7 +24,8 @@ Route::redirect('/', '/teacher');
 | 管理者（/admin/...）
 |--------------------------------------------------------------------------
 | ルート名はすべて admin. で始まる（例：admin.students.index）
-| 開ける接続元は .env の ADMIN_ALLOWED_IPS で絞れる（ログイン画面も含む。RestrictAdminIps。空なら絞らない）
+| 開ける接続元は .env の ADMIN_ALLOWED_IPS で絞れる（ログイン画面も含む。RestrictAdminIps）
+| * ならどこからでも開ける。空なら、本番ではだれも開けない（開発の環境では絞らない）
 */
 Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->group(function () {
     Route::middleware('guest:admin')->group(function () {

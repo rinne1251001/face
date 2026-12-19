@@ -22,6 +22,7 @@ use RuntimeException;
  *
  * 鍵を入れる・替える手順
  *   1. php artisan faces:key で新しい鍵を作り、FACE_DATA_KEY に入れる。替えるときは、それまでの鍵を FACE_PREVIOUS_DATA_KEYS に入れる
+ *      APP_KEY から移るときは、FACE_ACCEPT_APP_KEY=true にする（既定は false。APP_KEY で暗号化したものは読まない）
  *   2. php artisan faces:reencrypt で、保存済みの特徴量と顔写真を今の鍵で暗号化し直す（授業のない時間に）
  *   3. 終わったら FACE_PREVIOUS_DATA_KEYS を空にし、APP_KEY から移ったときは FACE_ACCEPT_APP_KEY=false にする
  *

@@ -38,6 +38,8 @@ return [
 
         // 端末にためておいた受付（回線が切れていた間の分）とみなす遅れ（秒）
         //   かざした・写した時刻（端末の時刻）から、これより長くたって届いた受付は、教室のカメラが一時停止中でも断らない
+        //   ただし、その時刻で出席・遅刻を判定する受付だけ（前の日・max_delayed_seconds より前の時刻は、届いた時刻で判定するので断る）
+        //   受付の回数制限でも、この受付を送り直しの枠で数える（rate_limits の *_queued）
         //   （かざした・写した時点では受付中だった。授業の終わりに一時停止したあとで、まとめて届くことがある）
         //   face-checkin.js の INLINE_WINDOW（受付の場で送り直している時間。20秒）より長くする
         'queued_after_seconds' => 30,
@@ -126,23 +128,31 @@ return [
     ],
 
     // 回数制限：1分あたりの回数（App\Providers\AppServiceProvider の RateLimiter::for() で使う）
-    //   *_queued … 端末にためておいた受付の送り直し（X-Checkin-Queued: 1 が付いた送信）。受付の場の送信とは別に数える
+    //   *_queued … 端末にためておいた受付の送り直し。受付の場の送信とは別に数える
     //              （回線が戻った直後に、たまった分の送り直しで、受付の場の回数を使い切らないように）
+    //              かざした・写した時刻（captured_at）から checkin.queued_after_seconds 秒より遅れて届き、
+    //              その時刻で出席・遅刻を判定する送信だけを、送り直しとして数える（App\Services\Checkin\QueuedCheckin）
+    //   *_total  … 受付の場の送信と送り直しの合計。captured_at も端末の申告なので、遅れたふりをしても、これより多くは送れない
+    //              受付の場の枠 ＋ 送り直しの枠の半分（2つの枠を両方使い切るほどの送信は、ふだんの受付では起きない）
     'rate_limits' => [
         'login' => 200,                 // 元は5・人数×2 ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
         'password' => 5,                // パスワード変更：教師ごと
         'checkin' => 1500,              // 元は120・人数×15 先生の受付：教師ごと
         'checkin_queued' => 1500,       // 元は120・人数×15 先生の受付の、端末にためておいた分の送り直し：教師ごと
+        'checkin_total' => 2250,        // 元は180 先生の受付の、受付の場と送り直しの合計：教師ごと
         'camera_checkin' => 1500,       // 元は120・人数×15 教室のカメラの受付：カメラごと
         'camera_checkin_queued' => 1500, // 元は120・人数×15 教室のカメラの受付の、端末にためておいた分の送り直し：カメラごと
+        'camera_checkin_total' => 2250, // 元は180 教室のカメラの受付の、受付の場と送り直しの合計：カメラごと
         'camera_lessons' => 300,        // 元は60・人数×3 教室のカメラの「いまの授業」の読み直し：カメラごと（ふだんは1分に1回ほど）
         'face_match' => 600,            // 元は60・人数×6 照合テスト：管理者ごと
         'card_match' => 1000,           // 元は120・人数×10 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
     ],
 
-    // パスワードの間違い（ログインIDごと。App\Services\Auth\LoginAttempts）
-    //   どのパソコン・どの接続元から試しても、合わせて max 回を超えたら、decay_seconds 秒たつまで受け付けない
-    //   （ほかの人がわざと間違えて止めることもできるので、回数は少なすぎないようにする）
+    // パスワードの間違い（App\Services\Auth\LoginAttempts）。どちらかを超えたら、decay_seconds 秒たつまで受け付けない
+    //   max        … ログインID ＋ 接続元（IP）ごと。わざと間違えて止めても、止まるのはその接続元からだけ
+    //   max_per_id … ログインIDごと（接続元をまとめて）。接続元を替えながら試し続けても、合わせてこの回数で止まる
+    //                ほかの人がたくさんの接続元から、わざと間違えて止めることもできるので、max より多めにする
+    //   リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies も設定する（でないと、接続元がみなプロキシの IP になる）
     //   teacher … 教師のログイン画面
     //   admin   … 管理者のログイン画面（すべての顔写真を見られるので、止める時間を長くする）
     //   camera  … カメラのログイン画面
@@ -150,10 +160,10 @@ return [
     //             教室の端末は生徒も触れるので、ログイン画面とは別に数える（ここでわざと間違えても、先生やカメラのログインは止まらない）
     //             ログイン画面で止まっているログインIDは、教室の端末でも受け付けない
     'password_attempts' => [
-        'teacher' => ['max' => 10, 'decay_seconds' => 15 * 60],
-        'admin' => ['max' => 10, 'decay_seconds' => 30 * 60],
-        'camera' => ['max' => 10, 'decay_seconds' => 15 * 60],
-        'kiosk' => ['max' => 10, 'decay_seconds' => 15 * 60],
+        'teacher' => ['max' => 10, 'max_per_id' => 50, 'decay_seconds' => 15 * 60],
+        'admin' => ['max' => 10, 'max_per_id' => 50, 'decay_seconds' => 30 * 60],
+        'camera' => ['max' => 10, 'max_per_id' => 50, 'decay_seconds' => 15 * 60],
+        'kiosk' => ['max' => 10, 'max_per_id' => 50, 'decay_seconds' => 15 * 60],
     ],
 
     // 教室のカメラの画面のパスワード確認：カメラごと・IP アドレスごとの間違い（App\Services\CameraUnlock）
@@ -164,7 +174,8 @@ return [
     ],
 
     // 管理者の画面（ログイン画面を含む）を開ける接続元（App\Http\Middleware\RestrictAdminIps）
-    //   .env の ADMIN_ALLOWED_IPS にカンマ区切りで書く（例：10.0.0.0/8,192.168.1.10）。空なら絞らない
+    //   .env の ADMIN_ALLOWED_IPS にカンマ区切りで書く（例：10.0.0.0/8,192.168.1.10）
+    //   * ならどこからでも開ける。空なら、本番（APP_ENV=production）ではだれも開けない（開発の環境では絞らない）
     //   リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies も設定する（でないと、プロキシの IP で判定される）
     'admin_allowed_ips' => array_values(array_filter(array_map('trim', explode(',', (string) env('ADMIN_ALLOWED_IPS', ''))))),
 ];

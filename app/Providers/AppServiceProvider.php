@@ -15,6 +15,7 @@ use App\Services\CameraUnlock;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinTime;
+use App\Services\Checkin\QueuedCheckin;
 use App\Services\Checkin\ClassroomLessonCache;
 use App\Services\Checkin\SubjectLessonCache;
 use App\Services\ClassroomLessons;
@@ -48,10 +49,6 @@ use Psr\Clock\ClockInterface;
 
 class AppServiceProvider extends ServiceProvider
 {
-    // 端末にためておいた受付を送り直すときに、端末（face-checkin.js）が付けるヘッダー
-    //   受付の場での送信とは別に回数を数える（回線が戻った直後に、たまった分の送り直しで受付の回数を使い切らないように）
-    public const QUEUED_HEADER = 'X-Checkin-Queued';
-
     /**
      * Register any application services.
      */
@@ -181,6 +178,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->when(CameraMatchController::class)
             ->needs('$queuedAfterSeconds')
             ->giveConfig('school.checkin.queued_after_seconds', 30);
+        // 受付の回数制限：これより遅れて届いた受付は、送り直しの枠で数える（上と同じ秒数）
+        $this->app->when(QueuedCheckin::class)
+            ->needs('$queuedAfterSeconds')
+            ->giveConfig('school.checkin.queued_after_seconds', 30);
         // 教室のカメラ：この秒数のうちに受付が始まる授業の照合の候補も、先に用意しておく（config/face.php の index）
         $this->app->when(CameraMatchController::class)
             ->needs('$warmAheadSeconds')
@@ -239,13 +240,16 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
-        // パスワードの間違いの回数（ログインIDごと・guard ごと。config/school.php の password_attempts）
+        // パスワードの間違いの回数（guard ごと。config/school.php の password_attempts）
+        //   max … ログインID＋接続元ごと、max_per_id … ログインIDごと（max より少なくはしない）
         //   kiosk … 教室のカメラの画面のパスワード確認（CameraUnlock）。ログイン画面とは別に数える
         $this->app->bind(LoginAttempts::class, function (Application $app): LoginAttempts {
             $limits = [];
             foreach (['teacher', 'admin', 'camera', 'kiosk'] as $guard) {
+                $max = max(1, config()->integer("school.password_attempts.{$guard}.max", 10));
                 $limits[$guard] = [
-                    'max' => max(1, config()->integer("school.password_attempts.{$guard}.max", 10)),
+                    'max' => $max,
+                    'max_per_id' => max($max, config()->integer("school.password_attempts.{$guard}.max_per_id", 50)),
                     'decay_seconds' => max(1, config()->integer("school.password_attempts.{$guard}.decay_seconds", 900)),
                 ];
             }
@@ -272,7 +276,7 @@ class AppServiceProvider extends ServiceProvider
         // 回数を超えたときの 429 には Retry-After（何秒後に送ればよいか）が付く。端末（face-checkin.js）はそれに合わせて送り直す
 
         // ログイン：「ログインID ＋ パソコン（IP）」ごと（管理者・教師・カメラで共通）
-        //   これとは別に、ログインIDごとにも数える（App\Services\Auth\LoginAttempts。接続元を替えて試し続けられないように）
+        //   これとは別に、パスワードの間違いを、ログインID＋接続元ごと・ログインIDごとにも数える（App\Services\Auth\LoginAttempts）
         RateLimiter::for('login', fn (Request $request) => Limit::perMinute(self::perMinute('login'))
             ->by(mb_strtolower((string) $request->input('login_id')).'|'.$request->ip()));
 
@@ -281,15 +285,21 @@ class AppServiceProvider extends ServiceProvider
             ->by('teacher:'.$request->user('teacher')?->getAuthIdentifier()));
 
         // 顔認証の受付：教師ごと
-        //   端末にためておいた受付の送り直し（QUEUED_HEADER 付き）は、受付の場の送信とは別に数える
-        RateLimiter::for('checkin', fn (Request $request) => self::isQueued($request)
-            ? Limit::perMinute(self::perMinute('checkin_queued'))->by('teacher-queued:'.$request->user('teacher')?->getAuthIdentifier())
-            : Limit::perMinute(self::perMinute('checkin'))->by('teacher:'.$request->user('teacher')?->getAuthIdentifier()));
+        //   端末にためておいた受付の送り直しは、受付の場の送信とは別に数える。2つの枠とは別に、合計の枠でも数える（checkinLimits()）
+        RateLimiter::for('checkin', fn (Request $request): array => $this->checkinLimits(
+            $request,
+            'checkin',
+            'teacher',
+            $request->user('teacher')?->getAuthIdentifier(),
+        ));
 
-        // 教室のカメラの受付：カメラごと（送り直しは、先生の受付と同じく別に数える）
-        RateLimiter::for('camera-checkin', fn (Request $request) => self::isQueued($request)
-            ? Limit::perMinute(self::perMinute('camera_checkin_queued'))->by('camera-queued:'.$request->user('camera')?->getAuthIdentifier())
-            : Limit::perMinute(self::perMinute('camera_checkin'))->by('camera:'.$request->user('camera')?->getAuthIdentifier()));
+        // 教室のカメラの受付：カメラごと（数え方は、先生の受付と同じ）
+        RateLimiter::for('camera-checkin', fn (Request $request): array => $this->checkinLimits(
+            $request,
+            'camera_checkin',
+            'camera',
+            $request->user('camera')?->getAuthIdentifier(),
+        ));
 
         // 教室のカメラの「いまの授業」の読み直し：カメラごと（読み直しのたびに、照合の準備の後処理が動くため）
         RateLimiter::for('camera-lessons', fn (Request $request) => Limit::perMinute(self::perMinute('camera_lessons'))
@@ -310,9 +320,28 @@ class AppServiceProvider extends ServiceProvider
         return config()->integer("school.rate_limits.{$name}");
     }
 
-    // 端末にためておいた受付の送り直しか（face-checkin.js が QUEUED_HEADER: 1 を付ける）
-    private static function isQueued(Request $request): bool
+    /**
+     * 受付の回数制限（先生の受付・教室のカメラの受付）
+     *   ・受付の場の送信（rate_limits.{$name}）と、端末にためておいた受付の送り直し（rate_limits.{$name}_queued）は別に数える
+     *     回線が戻った直後に、たまっていた分の送り直しで、受付の場の回数を使い切らないように
+     *     送り直しかは、かざした・写した時刻（captured_at）から届くまでの遅れで決める（QueuedCheckin）
+     *   ・2つとは別に、合計（rate_limits.{$name}_total）でも数える
+     *     captured_at も端末の申告なので、遅れたふりをしても、合計より多くは送れないように
+     *   どれか1つでも超えたら 429（Retry-After 付き）
+     *
+     * @param  'checkin'|'camera_checkin'  $name
+     * @return list<Limit>
+     */
+    private function checkinLimits(Request $request, string $name, string $who, mixed $id): array
     {
-        return $request->headers->get(self::QUEUED_HEADER) === '1';
+        $owner = $who.':'.(is_scalar($id) ? (string) $id : '');
+        $queued = $this->app->make(QueuedCheckin::class)->claimedBy($request);
+
+        return [
+            $queued
+                ? Limit::perMinute(self::perMinute("{$name}_queued"))->by("{$owner}:queued")
+                : Limit::perMinute(self::perMinute($name))->by($owner),
+            Limit::perMinute(self::perMinute("{$name}_total"))->by("{$owner}:total"),
+        ];
     }
 }

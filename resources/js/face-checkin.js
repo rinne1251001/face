@@ -16,7 +16,8 @@
 //     送り直しても同じ request_id・同じ captured_at なので、サーバーで二重に記録されない。画面には「未送信 n 件」を出す
 //   ・返事がない・408・429・5xx は送り直す。それ以外の返事（入力の誤りなど）は送り直さない
 //     429・503 に Retry-After（何秒後に送ればよいか）が付いていれば、それより早くは送り直さない
-//   ・端末にためておいた受付の送り直しには X-Checkin-Queued: 1 を付ける（サーバーは受付の場の送信と別に回数を数える）
+//   ・サーバーは、かざした・写した時刻（captured_at）から届くまでの遅れで、ためておいた受付の送り直しかを見分け、
+//     受付の場の送信とは別に回数を数える（App\Services\Checkin\QueuedCheckin。端末からは何も付けない）
 //   ・入校証＋顔認証で、持ち主を調べる通信ができないときは、顔を撮って「入校証の IDm ＋ 特徴量」として保存し、あとで送る
 //   ・あとから送れた受付が、記録にならなかったとき（受付の方法が変わっていた・本人と確認できなかった など）や、
 //     送り直しても届かないエラーで断られたときは「記録されなかった受付 n 件」として残し、先生が一覧で確かめられるようにする
@@ -78,7 +79,6 @@ const FLUSH_INTERVAL = 5000;    // 端末に保存した送信を、送れるか
 // 端末に保存した送信は、その日のうちだけ送る（サーバーも同じ日の分だけ受け付ける。日付が変わったら「記録されなかった受付」にする）
 const FAILED_KEEP = 3 * 24 * 3600 * 1000; // 「記録されなかった受付」を残しておく時間（ミリ秒。先生が一覧を消さなくても、これで消える）
 const RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 504]; // 返事があっても送り直す HTTP ステータス
-const QUEUED_HEADER = 'X-Checkin-Queued'; // 端末にためておいた受付の送り直しに付ける（App\Providers\AppServiceProvider::QUEUED_HEADER と同じ）
 const DELIVERED = ['recorded', 'already']; // あとから送れた受付のうち、出席の記録になったもの（これ以外は「記録されなかった受付」に残す）
 
 // 使い捨ての値と動作の確認
@@ -359,9 +359,8 @@ async function captureFace(name) {
 // サーバーに送る（ログイン切れを見分けられるように、HTTPステータスもエラーに付ける）
 //   REQUEST_TIMEOUT を過ぎても返事がなければ打ち切る
 //   返事がなかった（通信が切れた・時間切れ）ときのエラーには status を付けない
-//   queued … 端末にためておいた受付の送り直し（QUEUED_HEADER を付ける）
 //   エラーの返事に Retry-After があれば、エラーの retryAfterMs に入れる（送り直すまでの最短の時間）
-async function post(url, body, { queued = false } = {}) {
+async function post(url, body) {
     let res;
     try {
         res = await fetch(url, {
@@ -370,7 +369,6 @@ async function post(url, body, { queued = false } = {}) {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
-                ...(queued ? { [QUEUED_HEADER]: '1' } : {}),
             },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT),
@@ -552,7 +550,7 @@ async function flushOutbox() {
             }
             if (item.next_at > Date.now()) break;
             try {
-                const r = await post(item.url, { ...item.body, request_id: item.request_id }, { queued: true });
+                const r = await post(item.url, { ...item.body, request_id: item.request_id });
                 if (!DELIVERED.includes(r.result)) await keepFailed(item, r.result, r.message);
                 await outbox.remove(item.request_id);
                 reportDelayed(r);

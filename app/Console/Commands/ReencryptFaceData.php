@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  *
  * 使い方（授業のない時間に）：
  *   1. php artisan faces:key で鍵を作り、.env の FACE_DATA_KEY に入れる。それまでの鍵は FACE_PREVIOUS_DATA_KEYS へ
- *      （APP_KEY から移るときは、FACE_ACCEPT_APP_KEY が true（既定）なら、APP_KEY を書き足さなくてよい）
+ *      （APP_KEY から移るときは、FACE_ACCEPT_APP_KEY=true にする。APP_KEY を FACE_PREVIOUS_DATA_KEYS に書き足さなくてよい。既定は false）
  *   2. php artisan config:cache（設定をキャッシュしているとき）
  *   3. php artisan faces:reencrypt（--dry-run で、書き直す件数だけ数える）
  *   4. 終わったら FACE_PREVIOUS_DATA_KEYS を空にし、APP_KEY から移ったときは FACE_ACCEPT_APP_KEY=false にする

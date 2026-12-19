@@ -877,12 +877,6 @@ parameters:
 			path: app/Http/Middleware/EnsureTeacherCanLogin.php
 
 		-
-			message: '#^Method App\\Http\\Middleware\\RestrictAdminIps\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Http/Middleware/RestrictAdminIps.php
-
-		-
 			message: '#^Method App\\Http\\Middleware\\TriggerRecordPruning\:\:handle\(\) should return Symfony\\Component\\HttpFoundation\\Response but returns mixed\.$#'
 			identifier: return.type
 			count: 1
@@ -979,27 +973,9 @@ parameters:
 			path: app/Providers/AppServiceProvider.php
 
 		-
-			message: '#^Binary operation "\." between ''camera\-queued\:'' and mixed results in an error\.$#'
-			identifier: binaryOp.invalid
-			count: 1
-			path: app/Providers/AppServiceProvider.php
-
-		-
-			message: '#^Binary operation "\." between ''camera\:'' and mixed results in an error\.$#'
-			identifier: binaryOp.invalid
-			count: 1
-			path: app/Providers/AppServiceProvider.php
-
-		-
-			message: '#^Binary operation "\." between ''teacher\-queued\:'' and mixed results in an error\.$#'
-			identifier: binaryOp.invalid
-			count: 1
-			path: app/Providers/AppServiceProvider.php
-
-		-
 			message: '#^Binary operation "\." between ''teacher\:'' and mixed results in an error\.$#'
 			identifier: binaryOp.invalid
-			count: 2
+			count: 1
 			path: app/Providers/AppServiceProvider.php
 
 		-

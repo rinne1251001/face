@@ -13,9 +13,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 // 管理者のログイン・ログアウト
-//   パスワードの間違いは、ルートの throttle:login（ログインID＋IP ごと）に加えて、ログインIDごとにも数える（LoginAttempts）
+//   パスワードの間違いは、ルートの throttle:login（ログインID＋IP ごと）に加えて、
+//   ログインID＋接続元ごと（少なめ）と、ログインIDごと（多め）にも数える（LoginAttempts）
 //   管理者はすべての顔写真を見られるので、接続元を替えながら試し続けられないようにする
-//   学内の接続元だけに絞るときは、.env の ADMIN_ALLOWED_IPS（RestrictAdminIps）
+//   開ける接続元は .env の ADMIN_ALLOWED_IPS（RestrictAdminIps。* ならどこからでも。学内だけに絞るときは学内の範囲を書く）
 class LoginController extends Controller
 {
     public function show(): View
@@ -31,18 +32,19 @@ class LoginController extends Controller
     public function login(LoginRequest $request, LoginAttempts $attempts): RedirectResponse
     {
         $credentials = $request->credentials();
+        $ip = (string) $request->ip(); // 接続元（パスワードの間違いを、ログインID＋接続元ごとにも数える）
 
-        $attempts->ensureCanTry('admin', $credentials['login_id']);
+        $attempts->ensureCanTry('admin', $credentials['login_id'], $ip);
 
         if (! Auth::guard('admin')->attempt($credentials, $request->boolean('remember'))) {
-            $attempts->failed('admin', $credentials['login_id']);
+            $attempts->failed('admin', $credentials['login_id'], $ip);
 
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');
         }
 
-        $attempts->succeeded('admin', $credentials['login_id']);
+        $attempts->succeeded('admin', $credentials['login_id'], $ip);
         $request->session()->regenerate();
 
         // ログイン前に開こうとしていた管理者の画面があればそこへ、なければ生徒一覧へ

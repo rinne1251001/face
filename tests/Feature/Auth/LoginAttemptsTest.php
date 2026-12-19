@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Auth;
+
+use App\Models\Admin;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+/**
+ * パスワードの間違いの数え方（App\Services\Auth\LoginAttempts。config/school.php の password_attempts）
+ *   ・ログインID＋接続元ごとに max 回（10回）：わざと間違えて止めても、止まるのはその接続元からだけ
+ *   ・ログインIDごとに max_per_id 回（50回）：接続元を替えながら試し続けても、合わせてこの回数で止まる
+ */
+class LoginAttemptsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+        Admin::query()->create(['login_id' => 'admin_test', 'password' => 'password123']);
+    }
+
+    // 1か所からわざと10回間違えても、ほかの接続元の本人はログインできる
+    public function test_failures_from_one_address_do_not_lock_out_others(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->login('203.0.113.10', 'wrong-password')->assertSessionHasErrors(['login_id' => 'ログインIDまたはパスワードが違います。']);
+        }
+
+        // 間違えた接続元からは、正しいパスワードでも受け付けない
+        $this->login('203.0.113.10', 'password123')
+            ->assertSessionHasErrors(['login_id' => 'パスワードの間違いが続いたため、この接続元からは、このログインIDを30分ほど使えません。']);
+        $this->assertGuest('admin');
+
+        // ほかの接続元（学内のパソコン）からは、ログインできる
+        $this->login('192.168.1.20', 'password123')->assertRedirect(route('admin.students.index'));
+        $this->assertAuthenticated('admin');
+    }
+
+    // 接続元を替えながら試しても、ログインIDごとに合わせて50回で止まる
+    public function test_failures_from_many_addresses_lock_the_login_id(): void
+    {
+        for ($i = 0; $i < 50; $i++) {
+            $this->login('198.51.100.'.intdiv($i, 5), 'wrong-password')->assertSessionHasErrors(['login_id' => 'ログインIDまたはパスワードが違います。']);
+        }
+
+        $this->login('192.168.1.20', 'password123')
+            ->assertSessionHasErrors(['login_id' => 'パスワードの間違いが続いたため、このログインIDは30分ほど使えません。']);
+        $this->assertGuest('admin');
+
+        // 止める時間が過ぎれば、ログインできる
+        $this->travel(31)->minutes();
+        $this->login('192.168.1.20', 'password123')->assertRedirect(route('admin.students.index'));
+    }
+
+    // 合っていたら数え直す（その接続元の分も、ログインIDの分も）
+    public function test_success_resets_the_counts(): void
+    {
+        for ($i = 0; $i < 9; $i++) {
+            $this->login('203.0.113.10', 'wrong-password');
+        }
+        $this->login('203.0.113.10', 'password123')->assertRedirect(route('admin.students.index'));
+        $this->post(route('admin.logout'));
+
+        for ($i = 0; $i < 9; $i++) {
+            $this->login('203.0.113.10', 'wrong-password')->assertSessionHasErrors(['login_id' => 'ログインIDまたはパスワードが違います。']);
+        }
+    }
+
+    private function login(string $ip, string $password): TestResponse
+    {
+        return $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->from('/admin/login')
+            ->post('/admin/login', ['login_id' => 'admin_test', 'password' => $password]);
+    }
+}
