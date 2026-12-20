@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '顔写真の登録')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .camera-container {
             display: grid;
             justify-content: center;

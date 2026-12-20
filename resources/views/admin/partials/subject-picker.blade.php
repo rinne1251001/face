@@ -85,7 +85,7 @@
 </div>
 
 @pushOnce('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .subject-picker .optional-note { color: var(--color-font-light); font-size: 12px; margin-left: 4px; font-weight: normal; }
         /* 検索欄と表のあいだ */
         .subject-table { margin-top: 10px; }
@@ -106,7 +106,7 @@
 @endPushOnce
 
 @pushOnce('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 受講する授業：授業名・曜日・学年で検索して選ぶと、下の表に追加する（クラスの編集画面の「担当教師」と同じ動き）
         //   ・入力欄を選ぶと候補が開く（文字が空なら全部。チェックが付いている授業は出さない）
         //   ・全角・半角、大文字・小文字、空白、ひらがな・カタカナの違いは無視して探す

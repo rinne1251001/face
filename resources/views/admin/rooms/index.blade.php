@@ -26,7 +26,7 @@
                     </div>
                     <div class="filter-selects">
                         {{-- 階を選んだら、ボタンを押さなくてもすぐに絞り込む --}}
-                        <select name="floor" aria-label="階で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="floor" aria-label="階で絞り込む" data-submit-on-change>
                             <button data-placeholder="階"><selectedcontent></selectedcontent></button>
                             <option value="">階</option>
                             @foreach ($floors as $f)
@@ -34,7 +34,7 @@
                             @endforeach
                         </select>
                         {{-- 紐づくクラスのあり・なし（これも選んだらすぐ絞り込む） --}}
-                        <select name="classes" aria-label="紐づくクラスで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="classes" aria-label="紐づくクラスで絞り込む" data-submit-on-change>
                             <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
                             <option value="">クラス</option>
                             <option value="with" @selected($classFilter === 'with')>クラスあり</option>

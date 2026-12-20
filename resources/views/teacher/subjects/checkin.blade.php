@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', $subject->name.' の出席受付')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .camera-container {
             display: grid;
             justify-content: center;

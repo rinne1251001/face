@@ -1,5 +1,46 @@
 @extends('layouts.app')
 @section('title', $subject->name)
+@push('styles')
+<style nonce="{{ Vite::cspNonce() }}">
+    .absent {
+        background-color: color-mix(in srgb, var(--color-accent), var(--color-bg) 20%);
+        color: var(--color-bg);
+        font-weight: bold;
+    }
+    /* これまでの出席：日が多いときは横にスクロールし、名前の列は残す */
+    .history-table {
+        overflow-x: auto;
+    }
+    .history-table th a {
+        color: var(--color-bg);
+    }
+    .history-table th,
+    .history-table td {
+        white-space: nowrap;
+        text-align: center;
+    }
+    /* 名前の列（左に固定するのと、白い背景は app.css の .list-table が付ける） */
+    .history-table tbody td:first-child {
+        text-align: left;
+    }
+    /* 2行目の見出しの先頭は時限（名前は1行目の rowspan）。app.css の「先頭の列」の決まりを外す */
+    .history-table thead tr + tr > :first-child {
+        position: static;
+        border-left-width: 0;
+        min-width: 0;          /* 狭い画面で 6em 以上にしない */
+        white-space: nowrap;   /* ほかの時限の見出しと同じく、折り返さない */
+    }
+    .history-table .off,
+    .history-table .unrecorded {
+        color: var(--color-font-light);
+    }
+    .history-pager {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+    }
+</style>
+@endpush
 @section('content')
 <main class="main">
     <div class="content-wrapper">
@@ -59,6 +100,76 @@
                 </tr>
             </table>
         </div>
+
+        {{-- これまでの出席（新しい日から）。日付を押すと、その日の出席一覧（出欠の変更）を開く
+             出欠の決め方は、出席率と同じ（AttendanceStats::lessonCells()）
+               記録がない生徒は、出欠を取って受付が終わったコマなら「欠席」、まだ出欠を取っていないコマなら「未記録」 --}}
+        <section class="mt-8" id="history">
+            @if ($history['days'] === [])
+                <p class="muted">まだ授業がありません。</p>
+            @elseif ($historyStudents->isEmpty())
+                <p class="muted">受講生がいません。</p>
+            @else
+                <div class="list-table history-table">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th rowspan="2">名前</th>
+                                @foreach ($history['days'] as $day)
+                                    <th colspan="{{ count($day['periods']) }}">
+                                        <a href="{{ route('teacher.subjects.attendance', [$subject, 'date' => $day['date']->toDateString()]) }}">{{ $day['date']->format('m/d') }}（{{ \App\Models\Subject::DAYS[$day['date']->dayOfWeekIso] }}）</a>
+                                    </th>
+                                @endforeach
+                            </tr>
+                            <tr>
+                                @foreach ($history['days'] as $day)
+                                    @foreach ($day['periods'] as $period)
+                                        <th>{{ $period }}限</th>
+                                    @endforeach
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($historyStudents as $student)
+                                <tr>
+                                    <td>
+                                        @can('viewAnalysis', $student)
+                                            <a href="{{ route('teacher.analyses.student', $student) }}">{{ $student->name }}</a>
+                                        @else
+                                            {{ $student->name }}
+                                        @endcan
+                                    </td>
+                                    @foreach ($history['days'] as $day)
+                                        @foreach ($day['periods'] as $period)
+                                            @php($cell = $history['cells'][$student->id][$day['date']->toDateString().'|'.$period] ?? \App\Enums\AttendanceStatus::UNRECORDED)
+                                            @switch($cell)
+                                                @case('absent')
+                                                    <td class="absent">欠席</td>
+                                                    @break
+                                                @case(\App\Services\AttendanceStats::CELL_MISSING)
+                                                    <td class="absent" title="記録なし（受付が終わっても、顔認証・入校証の記録がありませんでした）">欠席</td>
+                                                    @break
+                                                @case(\App\Services\AttendanceStats::CELL_OFF)
+                                                    <td class="off" title="このコマを受けない（休学中・退学後・授業変更）">－</td>
+                                                    @break
+                                                @case(\App\Enums\AttendanceStatus::UNRECORDED)
+                                                    <td class="unrecorded">未記録</td>
+                                                    @break
+                                                @default
+                                                    <td>{{ \App\Enums\AttendanceStatus::tryFrom($cell)?->label() ?? '－' }}</td>
+                                            @endswitch
+                                        @endforeach
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                {{-- ページ送り --}}
+                @include('partials.pagination', ['paginator' => $historyPages])
+                <p class="muted">「－」は、そのコマを受けない生徒（休学中・退学後・クラスの授業変更）です。「未記録」は、まだ出欠を取っていないコマです。</p>
+            @endif
+        </section>
     </div>
 </main>
 @endsection

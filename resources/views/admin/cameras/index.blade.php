@@ -21,14 +21,14 @@
                     </div>
                     <div class="filter-selects">
                         {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む。階の選択肢は、カメラがある教室の階だけ --}}
-                        <select name="floor" aria-label="階で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="floor" aria-label="階で絞り込む" data-submit-on-change>
                             <button data-placeholder="階"><selectedcontent></selectedcontent></button>
                             <option value="">すべての階</option>
                             @foreach ($floors as $value => $label)
                                 <option value="{{ $value }}" @selected($floor === $value)>{{ $label }}</option>
                             @endforeach
                         </select>
-                        <select name="login" aria-label="ログインできるかで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="login" aria-label="ログインできるかで絞り込む" data-submit-on-change>
                             <button data-placeholder="ログイン可否"><selectedcontent></selectedcontent></button>
                             <option value="">ログイン可・不可</option>
                             @foreach ($loginFilters as $value => $label)

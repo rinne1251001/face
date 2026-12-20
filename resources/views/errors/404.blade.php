@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '404')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
 
     </style>
 @endpush
@@ -15,5 +15,5 @@
 
 @endsection
 @push('scripts')
-    <script></script>
+    <script nonce="{{ Vite::cspNonce() }}"></script>
 @endpush

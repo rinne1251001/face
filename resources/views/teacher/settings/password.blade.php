@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', 'パスワード変更')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         :root {
             --color-font-light1: #51626F;
             --color-font-light2: #829AAB;

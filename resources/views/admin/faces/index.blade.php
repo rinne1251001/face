@@ -2,7 +2,7 @@
 @section('title', '顔写真一覧')
 @push('styles')
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .sample-container {
             display: flex;
             flex-wrap: wrap;
@@ -62,7 +62,7 @@
                         {{-- 学科・学年・クラス（選んだ年度の在籍で絞り込む） --}}
                         @include('admin.partials.enrollment-filters')
                         {{-- 登録品質（表の「登録品質」と同じ判定） --}}
-                        <select name="quality" aria-label="登録品質で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="quality" aria-label="登録品質で絞り込む" data-submit-on-change>
                             <button data-placeholder="登録品質"><selectedcontent></selectedcontent></button>
                             <option value="">すべての登録品質</option>
                             @foreach ($qualityFilters as $value => $label)
@@ -70,7 +70,7 @@
                             @endforeach
                         </select>
                         {{-- 成功率（その生徒が「いちばん近い」と判定された照合のうち、本人と認められた割合） --}}
-                        <select name="success" aria-label="成功率で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="success" aria-label="成功率で絞り込む" data-submit-on-change>
                             <button data-placeholder="成功率"><selectedcontent></selectedcontent></button>
                             <option value="">すべての成功率</option>
                             @foreach ($successRanges as $value => $range)

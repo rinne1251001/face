@@ -204,7 +204,7 @@
                 @endif
             </div>
         </dialog>
-        <script>
+        <script nonce="{{ Vite::cspNonce() }}">
             document.addEventListener('DOMContentLoaded', () => {
                 const flashModal = document.getElementById('flash-modal');
 
@@ -221,7 +221,7 @@
         </script>
     @endif
  
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         document.addEventListener('DOMContentLoaded', () => {
             const menu = document.getElementById('mobile-menu');
             const menuToggle = document.getElementById('menu-toggle');

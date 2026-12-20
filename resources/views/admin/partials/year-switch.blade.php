@@ -6,7 +6,7 @@
 @endphp
 <form method="GET" class="select-year">
     <label for="year-switch">年度</label>
-    <select id="year-switch" name="year" onchange="this.form.submit()">
+    <select id="year-switch" name="year" data-submit-on-change="plain">
         <button data-placeholder="年度"><selectedcontent></selectedcontent></button>
         @foreach ($yearOptions as $option)
             <option value="{{ $option->year }}" @selected($option->is($year))>{{ $option->label }}</option>

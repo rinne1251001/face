@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', ($student->exists ? '生徒の編集' : '生徒の追加').'（'.$year->label.'）')
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
 .thumbs {
     border: 1px solid var(--color-main);
     border-radius: 10px;
@@ -195,7 +195,7 @@
                                 <figure>
                                     <img src="{{ route('admin.faces.image', $sample) }}" alt="">
                                     {{-- form属性で外側のフォームと紐付け（写真の右上の ×） --}}
-                                    <button type="submit" form="delete-face-{{ $sample->id }}" class="photo-delete" aria-label="この写真を削除" title="削除" onclick="return confirm('この写真を削除しますか？')">×</button>
+                                    <button type="submit" form="delete-face-{{ $sample->id }}" class="photo-delete" aria-label="この写真を削除" title="削除" data-confirm-message="この写真を削除しますか？">×</button>
                                 </figure>
                             @empty
                                 <p>顔写真がまだありません</p>
@@ -223,7 +223,7 @@
             @if ($student->exists)
                 {{-- 生徒の削除用フォーム（year は、削除したあとに戻る一覧の年度） --}}
                 @if ($editable)
-                    <form id="delete-student-form" method="POST" action="{{ route('admin.students.destroy', [$student, 'year' => $year->year]) }}" onsubmit="return confirm('この生徒の顔写真・在籍・受講する授業もすべて削除されます（出席記録がある生徒は削除できません）。削除しますか？')">
+                    <form id="delete-student-form" method="POST" action="{{ route('admin.students.destroy', [$student, 'year' => $year->year]) }}" data-confirm-message="この生徒の顔写真・在籍・受講する授業もすべて削除されます（出席記録がある生徒は削除できません）。削除しますか？">
                         @csrf
                         @method('DELETE')
                     </form>
@@ -280,7 +280,7 @@
                                         <td>
                                             @if (in_array($leave->id, $removableLeaveIds, true))
                                                 <form method="POST" action="{{ route('admin.students.leaves.destroy', $leave) }}" style="display:inline"
-                                                    onsubmit="return confirm('{{ $leave->isWithdrawal() ? 'この退学を取り消して、照合の対象に戻しますか？（入校証は使用停止のままです）' : 'この休学を取り消しますか？' }}')">
+                                                    data-confirm-message="{{ $leave->isWithdrawal() ? 'この退学を取り消して、照合の対象に戻しますか？（入校証は使用停止のままです）' : 'この休学を取り消しますか？' }}">
                                                     @csrf
                                                     @method('DELETE')
                                                     <input type="hidden" name="year" value="{{ $year->year }}">
@@ -358,7 +358,7 @@
 @endsection
 
 @push('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 休学・退学の欄：退学のときは「最終日」を使わない（退学日から先ずっと）
         document.addEventListener('DOMContentLoaded', () => {
             const type = document.getElementById('leave-type');

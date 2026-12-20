@@ -26,21 +26,21 @@
                     </div>
                     <div class="filter-selects">
                         {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、いちばん近かった生徒の、選んでいる年度の在籍で絞り込む） --}}
-                        <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="department_id" aria-label="学科で絞り込む" data-submit-on-change>
                             <button data-placeholder="学科で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての学科</option>
                             @foreach ($departments as $department)
                                 <option value="{{ $department->id }}" @selected($departmentId === $department->id)>{{ $department->name }}</option>
                             @endforeach
                         </select>
-                        <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="grade" aria-label="学年で絞り込む" data-submit-on-change>
                             <button data-placeholder="学年で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての学年</option>
                             @for ($g = 1; $g <= $maxGrade; $g++)
                                 <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
                             @endfor
                         </select>
-                        <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="class_id" aria-label="クラスで絞り込む" data-submit-on-change>
                             <button data-placeholder="クラスで絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべてのクラス</option>
                             @foreach ($classes as $class)
@@ -48,7 +48,7 @@
                             @endforeach
                         </select>
                         {{-- 生徒の選択肢は、学科・学年・クラスを選んでいたら、その生徒だけ（フリガナ順） --}}
-                        <select name="student_id" aria-label="生徒で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="student_id" aria-label="生徒で絞り込む" data-submit-on-change>
                             <button data-placeholder="生徒で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての生徒</option>
                             @foreach ($students as $student)
@@ -56,42 +56,42 @@
                             @endforeach
                         </select>
                         {{-- 授業・照合方法は、その照合で記録した出席で絞り込む（出席を記録しなかった照合は出ない） --}}
-                        <select name="subject_id" aria-label="授業で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="subject_id" aria-label="授業で絞り込む" data-submit-on-change>
                             <button data-placeholder="授業で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての授業</option>
                             @foreach ($subjects as $subject)
                                 <option value="{{ $subject->id }}" @selected($subjectId === $subject->id)>{{ $subject->name }}（{{ $subject->schedule_label }}）</option>
                             @endforeach
                         </select>
-                        <select name="method" aria-label="照合方法で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="method" aria-label="照合方法で絞り込む" data-submit-on-change>
                             <button data-placeholder="照合方法で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての照合方法</option>
                             @foreach ($methods as $value => $label)
                                 <option value="{{ $value }}" @selected($method === $value)>{{ $label }}</option>
                             @endforeach
                         </select>
-                        <select name="teacher_id" aria-label="教師で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="teacher_id" aria-label="教師で絞り込む" data-submit-on-change>
                             <button data-placeholder="教師で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての教師</option>
                             @foreach ($teachers as $teacher)
                                 <option value="{{ $teacher->id }}" @selected($teacherId === $teacher->id)>{{ $teacher->name }}</option>
                             @endforeach
                         </select>
-                        <select name="camera_id" aria-label="カメラで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="camera_id" aria-label="カメラで絞り込む" data-submit-on-change>
                             <button data-placeholder="カメラで絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべてのカメラ</option>
                             @foreach ($cameras as $camera)
                                 <option value="{{ $camera->id }}" @selected($cameraId === $camera->id)>{{ $camera->classroom->name ?? '教室' }}のカメラ</option>
                             @endforeach
                         </select>
-                        <select name="result" aria-label="結果で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="result" aria-label="結果で絞り込む" data-submit-on-change>
                             <button data-placeholder="結果で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての結果</option>
                             @foreach ($results as $value => $label)
                                 <option value="{{ $value }}" @selected($result === $value)>{{ $label }}</option>
                             @endforeach
                         </select>
-                        <select name="similarity" aria-label="類似度で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="similarity" aria-label="類似度で絞り込む" data-submit-on-change>
                             <button data-placeholder="類似度で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての類似度</option>
                             @foreach ($similarityRanges as $value => $range)
@@ -99,7 +99,7 @@
                             @endforeach
                         </select>
                         {{-- margin … いちばん近い生徒と、2番目に近い生徒の類似度の差（小さいほど、ほかの生徒とまぎらわしい） --}}
-                        <select name="margin" aria-label="marginで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="margin" aria-label="marginで絞り込む" data-submit-on-change>
                             <button data-placeholder="marginで絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべてのmargin</option>
                             @foreach ($marginRanges as $value => $range)

@@ -14,7 +14,7 @@
                         <form action="{{ route('admin.cards.destroy', $card) }}" method="POST" style="display: inline;">
                             @csrf
                             @method('DELETE')
-                            <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+                            <button type="submit" class="btn btn-danger" data-confirm-message="本当に削除しますか？">削除</button>
                         </form>
 
                     <a class="btn" href="{{ route('admin.cards.index') }}">← 入校証一覧に戻る</a>

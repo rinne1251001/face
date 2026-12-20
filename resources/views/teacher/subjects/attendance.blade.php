@@ -2,7 +2,7 @@
 @extends('layouts.app')
 @section('title', $subject->name.' の出席')
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .hc-list caption { text-align: left; }
     .hc-list th > div,
     .hc-list th > div p {
@@ -297,7 +297,7 @@
 @endsection
 
 @push('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 出欠の変更：変えたセルに色を付け、「反映」では変えたセルだけを送る
         const UNRECORDED = @json(AttendanceStatus::UNRECORDED); // 未記録の選択肢の値（記録がないセル）
         const attendanceForm = document.getElementById('subject-attendance');

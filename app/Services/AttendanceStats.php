@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\AttendanceStatus;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\SchoolClass;
@@ -49,6 +50,14 @@ class AttendanceStats
 
     // 数える状態（AttendanceStatus の値と同じ。AttendanceRecord のプロパティ名にもなっている）
     private const STATUSES = ['present', 'late', 'excused', 'absent'];
+
+    // これまでの出席の表（lessonCells()）で、記録がないセル
+    //   CELL_MISSING … 受けるはずの生徒で、出欠を取って受付が終わったコマ（欠席として数える）
+    //   CELL_OFF     … そのコマを受けない生徒（休学中・退学済み・授業変更で受けないクラス）
+    //   まだ出欠を取っていないコマは AttendanceStatus::UNRECORDED
+    public const CELL_MISSING = 'missing';
+
+    public const CELL_OFF = 'off';
 
     /** @var array<int, array{records: Collection<int, AttendanceRecord>, lessons: int}> 授業ID => その授業の集計（同じ画面の中で何度も計算しないように覚えておく） */
     private array $cache = [];
@@ -230,6 +239,146 @@ class AttendanceStats
         }
 
         return ['records' => collect($records), 'lessons' => $lessons];
+    }
+
+    // ---------- これまでの出席（授業の詳細の表） ----------
+
+    /**
+     * ある授業の、これまでに授業があった日（新しい日から順。'Y-m-d'）
+     *   時間割どおりの授業がある日（祝日・休校・振替・変則授業・授業変更を反映）と、出欠の記録がある日（手動で記録しただけの日も）
+     *   授業の年度の初めから今日まで（今日の分も含む。年度が終わっていれば、年度の終わりまで）
+     *
+     * @return list<string>
+     */
+    public function lessonDays(Subject $subject): array
+    {
+        $range = $this->historyRange($subject);
+        if ($range === null) {
+            return [];
+        }
+        [$from, $to] = $range;
+
+        $days = array_fill_keys($this->recordedDays($subject, $from, $to), true);
+        for ($date = $to; $date->gte($from); $date = $date->subDay()) {
+            if ($subject->periodsOn($date) !== []) {
+                $days[$date->toDateString()] = true;
+            }
+        }
+        $days = array_map('strval', array_keys($days));
+        rsort($days);
+
+        return $days;
+    }
+
+    /**
+     * 決めた日の、コマ（時限）ごとの生徒の出欠（授業の詳細の「これまでの出席」の表）
+     *   時限 … 時間割どおりの時限と、出欠の記録がある時限
+     *   出欠の決め方は、出席率の数え方（build()）と同じ
+     *     記録がある                → その状態（present・late・excused・absent）
+     *     記録がなく、受けるはずの生徒 → 記録が1件以上あり、受付が終わったコマなら CELL_MISSING（欠席として数える）
+     *                                  それ以外（まだ出欠を取っていない・受付中・これからの時限）なら AttendanceStatus::UNRECORDED
+     *     受けない生徒（休学中・退学済み・授業変更で受けないクラス）で記録がない → CELL_OFF
+     *
+     * @param  list<string>  $days  lessonDays() の一部（'Y-m-d'）
+     * @return array{days: list<array{date: CarbonImmutable, periods: list<int>}>, cells: array<int, array<string, string>>}
+     *                                   cells … 生徒ID => 「日付|時限」（例：2026-12-16|1） => 出欠
+     */
+    public function lessonCells(Subject $subject, array $days): array
+    {
+        $range = $this->historyRange($subject);
+        if ($range === null || $days === []) {
+            return ['days' => [], 'cells' => []];
+        }
+        [$from, $to] = $range;
+        $now = $this->now();
+
+        // 受講生と、そのクラス・休学と退学の期間（build() と同じ）
+        $classOf = $this->studentClasses($subject);
+        $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
+        $away = StudentLeave::periodsFor(array_keys($classOf), $from, $to);
+
+        // 「日付|時限」 => [生徒ID => 状態]
+        $recorded = [];
+        Attendance::query()
+            ->toBase()
+            ->select(['student_id', 'date', 'period', 'status'])
+            ->where('subject_id', $subject->id)
+            ->whereIn('date', $days)
+            ->get()
+            ->each(static function (object $row) use (&$recorded): void {
+                $day = substr(is_scalar($row->date) ? (string) $row->date : '', 0, 10);
+                $period = is_numeric($row->period) ? (int) $row->period : 0;
+                $studentId = is_numeric($row->student_id) ? (int) $row->student_id : 0;
+                $recorded["{$day}|{$period}"][$studentId] = is_scalar($row->status) ? (string) $row->status : '';
+            });
+
+        $result = [];
+        $cells = array_fill_keys(array_keys($classOf), []);
+        foreach ($days as $day) {
+            $date = CarbonImmutable::parse($day);
+            $periods = $subject->periodsOn($date);
+            foreach (array_keys($recorded) as $key) {
+                if (str_starts_with($key, "{$day}|")) {
+                    $periods[] = (int) substr($key, 11);
+                }
+            }
+            $periods = array_values(array_unique($periods));
+            sort($periods);
+            $result[] = ['date' => $date, 'periods' => $periods];
+
+            foreach ($periods as $period) {
+                $key = "{$day}|{$period}";
+                $statuses = $recorded[$key] ?? [];
+                $missingIsAbsent = $statuses !== [] && CheckinWindow::for($date, $period)->hasClosed($now);
+                $expected = array_fill_keys($this->expectedStudentIds($subject, $date, $period, $classOf, $away), true);
+
+                foreach (array_keys($classOf) as $studentId) {
+                    $cells[$studentId][$key] = $statuses[$studentId] ?? match (true) {
+                        ! isset($expected[$studentId]) => self::CELL_OFF,
+                        $missingIsAbsent => self::CELL_MISSING,
+                        default => AttendanceStatus::UNRECORDED,
+                    };
+                }
+            }
+        }
+
+        return ['days' => $result, 'cells' => $cells];
+    }
+
+    /**
+     * これまでの出席を調べる期間（授業の年度の初め 〜 今日。まだ始まっていない年度なら null）
+     *   1年分の休校・振替・授業変更もまとめて読んでおく（日ごとに SQL を出さないため）
+     *
+     * @return array{0: CarbonImmutable, 1: CarbonImmutable}|null
+     */
+    private function historyRange(Subject $subject): ?array
+    {
+        $year = $subject->academicYear;
+        if ($year === null) {
+            return null;
+        }
+        $from = CarbonImmutable::instance($year->start_date)->startOfDay();
+        $to = $this->now()->startOfDay()->min($year->end_date)->startOfDay();
+        if ($to->lt($from)) {
+            return null;
+        }
+        $this->calendar->preload($from, $to);
+        $subject->loadMissing('schedules');
+
+        return [$from, $to];
+    }
+
+    /** @return list<string> 出欠の記録がある日（'Y-m-d'） */
+    private function recordedDays(Subject $subject, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return array_values(Attendance::query()
+            ->where('subject_id', $subject->id)
+            ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
+            ->distinct()
+            ->pluck('date')
+            ->map(static fn (mixed $date): string => substr($date instanceof CarbonInterface ? $date->toDateString() : (is_scalar($date) ? (string) $date : ''), 0, 10))
+            ->unique()
+            ->all());
     }
 
     /**

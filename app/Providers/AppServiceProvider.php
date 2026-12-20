@@ -312,6 +312,10 @@ class AppServiceProvider extends ServiceProvider
         // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
         RateLimiter::for('card-match', fn (Request $request) => Limit::perMinute(self::perMinute('card_match'))
             ->by('admin:'.$request->user('admin')?->getAuthIdentifier()));
+
+        // CSP の違反の知らせ（だれでも送れる）：接続元ごと（ログをあふれさせないように）
+        RateLimiter::for('csp-report', fn (Request $request) => Limit::perMinute(self::perMinute('csp_report'))
+            ->by('csp-report:'.$request->ip()));
     }
 
     // config/school.php の rate_limits の回数（1分あたり）

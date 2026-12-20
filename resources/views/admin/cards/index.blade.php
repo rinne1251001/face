@@ -30,7 +30,7 @@
                             {{-- 学科・学年・クラス（持ち主の、選んだ年度の在籍で絞り込む） --}}
                             @include('admin.partials.enrollment-filters')
                             {{-- 生徒の選択肢は、学科・学年・クラスを選んでいたら、その生徒だけ（フリガナ順） --}}
-                            <select name="student_id" aria-label="生徒で絞り込む" onchange="this.form.requestSubmit()">
+                            <select name="student_id" aria-label="生徒で絞り込む" data-submit-on-change>
                                 <button data-placeholder="生徒"><selectedcontent></selectedcontent></button>
                                 <option value="">すべての生徒</option>
                                 <option value="none" @selected($studentId === 'none')>持ち主なし</option>
@@ -38,7 +38,7 @@
                                     <option value="{{ $student->id }}" @selected($studentId === $student->id)>{{ $student->name }}（{{ $student->student_number }}）</option>
                                 @endforeach
                             </select>
-                            <select name="active" aria-label="有効かどうかで絞り込む" onchange="this.form.requestSubmit()">
+                            <select name="active" aria-label="有効かどうかで絞り込む" data-submit-on-change>
                                 <button data-placeholder="有効かどうか"><selectedcontent></selectedcontent></button>
                                 <option value="">有効・停止中</option>
                                 @foreach ($activeFilters as $value => $label)

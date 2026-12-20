@@ -83,6 +83,15 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // CSP の違反の知らせ（App\Http\Controllers\Security\CspReportController。config/security.php）
+        'csp' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/csp.log'),
+            'level' => 'warning',
+            'days' => env('LOG_CSP_DAYS', 14),
+            'replace_placeholders' => true,
+        ],
+
         'monthly' => [
             'driver' => 'monthly',
             'path' => storage_path('logs/laravel.log'),

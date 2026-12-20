@@ -1,4 +1,4 @@
-<script>
+<script nonce="{{ Vite::cspNonce() }}">
     // 10秒たっても画面用のJavaScriptが動き出さないときに案内を出す
     setTimeout(() => {
         if (!window.faceAppStarted) {

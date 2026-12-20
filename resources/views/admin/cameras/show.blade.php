@@ -10,7 +10,7 @@
                     <form action="{{ route('admin.cameras.destroy', $camera) }}" method="POST" style="display: inline;">
                         @csrf
                         @method('DELETE')
-                        <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+                        <button type="submit" class="btn btn-danger" data-confirm-message="本当に削除しますか？">削除</button>
                     </form>
                 </div>
             </div>

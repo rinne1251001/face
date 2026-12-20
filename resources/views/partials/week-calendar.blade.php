@@ -103,7 +103,7 @@
 
 {{-- 1つのページで何回読み込まれても、JS は1回だけ出す --}}
 @pushOnce('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 週の表示を押したら、カレンダーを開く
         document.addEventListener('click', (event) => {
             const button = event.target.closest('.week-picker-button');

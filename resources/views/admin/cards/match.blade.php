@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '入校証の照合・登録')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .card-panel {
             display: grid; place-content: center; place-items: center; gap: 30px;
             width: 100%; min-height: 500px; padding: 30px 16px;

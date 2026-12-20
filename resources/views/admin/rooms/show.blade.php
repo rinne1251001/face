@@ -11,7 +11,7 @@
                     <form action="{{ route('admin.rooms.destroy', $room) }}" method="POST" style="display: inline;">
                         @csrf
                         @method('DELETE')
-                        <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+                        <button type="submit" class="btn btn-danger" data-confirm-message="本当に削除しますか？">削除</button>
                     </form>
 
                 <a class="btn" href="{{ route('admin.rooms.index') }}">← 教室一覧に戻る</a>

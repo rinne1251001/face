@@ -2,7 +2,7 @@
 @extends('layouts.app')
 @section('title', $title)
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .form {
         width: min(100%, 300px);
         margin-inline: auto;

@@ -2,7 +2,7 @@
 @section('title', '教師一覧')
 @push('styles')
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     :root {
         --avatar-warm-bg: #fae9e5;
         --avatar-warm-color: #b86e62;
@@ -49,14 +49,14 @@
                     <div class="filter-selects">
                         {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（受け持ちクラス・担当授業は、選んでいる年度の分で絞り込む） --}}
                         {{-- 担当学年：その学年のクラスを受け持っているか、その学年の授業を担当している教師 --}}
-                        <select name="grade" aria-label="担当学年で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="grade" aria-label="担当学年で絞り込む" data-submit-on-change>
                             <button data-placeholder="学年"><selectedcontent></selectedcontent></button>
                             <option value="">すべての学年</option>
                             @for ($g = 1; $g <= $maxGrade; $g++)
                                 <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
                             @endfor
                         </select>
-                        <select name="class_id" aria-label="受け持ちクラスで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="class_id" aria-label="受け持ちクラスで絞り込む" data-submit-on-change>
                             <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
                             <option value="">すべてのクラス</option>
                             <option value="none" @selected($classId === 'none')>受け持ちクラスなし</option>
@@ -64,7 +64,7 @@
                                 <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
                             @endforeach
                         </select>
-                        <select name="subject_id" aria-label="担当授業で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="subject_id" aria-label="担当授業で絞り込む" data-submit-on-change>
                             <button data-placeholder="授業"><selectedcontent></selectedcontent></button>
                             <option value="">すべての授業</option>
                             <option value="none" @selected($subjectId === 'none')>担当授業なし</option>

@@ -23,7 +23,7 @@
                         {{-- 生徒がいる学科（卒業生も含めて、どこかの年度に在籍がある学科）は削除できないので、ボタンも出さない --}}
                         @if ($department->enrollments_count === 0)
                             <form method="POST" action="{{ route('admin.departments.destroy', $department) }}" style="display: inline"
-                                onsubmit="return confirm('この学科を削除しますか？')">
+                                data-confirm-message="この学科を削除しますか？">
                                 @csrf
                                 @method('DELETE')
                                 <button class="delete-button">削除</button>

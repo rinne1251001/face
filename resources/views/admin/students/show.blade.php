@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', $student->name . ' - 生徒詳細')
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .face-container {
         display: flex;
         flex-wrap: wrap;
@@ -30,7 +30,7 @@
                     <form action="{{ route('admin.students.destroy', [$student, 'year' => $academicYear?->year]) }}" method="POST" style="display: inline;">
                         @csrf
                         @method('DELETE')
-                        <button type="submit" class="btn btn-danger" onclick="return confirm('削除してもよろしいですか？')">削除</button>
+                        <button type="submit" class="btn btn-danger" data-confirm-message="削除してもよろしいですか？">削除</button>
                     </form>
                 </div>
             </div>

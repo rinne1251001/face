@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Security\CspReportController;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TriggerRecordPruning;
 use App\Http\Middleware\UseCameraSessionCookie;
 use App\Support\OldInput;
@@ -7,6 +9,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 
 // URL がどの画面か（/admin … 管理者、/camera … カメラ、それ以外 … 教師）
@@ -21,8 +24,17 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        // CSP の違反の知らせ（ブラウザが送る。だれでも送れるので、セッション・CSRF を使わない web の外のルートにする）
+        then: function (): void {
+            Route::post('csp-report', CspReportController::class)
+                ->middleware('throttle:csp-report')
+                ->name('csp.report');
+        },
     )
     ->withMiddleware(function (Middleware $middleware) use ($area): void {
+        // セキュリティのためのレスポンスヘッダー（CSP・埋め込みの禁止・カメラと USB の使用・HSTS など。config/security.php）
+        //   web グループではなく全体に入れる（ルートがない URL の 404 や、/up の返事にも付けるため）
+        $middleware->append(SecurityHeaders::class);
         // カメラの画面（/camera/...）だけ、別のセッションのクッキーにする（セッションを始めるより前に動かす）
         $middleware->prependToGroup('web', UseCameraSessionCookie::class);
         // ふつうのリクエストをきっかけに、保持期間を過ぎた記録を1日1回消す（cron がなくても消せるように）

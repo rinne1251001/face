@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '生徒を一斉に追加（'.$year->label.'）')
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .no-border td:first-child,
     .no-border td:last-child {
         text-align: center;
@@ -185,7 +185,7 @@
 @endsection
 
 @push('scripts')
-<script>
+<script nonce="{{ Vite::cspNonce() }}">
 (() => {
     const MAX_ROWS = 200;
     const COLS = ['name', 'furigana', 'student_number', 'attend_number', 'school_class_id']; // 貼り付けるときの列の順番

@@ -3,7 +3,7 @@
 @section('title', $schoolClass->name.' の出席状況')
 
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .list-table th a { color: var(--color-bg); }
     /* 名前とフリガナ：ルビ（rt）を「名前の上の行」として並べる
        ふつうのルビは行の上にはみ出して表示されるので、td の padding の中に入ってしまう
@@ -208,7 +208,7 @@
 @endsection
 
 @push('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 担任による出欠の変更：変えたセルに色を付け、「反映」では変えたセルだけを送る
         const attendanceForm = document.getElementById('class-attendance');
         const applyButton = document.getElementById('class-attendance-apply');

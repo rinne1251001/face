@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '年度更新')
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .ay-input-container {
         display: grid;
         gap: 15px;
@@ -384,7 +384,7 @@
 
 @endsection
 @push('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         document.addEventListener('DOMContentLoaded', () => {
             // 進級の対象の生徒（コピー元の年度に在籍している生徒）
             //   { id, name, furigana, number, class, grade, years } … years は学科の修業年限

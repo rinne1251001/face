@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
+use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Student;
 use App\Models\Subject;
@@ -19,13 +20,18 @@ use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
 use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\View\View;
 
 // 担当授業
 class SubjectController extends Controller
 {
+    // 授業の詳細の「これまでの出席」で、1ページに出す日数（新しい日から）
+    private const HISTORY_DAYS_PER_PAGE = 30;
+
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     use FiltersSubjects; // 期間・時限・受講生徒数での絞り込み（管理者の授業一覧と共通）
     use SortsList; // applySort()
@@ -119,10 +125,11 @@ class SubjectController extends Controller
             ->header('Vary', 'X-Requested-With');
     }
 
-    // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率）
+    // 授業の詳細（開講時限・学年・受講生徒・クラス・期間・授業数・出席率・これまでの出席）
     //   判定に使う「いま」は、出席率の集計（AttendanceStats）と同じものを1回だけ取って使う（$stats->now()）
     //   今日までの授業数・出席を取る時限・出席率の「受付が終わったコマか」が、同じ時刻で決まる
-    public function show(Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
+    //   これまでの出席は、新しい日から HISTORY_DAYS_PER_PAGE 日ずつ（?page=2 で、その前の日）
+    public function show(Request $request, Subject $subject, SchoolCalendar $calendar, AttendanceStats $stats): View
     {
         // 担当の授業かは、ルートの ->can('view', 'subject')（SubjectPolicy）で確かめ済み
         $now = $stats->now(); // このリクエストの「今」は1回だけ取る
@@ -160,6 +167,20 @@ class SubjectController extends Controller
         $records = $stats->forSubject($subject);
         $summary = AttendanceStats::summarize($records);
 
+        // これまでの出席（生徒 × 授業があった日の時限）。出欠の決め方は、出席率の数え方と同じ（AttendanceStats::lessonCells()）
+        //   ページの番号が範囲の外や、おかしな値なら、いちばん近いページ
+        //   ページ送りは、ほかの一覧と同じ partials.pagination で出せるように、日の一覧を LengthAwarePaginator にする
+        //   （押したあとは、表のところ（#history）から見えるように）
+        $lessonDays = $stats->lessonDays($subject);
+        $lastPage = max(1, (int) ceil(count($lessonDays) / self::HISTORY_DAYS_PER_PAGE));
+        $page = min(max(1, $request->integer('page', 1)), $lastPage);
+        $pageDays = array_slice($lessonDays, ($page - 1) * self::HISTORY_DAYS_PER_PAGE, self::HISTORY_DAYS_PER_PAGE);
+        $historyPages = (new LengthAwarePaginator($pageDays, count($lessonDays), self::HISTORY_DAYS_PER_PAGE, $page, [
+            'path' => $request->url(),
+            'pageName' => 'page',
+        ]))->fragment('history');
+        $history = $stats->lessonCells($subject, $pageDays);
+
         // 今日この授業があれば、出席を取る時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
         $todayPeriods = collect($subject->periodsOn($today));
         $checkinPeriod = $todayPeriods->first(fn (int $period) => ! CheckinWindow::for($today, $period)->hasClosed($now))
@@ -177,6 +198,25 @@ class SubjectController extends Controller
             'lessonsHeld' => $stats->lessonsHeld($subject), // 出欠を取ったコマ（記録が1件以上あるコマ）
             'summary' => $summary, // present・late・excused・absent（のべ人数）と rate（%。数えるコマがなければ null）
             'checkinPeriod' => $checkinPeriod, // 今日この授業がなければ null
+            // これまでの出席
+            'historyStudents' => $this->studentsInTableOrder($subject->students, $year),
+            'history' => $history, // days（日付と時限。新しい日から）・cells（生徒ID => 「日付|時限」 => 出欠）
+            'historyPages' => $historyPages, // ページ送り（partials.pagination に渡す。1ページに HISTORY_DAYS_PER_PAGE 日）
         ]);
+    }
+
+    // 表の順（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）。出席一覧の表と同じ並び
+    /**
+     * @param  EloquentCollection<int, Student>  $students
+     * @return EloquentCollection<int, Student>
+     */
+    private function studentsInTableOrder(EloquentCollection $students, ?AcademicYear $year): EloquentCollection
+    {
+        return $students
+            ->sortBy(fn (Student $student) => [
+                ($year !== null ? $student->enrollmentFor($year)?->schoolClass?->name : null) ?? "\u{FFFF}", // クラスが未定なら最後
+                $student->student_number,
+            ])
+            ->values();
     }
 }

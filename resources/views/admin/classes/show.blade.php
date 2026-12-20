@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', $schoolClass->name)
 @push('styles')
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
     .table-container td {
         white-space: nowrap;
     }
@@ -30,7 +30,7 @@
                 <form action="{{ route('admin.classes.destroy', $schoolClass) }}" method="POST" style="display: inline;">
         @csrf
         @method('DELETE')
-        <button type="submit" class="btn btn-danger" onclick="return confirm('本当に削除しますか？')">削除</button>
+        <button type="submit" class="btn btn-danger" data-confirm-message="本当に削除しますか？">削除</button>
     </form>
                 <a class="btn" href="{{ route('admin.classes.index', ['year' => $academicYear->year]) }}">← クラス一覧に戻る</a>
             </div>

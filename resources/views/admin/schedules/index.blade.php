@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', 'スケジュール確認')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .full-calendar {
             width: 100%;
         }
@@ -98,7 +98,7 @@
                                 {{ $change['text'] }}
                                 @if ($change['note'])<span>{{ $change['note'] }}</span>@endif
                             </span>
-                            <form method="POST" action="{{ route('admin.schedules.lesson-changes.destroy', $change['group_id']) }}" onsubmit="return confirm('この授業変更を取り消しますか？')">
+                            <form method="POST" action="{{ route('admin.schedules.lesson-changes.destroy', $change['group_id']) }}" data-confirm-message="この授業変更を取り消しますか？">
                                 @csrf
                                 @method('DELETE')
                                 <button>取り消す</button>
@@ -118,7 +118,7 @@
                                 <strong>{{ $calendarDay->label }}</strong>
                                 @if ($calendarDay->note)<span>{{ $calendarDay->note }}</span>@endif
                             </span>
-                            <form method="POST" action="{{ route('admin.schedules.days.destroy', $calendarDay) }}" onsubmit="return confirm('この設定を取り消しますか？')">
+                            <form method="POST" action="{{ route('admin.schedules.days.destroy', $calendarDay) }}" data-confirm-message="この設定を取り消しますか？">
                                 @csrf
                                 @method('DELETE')
                                 <button>取り消す</button>
@@ -139,7 +139,7 @@
                                 <strong>{{ $special->subject->name }}</strong>
                                 @if ($special->note)<span>{{ $special->note }}</span>@endif
                             </span>
-                            <form method="POST" action="{{ route('admin.schedules.special-classes.destroy', $special) }}" onsubmit="return confirm('この変則授業を取り消しますか？')">
+                            <form method="POST" action="{{ route('admin.schedules.special-classes.destroy', $special) }}" data-confirm-message="この変則授業を取り消しますか？">
                                 @csrf
                                 @method('DELETE')
                                 <button>取り消す</button>

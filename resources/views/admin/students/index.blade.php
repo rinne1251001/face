@@ -2,7 +2,7 @@
 @section('title', '生徒一覧')
 @push('styles')
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
 /* ボタン */
 .btn-action { color: var(--color-main); text-decoration: none; font-size: 13px; padding: 4px 8px; border: 1px solid var(--color-font-light); border-radius: 4px; background: var(--color-bg); }
 .btn-action:hover { background: var(--color-bg); }
@@ -52,21 +52,21 @@
                     </div>
                     <div class="filter-selects">
                         {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む（学科・学年・クラスは、選んでいる年度の在籍で絞り込む） --}}
-                        <select name="department_id" aria-label="学科で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="department_id" aria-label="学科で絞り込む" data-submit-on-change>
                             <button data-placeholder="学科"><selectedcontent></selectedcontent></button>
                             <option value="">すべての学科</option>
                             @foreach ($departments as $department)
                                 <option value="{{ $department->id }}" @selected($departmentId === $department->id)>{{ $department->name }}</option>
                             @endforeach
                         </select>
-                        <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="grade" aria-label="学年で絞り込む" data-submit-on-change>
                             <button data-placeholder="学年"><selectedcontent></selectedcontent></button>
                             <option value="">すべての学年</option>
                             @for ($g = 1; $g <= $maxGrade; $g++)
                                 <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
                             @endfor
                         </select>
-                        <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="class_id" aria-label="クラスで絞り込む" data-submit-on-change>
                             <button data-placeholder="クラス"><selectedcontent></selectedcontent></button>
                             <option value="">すべてのクラス</option>
                             <option value="none" @selected($classId === 'none')>クラス未定</option>
@@ -75,7 +75,7 @@
                             @endforeach
                         </select>
                         {{-- 良い・ふつう・要再登録 は、顔写真の一覧の「登録品質」と同じ判定（今のモデルの写真が2枚以上ある生徒だけが当てはまる） --}}
-                        <select name="faces" aria-label="顔写真で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="faces" aria-label="顔写真で絞り込む" data-submit-on-change>
                             <button data-placeholder="顔写真で絞り込む"><selectedcontent></selectedcontent></button>
                             <option value="">すべての顔写真</option>
                             @foreach ($faceFilters as $value => $label)

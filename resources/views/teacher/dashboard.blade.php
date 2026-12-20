@@ -2,7 +2,7 @@
 @section('title', '教師ホーム')
 
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .teacher-table-wrapper {
             overflow-x: auto;
             border: 1px solid var(--color-font-light);

@@ -2,7 +2,7 @@
 @section('title', '休校・振替・変則授業の登録')
 @push('styles')
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=swap_horiz" />
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .tab-container {
             display: grid;
             grid-template-columns: 1fr 1fr 1fr;
@@ -462,7 +462,7 @@
 @endsection
 
 @push('scripts')
-    <script type="module">
+    <script type="module" nonce="{{ Vite::cspNonce() }}">
         document.querySelectorAll('[role="tablist"]').forEach((tablist) => {
             tablist.addEventListener('click', (event) => {
                 const clicked = event.target.closest('[role="tab"]');

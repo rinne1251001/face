@@ -2,7 +2,7 @@
 @section('title', 'そっくり一覧')
 @push('styles')
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .sample-container {
             display: flex;
             flex-wrap: wrap;
@@ -51,7 +51,7 @@
                     <div class="filter-selects">
                         {{-- 選ぶと、すぐにその条件で表示し直す（選択肢ごとに、件数と人数を出す。この件数は絞り込みに関係なく全部の数） --}}
                         {{-- wide：選択肢の文が長いので、2列並ぶ幅のときは2列分使う（1列のときは1列のまま。app.css） --}}
-                        <select class="wide" name="similarity" aria-label="表示する照合" onchange="this.form.requestSubmit()">
+                        <select class="wide" name="similarity" aria-label="表示する照合" data-submit-on-change>
                             <button data-placeholder="類似度"><selectedcontent></selectedcontent></button>
                             {{-- value を空にすると、はじめて開いたとき（指定なし＝類似度が高い照合）と見分けられないので all にする --}}
                             <option value="all" @selected($similarity === 'all')>すべての照合（類似度が高い・低いの両方）</option>
@@ -61,7 +61,7 @@
                         {{-- 学科・学年・クラス（①か②の、選んだ年度の在籍で絞り込む） --}}
                         @include('admin.partials.enrollment-filters')
                         {{-- 名前：①か②がその生徒（選択肢は、この一覧に出てくる生徒だけ。フリガナ順） --}}
-                        <select name="student_id" aria-label="生徒で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="student_id" aria-label="生徒で絞り込む" data-submit-on-change>
                             <button data-placeholder="名前"><selectedcontent></selectedcontent></button>
                             <option value="">すべての生徒</option>
                             @foreach ($students as $student)
@@ -69,7 +69,7 @@
                             @endforeach
                         </select>
                         {{-- 回数：同じ2人の組み合わせが、この一覧に全部で何回出ているか --}}
-                        <select name="count" aria-label="回数で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="count" aria-label="回数で絞り込む" data-submit-on-change>
                             <button data-placeholder="回数"><selectedcontent></selectedcontent></button>
                             <option value="">すべての回数</option>
                             @foreach ($pairCountRanges as $value => $range)

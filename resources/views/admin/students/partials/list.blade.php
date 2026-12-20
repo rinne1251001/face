@@ -11,7 +11,7 @@
                 {{-- 並び替えを増やすときは、<th> をこの形に変えて、コントローラーの sortColumns() に1行足す --}}
                 @include('partials.sort-header', ['key' => 'student_number', 'label' => '学籍番号'])
                 @include('partials.sort-header', ['key' => 'name', 'label' => '名前'])
-                <th>学年</th>
+                @include('partials.sort-header', ['key' => 'grade', 'label' => '学年'])
                 @include('partials.sort-header', ['key' => 'class', 'label' => 'クラス'])
                 @include('partials.sort-header', ['key' => 'attend_number', 'label' => '出席番号'])
                 <th>状態</th>

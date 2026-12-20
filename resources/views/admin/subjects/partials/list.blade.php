@@ -36,7 +36,7 @@
                             @if ($year->isEditable())
                                 <a class="edit-button" href="{{ route('admin.subjects.edit', $subject) }}">編集</a>
                                 <form method="POST" action="{{ route('admin.subjects.destroy', $subject) }}" class="inline"
-                                    onsubmit="return confirm('この授業を削除しますか？受講・担当の設定も外れます。')">
+                                    data-confirm-message="この授業を削除しますか？受講・担当の設定も外れます。">
                                     @csrf
                                     @method('DELETE')
                                     <button class="delete-button">削除</button>

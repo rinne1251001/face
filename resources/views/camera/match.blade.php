@@ -11,7 +11,7 @@
     <link rel="icon" href="{{ asset('images/favicon.ico') }}">
     <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         header {
             display: flex;
             justify-content: space-between;
@@ -335,7 +335,7 @@
                 @endif
             </div>
         </dialog>
-        <script>
+        <script nonce="{{ Vite::cspNonce() }}">
             document.addEventListener('DOMContentLoaded', () => {
                 const flashModal = document.getElementById('flash-modal');
 

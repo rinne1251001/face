@@ -47,7 +47,7 @@
                     <td>
                         <div class="actions">
                             <a class="edit-button" href="{{ route('admin.teachers.edit', [$teacher, 'year' => $year->year]) }}">編集</a>
-                            <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" onsubmit="return confirm('この教師を削除しますか？')">
+                            <form method="POST" action="{{ route('admin.teachers.destroy', $teacher) }}" data-confirm-message="この教師を削除しますか？">
                                 @csrf
                                 @method('DELETE')
                                 <button class="delete-button">削除</button>

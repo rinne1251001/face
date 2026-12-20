@@ -2,7 +2,7 @@
 @section('title', '授業一覧')
 @push('styles')
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=search" />
-<style>
+<style nonce="{{ Vite::cspNonce() }}">
   
 
     .subject-actions {
@@ -43,7 +43,7 @@
                     <div class="filter-selects">
                         {{-- 選んだら、ボタンを押さなくてもすぐに絞り込む --}}
                         {{-- 期間の選択肢は、この年度の授業にある期間だけ（例：通年・4月1日 - 9月30日・10月1日 - 3月31日） --}}
-                        <select name="term" aria-label="期間で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="term" aria-label="期間で絞り込む" data-submit-on-change>
                             <button data-placeholder="すべての期間"><selectedcontent></selectedcontent></button>
                             <option value="">すべての期間</option>
                             @foreach ($terms as $value => $label)
@@ -51,21 +51,21 @@
                             @endforeach
                         </select>
                         {{-- その時限を含む曜日がある授業（3限 → 「水曜 3〜5限」の授業も入る） --}}
-                        <select name="period" aria-label="時限で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="period" aria-label="時限で絞り込む" data-submit-on-change>
                             <button data-placeholder="すべての時限"><selectedcontent></selectedcontent></button>
                             <option value="">すべての時限</option>
                             @for ($p = 1; $p <= $maxPeriod; $p++)
                                 <option value="{{ $p }}" @selected($period === $p)>{{ $p }}限</option>
                             @endfor
                         </select>
-                        <select name="grade" aria-label="学年で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="grade" aria-label="学年で絞り込む" data-submit-on-change>
                             <button data-placeholder="すべての学年"><selectedcontent></selectedcontent></button>
                             <option value="">すべての学年</option>
                             @for ($g = 1; $g <= $maxGrade; $g++)
                                 <option value="{{ $g }}" @selected($grade === $g)>{{ $g }}年</option>
                             @endfor
                         </select>
-                        <select name="class_id" aria-label="クラスで絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="class_id" aria-label="クラスで絞り込む" data-submit-on-change>
                             <button data-placeholder="すべてのクラス"><selectedcontent></selectedcontent></button>
                             <option value="">すべてのクラス</option>
                             <option value="none" @selected($classId === 'none')>クラスなし</option>
@@ -73,7 +73,7 @@
                                 <option value="{{ $class->id }}" @selected($classId === $class->id)>{{ $class->name }}</option>
                             @endforeach
                         </select>
-                        <select name="students" aria-label="生徒数で絞り込む" onchange="this.form.requestSubmit()">
+                        <select name="students" aria-label="生徒数で絞り込む" data-submit-on-change>
                             <button data-placeholder="すべての生徒数"><selectedcontent></selectedcontent></button>
                             <option value="">すべての生徒数</option>
                             @foreach ($studentRanges as $value => $range)

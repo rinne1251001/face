@@ -44,7 +44,7 @@
 </div>
 
 @pushOnce('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .student-picker .optional-note { color: var(--color-font-light); font-size: 12px; margin-left: 4px; font-weight: normal; }
         .student-table { margin-top: 4px; }
         .student-table td:first-child { width: 1%; text-align: center; }
@@ -66,7 +66,7 @@
 @endPushOnce
 
 @pushOnce('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 受講生の表（このファイルのいちばん上の説明を参照）
         document.addEventListener('DOMContentLoaded', () => {
             const search = document.getElementById('student-search');

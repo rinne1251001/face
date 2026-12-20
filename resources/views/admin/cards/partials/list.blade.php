@@ -31,7 +31,7 @@
                         <form method="POST" action="{{ route('admin.cards.destroy', $card) }}" style="display:inline">
                             @csrf
                             @method('DELETE')
-                            <button class="delete-button" type="submit" onclick="return confirm('本当に削除しますか？')">削除</button>
+                            <button class="delete-button" type="submit" data-confirm-message="本当に削除しますか？">削除</button>
                         </form>
                     </td>
                 </tr>

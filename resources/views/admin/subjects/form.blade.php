@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', ($subject->exists ? '授業の編集' : '授業の追加').'（'.$year->label.'）')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         :root {
             --color-font-light1: #51626F;
             --color-font-light2: #829AAB;
@@ -547,7 +547,7 @@
 </main>
 @endsection
 @push('scripts')
-    <script>
+    <script nonce="{{ Vite::cspNonce() }}">
         // 「全ての曜日を同じ時限にする」：どこかの時限を変えたら、全ての曜日を同じ時限にそろえる
         document.addEventListener('DOMContentLoaded', () => {
             const same = document.getElementById('same-periods');

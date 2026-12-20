@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '照合')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .link-wrapper {
             display: flex;
             flex-wrap: wrap;

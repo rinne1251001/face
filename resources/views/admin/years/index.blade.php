@@ -1,7 +1,7 @@
 @extends('layouts.app')
 @section('title', '年度')
 @push('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         .small {
             color: var(--color-font-light);
             font-size: 0.8em;
@@ -60,7 +60,7 @@
                                     <div style="display: flex; gap: 7px; align-items: center;">
                                         <div>読み取り専用</div>
                                         <form method="POST" action="{{ route('admin.years.unlock', $selected) }}"
-                                            onsubmit="return confirm('{{ $selected->label }}の生徒・クラス・授業を変更できるようにします。よろしいですか？')">
+                                            data-confirm-message="{{ $selected->label }}の生徒・クラス・授業を変更できるようにします。よろしいですか？">
                                             @csrf
                                             <button class="edit-button">編集許可</button>
                                         </form>

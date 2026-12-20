@@ -180,7 +180,10 @@ class StudentController extends Controller
         return [
             'student_number' => 'student_number',
             'name'           => 'furigana',
-            // 出席番号とクラス名は別のテーブル（その年度の在籍）にあるので、サブクエリで取り出して並び替える
+            // 学年・出席番号・クラス名は別のテーブル（その年度の在籍）にあるので、サブクエリで取り出して並び替える
+            'grade'          => Enrollment::select('enrollments.grade')
+                ->whereColumn('enrollments.student_id', 'students.id')
+                ->where('enrollments.academic_year_id', $year->id),
             // 出席番号は文字列なので、数値に変換してから並べる（9 → 11 の順になるように）
             'attend_number'  => Enrollment::selectRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER)
                 ->whereColumn('enrollments.student_id', 'students.id')

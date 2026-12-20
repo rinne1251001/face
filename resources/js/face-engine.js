@@ -1,6 +1,7 @@
 // 顔認識エンジン（Human）の共通処理
 import { Human } from '@vladmandic/human';
 import { checkQuality, qualityRules, describeQuality } from './face-quality.js';
+import { cameraErrorMessage } from './camera-errors.js';
 
 // config/face.php の model_version と一致させる
 export const MODEL_VERSION = 'human-3.3.6-faceres';
@@ -120,15 +121,25 @@ export async function init(onStatus = () => { }) {
     onStatus(`AIモデルの準備ができました（${backendName()}）。`);
 }
 
+// カメラを起動して、映像を video に映す
+//   起動できなかったときは、理由が分かる文の Error を投げる（ほかのアプリが使っている・許可されていない・カメラがない など。camera-errors.js）
+//   呼ぶ側は、これまでどおり e.message を画面に出す
 export async function startCamera(video, onStatus = () => { }) {
     if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('このアドレスではカメラを使えません。http://127.0.0.1:8000 か https:// で開いてください。');
     }
     onStatus('カメラを起動しています…（許可を求められたら「許可」を押してください）');
-    video.srcObject = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480, facingMode: 'user' },
-        audio: false,
-    });
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 640, height: 480, facingMode: 'user' },
+            audio: false,
+        });
+    } catch (e) {
+        console.error(e); // ブラウザが知らせてきた元の理由（name と message）は、開発者ツールで見られるように残す
+        throw new Error(cameraErrorMessage(e), { cause: e });
+    }
+    video.srcObject = stream;
     await video.play();
 }
 
