@@ -14,6 +14,7 @@ export default defineConfig({
                 'resources/js/face-checkin.js',
                 'resources/js/card-match.js',
                 'resources/js/ajax-list.js',
+                'resources/js/error-games/index.js',
             ],
             refresh: true,
             fonts: [
