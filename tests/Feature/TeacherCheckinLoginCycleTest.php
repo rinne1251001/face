@@ -41,7 +41,8 @@ use Tests\TestCase;
  *   ・全員がログアウトしたあと、まだ使われていない値が残っていない（ログアウトで、そのログインの分が失効している）
  *   ・出席の記録は1件だけ（何人が受け付けても、同じ生徒・授業・日・時限は1件）
  *
- * 回数制限は config/school.php の rate_limits の値のまま使う（レビュー用に上げた値で通るかを確かめる）
+ * 回数制限は、大人数で一度に試すときの値にする（REVIEW_RATE_LIMITS。.env.example の RATE_LIMIT_* の例と同じ）
+ *   既定の本番の値（ログイン 5回・受付 120回）では、同じ教師のログインID・同じ接続元の大人数は通らないため
  *   1分あたり：ログイン … 人数回（login）／ 受付 … 人数 ×（値の補充 3回 ＋ 顔認証 1回）回（checkin）
  *
  * 時間がかかる（200人で数分）ので、ふだんのテストとは分けて動かす
@@ -64,6 +65,14 @@ class TeacherCheckinLoginCycleTest extends TestCase
     private const DIMENSION = 1024;         // 特徴量の次元数（faceres と同じ）
     private const PASSWORD = '12345678';    // TeacherFactory のパスワード
 
+    // 大人数で一度に試すときの回数制限（1分あたり。.env.example の RATE_LIMIT_* の例と同じ）
+    private const REVIEW_RATE_LIMITS = [
+        'school.rate_limits.login' => 200,
+        'school.rate_limits.checkin' => 1500,
+        'school.rate_limits.checkin_queued' => 1500,
+        'school.rate_limits.checkin_total' => 2250,
+    ];
+
     private Teacher $teacher;
     private Subject $subject;
     private Student $student;
@@ -78,6 +87,7 @@ class TeacherCheckinLoginCycleTest extends TestCase
 
         // 使い捨ての値は、.env で切っていても、このテストでは使う（確かめたいのはここなので）
         config(['school.checkin.challenge.enabled' => true]);
+        config(self::REVIEW_RATE_LIMITS);
 
         // 2026年度の水曜日（祝日ではない日）の 1限の受付時間（1限 9:00 開始・受付は 8:30 から）
         $this->travelTo(CarbonImmutable::parse('2026-12-16 08:35:00', config('app.timezone')));

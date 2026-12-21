@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Face;
 
-use Illuminate\Container\Container;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -18,15 +17,15 @@ final class FaceVector
      * 受け取った配列を確かめ、長さ1に正規化した float の配列を返す
      * $raw は画面から届いたままの値なので mixed で受け取り、ここで形を確かめる
      *
+     * @param  EmbeddingShape  $shape  受け付ける次元数（config/face.php の min_dimension・max_dimension）
+     *                                 呼ぶ側がコンテナから受け取って渡す（FormRequest・コントローラーのメソッドの引数。ここでコンテナを読まない）
      * @param  string  $field  エラーのときに、どの入力のエラーとして返すか（例：samples.0.embedding）
-     * @param  EmbeddingShape|null  $shape  受け付ける次元数（渡さなければコンテナから取る。config/face.php の min_dimension・max_dimension）
      * @return list<float>
      *
      * @throws ValidationException 配列でない・次元数が範囲外・数値以外が入っている・長さが0か無限大
      */
-    public static function normalize(mixed $raw, string $field = 'embedding', ?EmbeddingShape $shape = null): array
+    public static function normalize(mixed $raw, EmbeddingShape $shape, string $field = 'embedding'): array
     {
-        $shape ??= Container::getInstance()->make(EmbeddingShape::class);
 
         // 配列でない、連想配列（リスト形式でない）、次元数（要素数）が設定の範囲の外なら終了
         if (! is_array($raw) || ! array_is_list($raw) || ! $shape->allows(count($raw))) {

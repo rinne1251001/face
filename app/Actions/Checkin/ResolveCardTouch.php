@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Checkin;
 
+use App\Exceptions\RequestIdConflict;
 use App\Models\Attendance;
 use App\Models\CardRead;
 use App\Models\Student;
@@ -18,6 +19,7 @@ use Carbon\CarbonImmutable;
 // 入校証がかざされたあとの、教室のカメラと先生の受付で共通の部分（Camera\MatchController・Teacher\CheckinController）
 //   1. 登録されている入校証か → タッチの記録を残す → 使える入校証・生徒か（handle()）
 //      顔認証（store）で一緒に送られてくる IDm も、同じ handle() で確かめる（タッチの記録は残さない）
+//      同じ request_id のタッチが先に届いていれば、その送り直しか確かめる（違う入校証・端末・受付の方法なら 409）
 //   2. 受講者か … 受付ごとに違う（カメラは教室といまの授業、先生は授業と時限で決まる）ので、呼ぶ側で調べる
 //   3. 記録済みか（alreadyRecorded()）
 //   4. 顔認証へ進む（ready()）
@@ -30,6 +32,8 @@ final class ResolveCardTouch
      *   はじめて読み取った入校証を、ここで登録することはしない（登録は管理者の「入校証の照合・登録」でする）
      *   タッチの記録は、使えない入校証でも残す（だれの入校証が、いつ、どの端末でかざされたか）
      *   同じ request_id の再送では、タッチの記録の行を増やさない（CardRead::recordTouch()）
+     *   同じ request_id の行が、別の入校証・別の端末・別の受付の方法のタッチなら 409（RequestIdConflict）
+     *     （そのまま進めると、タッチの記録が残らないまま、別の生徒の出席が同じ request_id で作られてしまう。MatchFace と同じ扱い）
      *
      * 顔認証（store）のときは、$requestId・$source を渡さない（タッチの記録を残さない）
      *   入校証をかざしたのは card のときで、タッチはそこで記録済み。顔認証のたびに記録すると、
@@ -39,8 +43,11 @@ final class ResolveCardTouch
      * @param  string  $idm  入校証の IDm（大文字の16進数にそろえたもの）
      * @param  string|null  $requestId  タッチの記録の request_id（null ならタッチの記録を残さない）
      * @param  array{camera_id: int}|array{teacher_id: int}|null  $source  かざされた端末（教室のカメラ、または先生の受付の画面。null ならタッチの記録を残さない）
+     * @param  bool  $cardOnly  入校証のみの受付か（このタッチで出席を記録する。タッチの記録に残す）
+     *
+     * @throws RequestIdConflict
      */
-    public function handle(string $idm, ?string $requestId = null, ?array $source = null): Student|CheckinReply
+    public function handle(string $idm, ?string $requestId = null, ?array $source = null, bool $cardOnly = false): Student|CheckinReply
     {
         $card = StudentCard::with('student.currentEnrollment.schoolClass')
             ->where('idm', $idm)
@@ -55,7 +62,10 @@ final class ResolveCardTouch
         }
 
         if ($requestId !== null && $source !== null) {
-            CardRead::recordTouch($card, $student->id, $requestId, $source);
+            $read = CardRead::recordTouch($card, $student->id, $requestId, $source, $cardOnly);
+            if (! $read->wasRecentlyCreated && ! $read->isSameTouch($card->id, $source, $cardOnly)) {
+                throw new RequestIdConflict;
+            }
         }
 
         if (! $card->is_active || ! $student->is_active) {
@@ -66,6 +76,21 @@ final class ResolveCardTouch
         }
 
         return $student;
+    }
+
+    /**
+     * 同じ request_id のタッチが、すでにこの端末から届いていれば、その記録（なければ null）
+     *   返事だけが回線で失われて、端末が送り直したタッチ。最初のタッチは受け付けてよいと確かめたあとで記録しているので、
+     *   そのあとで一時停止・受付の方法の切り替えがあっても、最初のタッチと同じ扱いにする（Camera\MatchController::card()）
+     *   別の入校証・別の端末のタッチなら null（そのまま進めると、handle() が 409 にする）
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $source
+     */
+    public function firstTouch(string $requestId, array $source, string $idm): ?CardRead
+    {
+        $read = CardRead::query()->with('card')->where('request_id', $requestId)->first();
+
+        return $read !== null && $read->card?->idm === $idm && $read->isFrom($source) ? $read : null;
     }
 
     /**

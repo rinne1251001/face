@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Casts\EncryptedVector;
+use App\Models\Concerns\ReadsClock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
@@ -23,6 +24,7 @@ use Illuminate\Database\Eloquent\Model;
 class CheckinEmbedding extends Model
 {
     use MassPrunable;
+    use ReadsClock; // clockNow()（prunable() の「いま」。受付と同じ時計）
 
     public const UPDATED_AT = null;
 
@@ -40,6 +42,6 @@ class CheckinEmbedding extends Model
     /** @return Builder<static> */
     public function prunable(): Builder
     {
-        return static::query()->where('created_at', '<', now()->subDays(config()->integer('face.replay.window_days', 30)));
+        return static::query()->where('created_at', '<', self::clockNow()->subDays(config()->integer('face.replay.window_days', 30)));
     }
 }

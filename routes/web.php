@@ -7,6 +7,7 @@ use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
+use App\Http\Middleware\LimitCheckinTime;
 use App\Http\Middleware\RestrictAdminIps;
 use Illuminate\Support\Facades\Route;
 
@@ -144,17 +145,18 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
             ->name('checkin.show')
             ->can('takeAttendance', 'subject');
         // 顔認証で使う使い捨ての値（端末がまとめてもらっておく）
+        // 受付の POST は、PHP が計算してよい秒数を短くする（端末が待つのをやめたあとも計算し続けないように。LimitCheckinTime）
         Route::post('subjects/{subject}/checkin/challenges', [Teacher\CheckinController::class, 'challenges'])
             ->name('checkin.challenges')
-            ->middleware('throttle:checkin')
+            ->middleware(['throttle:checkin', LimitCheckinTime::class])
             ->can('takeAttendance', 'subject');
         Route::post('subjects/{subject}/checkin/card', [Teacher\CheckinController::class, 'card'])
             ->name('checkin.card')
-            ->middleware('throttle:checkin')
+            ->middleware(['throttle:checkin', LimitCheckinTime::class])
             ->can('takeAttendance', 'subject');
         Route::post('subjects/{subject}/checkin', [Teacher\CheckinController::class, 'store'])
             ->name('checkin.store')
-            ->middleware('throttle:checkin')
+            ->middleware(['throttle:checkin', LimitCheckinTime::class])
             ->can('takeAttendance', 'subject');
 
         // 受け持ちクラスの出席状況
@@ -213,15 +215,16 @@ Route::prefix('camera')->name('camera.')->group(function () {
             ->name('lessons')
             ->middleware('throttle:camera-lessons'); // 読み直しのたびに照合の準備の後処理が動くので、回数を絞る
         // 顔認証で使う使い捨ての値（端末がまとめてもらっておく）
+        // 受付の POST は、PHP が計算してよい秒数を短くする（端末が待つのをやめたあとも計算し続けないように。LimitCheckinTime）
         Route::post('checkin/challenges', [Camera\MatchController::class, 'challenges'])
             ->name('checkin.challenges')
-            ->middleware('throttle:camera-checkin');
+            ->middleware(['throttle:camera-checkin', LimitCheckinTime::class]);
         Route::post('checkin/card', [Camera\MatchController::class, 'card'])
             ->name('checkin.card')
-            ->middleware('throttle:camera-checkin');
+            ->middleware(['throttle:camera-checkin', LimitCheckinTime::class]);
         Route::post('checkin', [Camera\MatchController::class, 'store'])
             ->name('checkin.store')
-            ->middleware('throttle:camera-checkin');
+            ->middleware(['throttle:camera-checkin', LimitCheckinTime::class]);
         // 受付の一時停止・方法の切り替えと、ログアウトは、パスワードがいる（間違えた回数は CameraUnlock が数える）
         Route::post('mode', [Camera\MatchController::class, 'mode'])->name('mode');
         Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');

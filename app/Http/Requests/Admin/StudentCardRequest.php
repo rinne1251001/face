@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\Admin;
 
 use App\Models\StudentCard;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -27,10 +28,14 @@ class StudentCardRequest extends FormRequest
     public function rules(): array
     {
         $card = $this->route('card');
+        $ownerId = $card instanceof StudentCard ? $card->student_id : null; // 編集のときの、今の持ち主
 
         return [
-            // 生徒は空（まだ決まっていない）でもよい。選ぶなら、停止中でない生徒だけ（照合・登録の画面と同じ）
-            'student_id' => ['nullable', 'integer', Rule::exists('students', 'id')->where('is_active', true)],
+            // 生徒は空（まだ決まっていない）でもよい。選ぶなら、停止中でない生徒だけ（照合・登録の画面・フォームの選択肢と同じ）
+            //   編集で、今の持ち主のままなら、停止中（卒業生など）でもよい（持ち主を変えずに、IDm や有効かどうかだけを直せるように）
+            'student_id' => ['nullable', 'integer', Rule::exists('students', 'id')->where(fn (QueryBuilder $query) => $query
+                ->where('is_active', true)
+                ->when($ownerId !== null, fn (QueryBuilder $query) => $query->orWhere('id', $ownerId)))],
             'idm' => [
                 'required',
                 'string',

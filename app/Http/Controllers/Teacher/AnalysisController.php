@@ -9,6 +9,7 @@ use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
+use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
@@ -19,6 +20,8 @@ use App\Services\AttendanceStats;
 use App\Services\LessonPlaces;
 use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -62,7 +65,9 @@ class AnalysisController extends Controller
         return view('teacher.analyses.index', compact('classes', 'subjects', 'classCharts', 'subjectCharts'));
     }
 
-    // クラスの詳細：生徒ごと・時限ごとの、月別の出席率
+    // クラスの詳細：学科・担任・クラス全体の出席率、月別の出欠の内訳の推移（グラフ）、生徒ごと・時限ごとの、月別の出席率と、これまでの出席（生徒 × 授業があった日の時限）
+    //   これまでの出席は、カレンダーと同じ週（?date=）の分。週の移り方もカレンダーと同じ ◀ 今週 ▶（partials.week-nav）
+    //   これまでの出席の ◀・▶・カレンダーから移ったとき（?tab=history が付く）は、「これまでの出席」のタブを開いた状態にする（$tab）
     public function showClass(DateQueryRequest $request, SchoolClass $class, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         // 受け持ちのクラスかは、ルートの ->can('view', 'class')（SchoolClassPolicy）で確かめ済み
@@ -84,8 +89,23 @@ class AnalysisController extends Controller
             ->orderBy('name')
             ->get());
 
+        // これまでの出席（クラスの生徒が受けている授業の出欠を、1つの表にまとめる。AttendanceStats::classLessonCells()）
+        //   出欠の決め方は、授業の詳細の「これまでの出席」・出席率と同じ
+        //   表示する週はカレンダーと同じ（月曜〜日曜の、今日までに授業があった日。カレンダーと同じく、古い日から並べる）
+        //   ▶（次の週）は今週まで（これからの週には、出欠がまだない）。カレンダーで選べる日も今日まで
+        $monday = $calendar['monday'];
+        $today = $stats->now()->startOfDay(); // 集計と同じ「今日」
+        $historyDays = array_reverse($stats->classLessonDays($class, $monday, $monday->copy()->addDays(6)));
+        $historyMaxDate = $calendar['maxDate'] !== null ? min($calendar['maxDate'], $today->toDateString()) : $today->toDateString();
+
         return view('teacher.analyses.class', [
             'class' => $class,
+            // 上の表：学科・担任・出席率
+            'departments' => $this->classDepartments($class), // このクラスの生徒の学科（学科の登録順。enrollments_count … その学科の生徒の数）
+            'teachers' => $class->teachers()->orderBy('teachers.id')->get(['teachers.id', 'teachers.name']), // 担任（登録の順）
+            'overall' => AttendanceStats::rate($records), // このクラスの年度の今日までの、クラス全員・すべての授業の出席率（記録がなければ null）
+            // 最初に開くタブ（これまでの出席の週を移ったときは「これまでの出席」、それ以外は「カレンダー」）
+            'tab' => $request->query('tab') === 'history' ? 'history' : 'calendar',
             // 授業名の下には、このクラスが受ける教室を出す（LessonPlaces::forClass()）
             'week' => $timetable->build($calendar['monday'], $yearSubjects, $class->id, $places->forClass($class->id)),
             ...$calendar,
@@ -93,11 +113,17 @@ class AnalysisController extends Controller
             'mySubjectIds' => $this->mySubjectIds($request),
             'students' => $students,
             'months' => $months,
+            // 推移：月別の出席率・公欠率・遅刻率・欠席率の折れ線グラフ（年度の12か月。一覧の画面のグラフと同じく、記録がない月は点を打たない）
+            'trend' => AttendanceStats::monthlyTrend($records, $class->academicYear === null ? [] : AttendanceStats::yearMonths($class->academicYear)),
             // 生徒ID => 表の1行分
             'studentRows' => $students->mapWithKeys(fn (Student $student) => [
                 $student->id => AttendanceStats::row($records->where('student_id', $student->id), $months),
             ])->all(),
             'periodRows' => $this->periodRows($records, $months),
+            // これまでの出席（カレンダーと同じ週）
+            'history' => $stats->classLessonCells($class, $historyDays), // days（日付・時限・時限ごとの授業名。古い日から）・cells（生徒ID => 「日付|時限」 => 出欠）
+            'historyHasNextWeek' => $calendar['hasNextWeek'] && $monday->lt($today->startOfWeek(CarbonInterface::MONDAY)), // ▶ を出すか（今週より前の週だけ）
+            'historyMaxDate' => $historyMaxDate, // カレンダーで選べる最後の日（今日。年度が終わっていれば年度の終わり）
         ]);
     }
 
@@ -199,6 +225,18 @@ class AnalysisController extends Controller
             ->sortKeys()
             ->map(fn ($periodRecords) => AttendanceStats::row($periodRecords, $months))
             ->all();
+    }
+
+    // クラスの生徒の学科（1つのクラスに、いくつかの学科の生徒がいることもある。管理者のクラスの詳細と同じく、学科の登録順）
+    //   enrollments_count … その学科の、このクラスの生徒の数（学科がいくつかあるときに、画面に出す）
+    /** @return Collection<int, Department> */
+    private function classDepartments(SchoolClass $class): Collection
+    {
+        return Department::query()
+            ->whereHas('enrollments', fn ($query) => $query->where('school_class_id', $class->id))
+            ->withCount(['enrollments' => fn (Builder $query) => $query->where('school_class_id', $class->id)])
+            ->orderBy('id')
+            ->get(['id', 'name']);
     }
 
     // ログイン中の先生が担当している授業の ID（カレンダーで、授業の詳細へのリンクにする授業）

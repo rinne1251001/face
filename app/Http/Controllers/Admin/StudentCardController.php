@@ -14,6 +14,7 @@ use App\Models\AcademicYear;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Support\Like;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -112,12 +113,10 @@ class StudentCardController extends Controller
             ->header('Vary', 'X-Requested-With');
     }
 
-    // 新規作成画面
+    // 新規作成画面（持ち主に選べるのは、停止中でない生徒だけ。selectableStudents()）
     public function create(): View
     {
-        $students = Student::all();
-
-        return view('admin.cards.form', ['card' => new StudentCard(), 'students' => $students]);
+        return view('admin.cards.form', ['card' => new StudentCard(), 'students' => $this->selectableStudents()]);
     }
 
     // 新規作成保存処理
@@ -145,19 +144,41 @@ class StudentCardController extends Controller
         return redirect()->route('admin.cards.show', $card)->with('status', '入校証を更新しました。');
     }
 
-    // 編集保存処理
+    // 編集保存処理（持ち主に選べるのは、停止中でない生徒と、今の持ち主。selectableStudents()）
     public function edit(string $id): View
     {
         $card = StudentCard::findOrFail($id);
-        $students = Student::all();
+        $students = $this->selectableStudents($card);
 
         return view('admin.cards.form', compact('card', 'students'));
     }
+
     // 削除処理
     public function destroy(StudentCard $card): RedirectResponse
     {
         $card->delete();
 
-        return redirect()->route('admin.cards.index');
+        return redirect()->route('admin.cards.index')->with('status', '入校証を削除しました。');
+    }
+
+    /**
+     * 入校証の持ち主に選べる生徒（フォームの選択肢。名前のフリガナの順）
+     *   停止中の生徒（卒業・退学した生徒は、年度更新で停止中になる）は出さない（保存しても StudentCardRequest で断られるため）
+     *   編集のときは、今の持ち主が停止中でも選択肢に残す（持ち主を変えずに、IDm や有効かどうかだけを直せるように。
+     *   選択肢にないと、ほかの生徒が選ばれた状態で開いてしまう。StudentCardRequest も、今の持ち主のままなら受け付ける）
+     *
+     * @return Collection<int, Student>
+     */
+    private function selectableStudents(?StudentCard $card = null): Collection
+    {
+        $ownerId = $card?->student_id;
+
+        return Student::query()
+            ->where(fn ($query) => $query
+                ->where('is_active', true)
+                ->when($ownerId !== null, fn ($query) => $query->orWhere('id', $ownerId)))
+            ->orderBy('furigana')
+            ->orderBy('id')
+            ->get(['id', 'name', 'is_active']);
     }
 }

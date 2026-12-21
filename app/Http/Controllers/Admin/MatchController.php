@@ -20,6 +20,7 @@ use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -131,13 +132,13 @@ class MatchController extends Controller
                 // 結果：登録されている入校証（持ち主がいる）なら成功、登録されていない入校証なら失敗
                 ->when($result === 'accepted', fn ($w) => $w->whereNotNull('card_reads.student_id'))
                 ->when($result === 'rejected', fn ($w) => $w->whereNull('card_reads.student_id'))
-                // 授業：同じ生徒が、タッチした日に「入校証」で出席を記録した授業
-                ->when($subjectId > 0, fn ($w) => $w->whereExists(fn ($a) => $a
+                // 授業：そのタッチ（同じ request_id）で「入校証」の出席を記録した授業（attendances の request_id の索引で探す）
+                ->when($subjectId > 0, fn ($w) => $w->whereExists(fn (QueryBuilder $a) => $a
                     ->from('attendances')
+                    ->whereColumn('attendances.request_id', 'card_reads.request_id')
                     ->whereColumn('attendances.student_id', 'card_reads.student_id')
                     ->where('attendances.method', 'card')
-                    ->where('attendances.subject_id', $subjectId)
-                    ->whereRaw('date(attendances.date) = date(card_reads.created_at)')))
+                    ->where('attendances.subject_id', $subjectId)))
                 // 教師・カメラ・類似度・margin は、入校証のタッチの記録にはないので、選んでいたら1件も出さない
                 ->when($teacherId > 0 || $cameraId > 0 || $similarity !== '' || $margin !== '', fn ($w) => $w->whereRaw('1 = 0'));
         } else {
@@ -223,27 +224,24 @@ class MatchController extends Controller
     }
 
     // 入校証のタッチ（表に出す分）に、そのタッチで記録した出席を付ける（$read->attendance。表の「出席記録」に使う）
-    //   入校証のみの受付は、タッチしたその場で出席を記録するので、
-    //   同じ生徒の「入校証」の出席のうち、タッチした時刻から10秒以内に記録したものを、そのタッチの出席とする
+    //   入校証のみの受付は、タッチしたその場で、タッチと同じ request_id で出席を記録する（RecordAttendance）。
+    //   なので、同じ request_id・同じ生徒の「入校証」の出席を、そのタッチの出席とする（時刻の近さでは推測しない）
+    //   表に出す分の request_id だけを、attendances の request_id の索引で1回で読む（受付が重なって2つの授業を記録したときは、早い時限）
     /** @param  Collection<int, CardRead>  $reads */
     private function attachCardAttendances(Collection $reads): void
     {
-        if ($reads->isEmpty()) {
-            return;
-        }
-
-        $attendances = Attendance::query()
-            ->where('method', 'card')
-            ->whereIn('student_id', $reads->pluck('student_id')->filter()->unique()->values())
-            ->whereBetween('created_at', [$reads->min('created_at')->copy()->subSecond(), $reads->max('created_at')->copy()->addSeconds(10)])
-            ->get()
-            ->groupBy('student_id');
+        $requestIds = $reads->pluck('request_id')->filter()->unique()->values();
+        $attendances = $requestIds->isEmpty()
+            ? new Collection
+            : Attendance::query()
+                ->where('method', 'card')
+                ->whereIn('request_id', $requestIds)
+                ->orderBy('period')
+                ->get();
 
         foreach ($reads as $read) {
-            /** @var Collection<int, Attendance> $own その生徒の「入校証」の出席 */
-            $own = $attendances->get($read->student_id, new Collection);
-            $read->setRelation('attendance', $own->first(
-                fn (Attendance $attendance) => (bool) $attendance->created_at?->between($read->created_at->copy()->subSecond(), $read->created_at->copy()->addSeconds(10)),
+            $read->setRelation('attendance', $read->request_id === null ? null : $attendances->first(
+                fn (Attendance $attendance) => $attendance->request_id === $read->request_id && $attendance->student_id === $read->student_id,
             ));
         }
     }

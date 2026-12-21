@@ -129,8 +129,10 @@ class CheckinController extends Controller
             return $stopped;
         }
 
-        // 1. 登録されている入校証か → タッチの記録を残す（どの先生の受付でかざされたか）→ 使える入校証・生徒か（カメラの受付と同じ）
-        $student = $resolveCard->handle($request->idm(), $request->requestId(), $source);
+        // 1. 登録されている入校証か → タッチの記録を残す（どの先生の受付でかざされたか・入校証のみの受付か）
+        //    → 使える入校証・生徒か（カメラの受付と同じ）
+        //    同じ request_id が、別の入校証・別の端末・別の受付の方法のタッチで使われていたら 409
+        $student = $resolveCard->handle($request->idm(), $request->requestId(), $source, cardOnly: $request->cardOnly());
         if ($student instanceof CheckinReply) {
             return CheckinResource::reply($student);
         }
@@ -254,15 +256,16 @@ class CheckinController extends Controller
     }
 
     // 照合の準備（challenges() の返事を返したあと）
-    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。全員分が必要なときは、
-    //      ここでは計算せずにジョブ・コマンドにまわす。FaceLookalikes::refreshIfStale(allowFullRebuild: false)）
+    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。FaceLookalikes::refreshAfterCheckin()）
+    //      授業の時間帯（登校の受付と重なる時間）と、全員分が必要なときは、ここでは計算せずにジョブ・コマンドにまわす
     //   2. この授業の候補（受講者とそのそっくりさん）の特徴量を、メモリ（APCu）に置いておく
     //   失敗しても受付は止めない（記録して、次に呼ばれたときにやり直す）
     private function prepareFaces(Subject $subject, FaceIndex $faceIndex): void
     {
         try {
-            $this->lookalikes->refreshIfStale(allowFullRebuild: false);
-            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject, $this->checkinTime->now())));
+            $now = $this->checkinTime->now();
+            $this->lookalikes->refreshAfterCheckin($now);
+            $faceIndex->warmCandidates($this->lookalikes->withLookalikes($this->rosterIds($subject, $now)));
         } catch (Throwable $e) {
             report($e);
         }

@@ -8,12 +8,17 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 /**
- * パスワードの間違いを数える（config/school.php の password_attempts）
+ * パスワードの試行を数える（config/school.php の password_attempts）
  *   2つの数え方で数え、どちらかが回数を超えたら、decay_seconds 秒たつまで受け付けない
  *     ・ログインID ＋ 接続元（IP）ごと：max 回（少なめ）
  *       わざと間違えて止めても、止まるのはその接続元からだけ（ほかの場所の本人は、そのままログインできる）
  *     ・ログインIDごと（接続元をまとめて）：max_per_id 回（多め）
  *       接続元を替えながら試し続けても、合わせて max_per_id 回で止まる（総当たりには、たくさんの接続元が要る）
+ *   先に数えてから確かめる（attempt()。パスワードを確かめる前に1回分を足し、足したあとの回数が上限を超えていたら断る）
+ *     「確かめる → 間違えたら足す」の順だと、同時に送られた試行が、どれも足される前の回数で確かめられて、
+ *     上限を超えて試せてしまう。先に足せば、同時に送っても、上限を超えた分は断られる
+ *     （足す処理が不可分な場所で数えること。config/cache.php の limiter。file では同時に足した分が消えることがある）
+ *     合っていたら、両方とも数え直す（succeeded()）
  *   ルートの throttle:login（ログインID＋IP ごとの、1分あたりの回数）とは別に数える
  *   guard（teacher・admin・camera・kiosk）ごとに別々に数える（同じログインIDでも、教師と管理者の回数は混ざらない）
  *     teacher … 教師のログイン画面（Teacher\LoginController）
@@ -21,6 +26,7 @@ use Illuminate\Validation\ValidationException;
  *     camera  … カメラのログイン画面（Camera\LoginController）
  *     kiosk   … 教室のカメラの画面のパスワード確認（CameraUnlock。ログインIDは「teacher:先生のID」「camera:カメラのID」）
  *               教室の端末は生徒も触れるので、ここでの間違いでログイン画面（teacher・camera）は止めない
+ *               ログイン画面で止まっているかは、数えずに確かめる（ensureNotLocked()）
  *   接続元は $request->ip()。リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies を設定する
  *   （でないと、すべての接続元がプロキシの IP になり、ログインID＋接続元の数え方がログインIDごとと同じになる）
  */
@@ -35,37 +41,55 @@ final readonly class LoginAttempts
     ) {}
 
     /**
-     * 止めている間なら ValidationException（$field のエラーにする）
+     * これから試す1回を先に数える。数えたあとの回数が上限を超えていたら ValidationException（$field のエラーにする）
+     *   パスワードを確かめる前に呼ぶ。合っていたら succeeded() で数え直す
      *
      * @param  'teacher'|'admin'|'camera'|'kiosk'  $guard
+     *
+     * @throws ValidationException
      */
-    public function ensureCanTry(string $guard, string $loginId, string $ip, string $field = 'login_id'): void
+    public function attempt(string $guard, string $loginId, string $ip, string $field = 'login_id'): void
     {
         $limit = $this->limit($guard);
+        $idKey = $this->idKey($guard, $loginId);
+        $ipKey = $this->ipKey($guard, $loginId, $ip);
+
+        // 止める時間は、最初の1回から decay_seconds 秒（止めている間の試行も数えるが、止める時間は延びない）
+        $idHits = $this->limiter->increment($idKey, $limit['decay_seconds']);
+        $ipHits = $this->limiter->increment($ipKey, $limit['decay_seconds']);
 
         // ログインIDごと（どこから試しても止める）
-        $idKey = $this->idKey($guard, $loginId);
-        if ($this->limiter->tooManyAttempts($idKey, $limit['max_per_id'])) {
-            throw ValidationException::withMessages([
-                $field => "パスワードの間違いが続いたため、このログインIDは{$this->minutes($idKey)}分ほど使えません。",
-            ]);
+        if ($idHits > $limit['max_per_id']) {
+            throw $this->lockedOutById($idKey, $field);
         }
 
         // ログインID ＋ 接続元ごと（この接続元から試すときだけ止める）
-        $ipKey = $this->ipKey($guard, $loginId, $ip);
-        if ($this->limiter->tooManyAttempts($ipKey, $limit['max'])) {
-            throw ValidationException::withMessages([
-                $field => "パスワードの間違いが続いたため、この接続元からは、このログインIDを{$this->minutes($ipKey)}分ほど使えません。",
-            ]);
+        if ($ipHits > $limit['max']) {
+            throw $this->lockedOutByIp($ipKey, $field);
         }
     }
 
-    /** @param  'teacher'|'admin'|'camera'|'kiosk'  $guard */
-    public function failed(string $guard, string $loginId, string $ip): void
+    /**
+     * 数えずに、止めている間か確かめる（止めている間なら ValidationException）
+     *   ほかの guard の数え方を見るときに使う（教室の端末のパスワード確認で、ログイン画面のほうで止まっていないか。CameraUnlock）
+     *
+     * @param  'teacher'|'admin'|'camera'|'kiosk'  $guard
+     *
+     * @throws ValidationException
+     */
+    public function ensureNotLocked(string $guard, string $loginId, string $ip, string $field = 'login_id'): void
     {
-        $decay = $this->limit($guard)['decay_seconds'];
-        $this->limiter->hit($this->idKey($guard, $loginId), $decay);
-        $this->limiter->hit($this->ipKey($guard, $loginId, $ip), $decay);
+        $limit = $this->limit($guard);
+
+        $idKey = $this->idKey($guard, $loginId);
+        if ($this->limiter->tooManyAttempts($idKey, $limit['max_per_id'])) {
+            throw $this->lockedOutById($idKey, $field);
+        }
+
+        $ipKey = $this->ipKey($guard, $loginId, $ip);
+        if ($this->limiter->tooManyAttempts($ipKey, $limit['max'])) {
+            throw $this->lockedOutByIp($ipKey, $field);
+        }
     }
 
     // 合っていたら、両方とも数え直す
@@ -74,6 +98,20 @@ final readonly class LoginAttempts
     {
         $this->limiter->clear($this->idKey($guard, $loginId));
         $this->limiter->clear($this->ipKey($guard, $loginId, $ip));
+    }
+
+    private function lockedOutById(string $idKey, string $field): ValidationException
+    {
+        return ValidationException::withMessages([
+            $field => "パスワードの間違いが続いたため、このログインIDは{$this->minutes($idKey)}分ほど使えません。",
+        ]);
+    }
+
+    private function lockedOutByIp(string $ipKey, string $field): ValidationException
+    {
+        return ValidationException::withMessages([
+            $field => "パスワードの間違いが続いたため、この接続元からは、このログインIDを{$this->minutes($ipKey)}分ほど使えません。",
+        ]);
     }
 
     /** @return array{max: int, max_per_id: int, decay_seconds: int} */

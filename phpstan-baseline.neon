@@ -301,48 +301,6 @@ parameters:
 			path: app/Http/Controllers/Admin/FaceSampleController.php
 
 		-
-			message: '#^Cannot call method addSeconds\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 1
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
-			message: '#^Cannot call method copy\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 2
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
-			message: '#^Cannot call method from\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 1
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
-			message: '#^Cannot call method subSecond\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 1
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
-			message: '#^Cannot call method where\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 2
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
-			message: '#^Cannot call method whereColumn\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 1
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
-			message: '#^Cannot call method whereRaw\(\) on mixed\.$#'
-			identifier: method.nonObject
-			count: 1
-			path: app/Http/Controllers/Admin/MatchController.php
-
-		-
 			message: '#^Parameter \#1 \$column of method Illuminate\\Database\\Eloquent\\Builder\<TModel of Illuminate\\Database\\Eloquent\\Model\>\:\:orderBy\(\) expects Closure\|Illuminate\\Contracts\\Database\\Query\\Expression\|Illuminate\\Database\\Eloquent\\Builder\<\*\>\|Illuminate\\Database\\Query\\Builder\|string, mixed given\.$#'
 			identifier: argument.type
 			count: 1

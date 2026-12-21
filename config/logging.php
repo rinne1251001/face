@@ -1,5 +1,6 @@
 <?php
 
+use App\Logging\RedactSensitiveData;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -52,9 +53,10 @@ return [
 
     'channels' => [
 
+        // ふだんのログ。既定は daily（1日1ファイル、LOG_DAILY_DAYS 日分だけ残す。single だと1つのファイルが増え続ける）
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', (string) env('LOG_STACK', 'single')),
+            'channels' => explode(',', (string) env('LOG_STACK', 'daily')),
             'ignore_exceptions' => false,
         ],
 
@@ -63,6 +65,7 @@ return [
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactingLineFormatter）
         ],
 
         'daily' => [
@@ -71,6 +74,7 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'max_files' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactingLineFormatter）
         ],
 
         // 受付の監査ログ（App\Services\Checkin\CheckinAudit）。使い捨ての値で断った受付などを、ふつうのログとは別のファイルに残す
@@ -81,6 +85,7 @@ return [
             'level' => 'info',
             'max_files' => env('LOG_CHECKIN_DAYS', 90),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactingLineFormatter）
         ],
 
         // CSP の違反の知らせ（App\Http\Controllers\Security\CspReportController。config/security.php）
@@ -90,6 +95,7 @@ return [
             'level' => 'warning',
             'days' => env('LOG_CSP_DAYS', 14),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactingLineFormatter）
         ],
 
         'monthly' => [
@@ -98,6 +104,7 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'max_files' => 3,
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactingLineFormatter）
         ],
 
         'slack' => [

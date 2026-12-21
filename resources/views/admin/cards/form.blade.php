@@ -17,9 +17,11 @@
                     <div>
                         <div class="input">
                             <label for="student_id">生徒の名前</label>
+                            {{-- 選べるのは、停止中でない生徒だけ（卒業・退学した生徒は出さない。StudentCardController::selectableStudents()）
+                                 編集のときは、今の持ち主が停止中でも出す（「（停止中）」と付ける。持ち主のままなら保存できる） --}}
                             <select class="selectbox" id="student_id" name="student_id" required>
                                 @foreach ($students as $student)
-                                    <option value="{{ $student->id }}" @selected((int) old('student_id', $card->student_id) === $student->id)>{{ $student->name }}</option>
+                                    <option value="{{ $student->id }}" @selected((int) old('student_id', $card->student_id) === $student->id)>{{ $student->name }}{{ $student->is_active ? '' : '（停止中）' }}</option>
                                 @endforeach
                             </select>
                         </div>

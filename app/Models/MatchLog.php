@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Models\Concerns\ReadsClock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
@@ -35,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class MatchLog extends Model
 {
     use MassPrunable;
+    use ReadsClock; // clockNow()（prunable() の「いま」。受付と同じ時計）
 
     public const UPDATED_AT = null;
 
@@ -116,6 +118,18 @@ class MatchLog extends Model
         };
     }
 
+    /**
+     * この端末の受付での照合か（教室のカメラ、または先生の受付の画面。管理者の照合テストはどちらでもない）
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $source
+     */
+    public function isFrom(array $source): bool
+    {
+        return isset($source['camera_id'])
+            ? $this->camera_id === $source['camera_id'] && $this->teacher_id === null
+            : $this->teacher_id === $source['teacher_id'] && $this->camera_id === null;
+    }
+
     // この照合で記録した出席（出席にならなかった照合なら null）
     /** @return HasOne<Attendance, $this> */
     public function attendance(): HasOne
@@ -128,6 +142,6 @@ class MatchLog extends Model
     /** @return Builder<static> */
     public function prunable(): Builder
     {
-        return static::query()->where('created_at', '<', now()->subDays(config()->integer('school.retention.match_logs_days', 365)));
+        return static::query()->where('created_at', '<', self::clockNow()->subDays(config()->integer('school.retention.match_logs_days', 365)));
     }
 }

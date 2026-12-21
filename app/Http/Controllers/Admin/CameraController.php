@@ -147,6 +147,6 @@ class CameraController extends Controller
     {
         $camera->delete();
 
-        return redirect()->route('admin.cameras.index');
+        return redirect()->route('admin.cameras.index')->with('status', 'カメラを削除しました。');
     }
 }

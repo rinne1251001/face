@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Face;
 
 use App\Models\CheckinEmbedding;
+use Carbon\CarbonImmutable;
+use Psr\Clock\ClockInterface;
 
 /**
  * 送られた特徴量の使い回し（リプレイ）の検知（config/face.php の replay）
@@ -25,6 +27,7 @@ final readonly class ReplayGuard
         private int $maxCompare,
         private string $modelVersion,
         #[\SensitiveParameter] private string $fingerprintKey, // HMAC の鍵（AppServiceProvider が生体データ用の鍵から作る。FaceDataEncrypter::hmac()）
+        private ClockInterface $clock, // いまの時刻（比べる過去の送信の範囲 window_days を決める。受付の CheckinTime と同じ時計）
     ) {}
 
     /**
@@ -37,7 +40,7 @@ final readonly class ReplayGuard
         if (! $this->enabled) {
             return false;
         }
-        $since = now()->subDays($this->windowDays);
+        $since = CarbonImmutable::instance($this->clock->now())->subDays($this->windowDays);
 
         // 1. まったく同じ値の送り直し（索引 student_id, fingerprint だけで見つかる）
         $exact = CheckinEmbedding::query()

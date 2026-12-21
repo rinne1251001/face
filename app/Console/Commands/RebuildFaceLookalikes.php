@@ -17,8 +17,8 @@ use Illuminate\Support\Facades\DB;
  *   （多すぎると照合の候補が増えて受付が遅くなるので、lookalike.similarity を上げる。ただし threshold より下にする）
  *
  * --if-stale … 照合の索引の版が変わっているときだけ計算する（必要なら全員分）。routes/console.php が10分ごとに動かす
- *   受付の通信のあとでは全員分を計算しない（FaceLookalikes::refreshIfStale(allowFullRebuild: false)）ので、
- *   キャッシュを消した直後などに全員分が必要になったときは、ここで計算する
+ *   受付の通信のあとでは、授業の時間帯は計算せず、全員分も計算しない（FaceLookalikes::refreshAfterCheckin()）ので、
+ *   授業の時間帯に写真を変えたときや、キャッシュを消した直後などに全員分が必要になったときは、ここで計算する
  */
 final class RebuildFaceLookalikes extends Command
 {

@@ -143,25 +143,37 @@ class MatchController extends Controller
     // 入校証がかざされたとき：持ち主を調べて、顔認証に進めるかを返す
     // 入校証のみの受付のときは、顔認証をしないで、ここで出席を記録する
     // 入校証の持ち主・記録済みか・顔認証へ進む返事は、先生の受付と共通の ResolveCardTouch（App\Actions\Checkin）
+    // 同じ request_id のタッチがすでに届いていれば（返事だけが回線で失われた送り直し）、最初のタッチと同じ扱いにする
+    //   受付の方法は最初のタッチのもの（タッチの記録の card_only）。一時停止・受付の方法の切り替えでは断らない
+    //   （断ると、記録できていたのに端末が「記録されませんでした」と出してしまう）。受付時間の確認はする
     public function card(CameraCardRequest $request, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
         $camera = $this->camera($request);
         $source = ['camera_id' => $camera->id]; // 記録した端末（出席・タッチの記録に残す）
         $requestId = $request->requestId();
+        $idm = $request->idm();
 
         // 出席・遅刻の判定に使う時刻（この受付の中では、ずっとこの時刻を使う）
         $occurred = $this->checkinTime->resolve($request->capturedAt(), $receivedAt);
 
         // 0. 受け付けてよいか（一時停止中・顔認証のみの受付中・この教室の受付時間の外なら、ここで止める）
-        $mode = $camera->checkinMode();
-        [$stopped, $occurred] = $this->gate($camera, $mode === CheckinMode::Face, $occurred);
+        //    最初のタッチがすでに届いていれば、その受付の方法で続ける（一時停止・受付の方法の切り替えでは止めない）
+        $firstTouch = $resolveCard->firstTouch($requestId, $source, $idm);
+        $mode = match (true) {
+            $firstTouch === null => $camera->checkinMode(),
+            $firstTouch->card_only => CheckinMode::Card,
+            default => CheckinMode::CardFace,
+        };
+        [$stopped, $occurred] = $this->gate($camera, $mode === CheckinMode::Face, $occurred, resent: $firstTouch !== null);
         if ($stopped !== null) {
             return $stopped;
         }
 
-        // 1. 登録されている入校証か → タッチの記録を残す（どのカメラでかざされたか）→ 使える入校証・生徒か（先生の受付と同じ）
-        $student = $resolveCard->handle($request->idm(), $requestId, $source);
+        // 1. 登録されている入校証か → タッチの記録を残す（どのカメラでかざされたか・入校証のみの受付か）
+        //    → 使える入校証・生徒か（先生の受付と同じ）
+        //    同じ request_id が、別の入校証・別の端末・別の受付の方法のタッチで使われていたら 409
+        $student = $resolveCard->handle($idm, $requestId, $source, cardOnly: $mode === CheckinMode::Card);
         if ($student instanceof CheckinReply) {
             return CheckinResource::reply($student);
         }
@@ -195,6 +207,8 @@ class MatchController extends Controller
     // 入校証をかざしたあとの顔認証では、その入校証の IDm も一緒に送られてくる（顔が入校証の持ち主と同じときだけ記録する）
     // 入力のチェックは CameraCheckinRequest がする（IDm は大文字の16進数にそろえてある）
     // なりすまし対策・使い捨ての値・照合・照合ログは、先生の受付と同じ MatchFace がする。ここでは「どの授業を記録するか」だけを決める
+    // 同じ request_id の送信がすでに届いていれば（照合ログがある。返事だけが回線で失われた送り直し）、
+    //   一時停止・受付の方法の切り替えでは断らない（MatchFace の手順 0 が、最初の送信と同じ中身かを確かめて、同じ結果を返す）
     public function store(CameraCheckinRequest $request, MatchFace $matchFace, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
@@ -204,8 +218,10 @@ class MatchController extends Controller
 
         // 0. 受け付けてよいか（照合する前に止める。照合ログを残さないため）
         //    入校証あり → 入校証＋顔認証の受付中だけ ／ 入校証なし → 顔認証のみの受付中だけ
+        //    最初の送信がすでに届いていれば、一時停止・受付の方法では止めない（受付時間の確認はする）
         $expected = $request->filled('idm') ? CheckinMode::CardFace : CheckinMode::Face;
-        [$stopped, $occurred] = $this->gate($camera, $camera->checkinMode() !== $expected, $occurred);
+        $resent = $matchFace->wasReceived($request->requestId(), $source);
+        [$stopped, $occurred] = $this->gate($camera, $camera->checkinMode() !== $expected, $occurred, $resent);
         if ($stopped !== null) {
             return $stopped;
         }
@@ -269,15 +285,15 @@ class MatchController extends Controller
     }
 
     // 照合の準備（lessons() の返事を返したあと。画面が授業の一覧を読み直すたび＝最大60秒ごと）
-    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。全員分が必要なときは、
-    //      ここでは計算せずにジョブ・コマンドにまわす。FaceLookalikes::refreshIfStale(allowFullRebuild: false)）
+    //   1. 写真が変わっていれば、そっくりさんの紐づけを計算し直す（変わった生徒の分だけ。FaceLookalikes::refreshAfterCheckin()）
+    //      授業の時間帯（登校の受付と重なる時間）と、全員分が必要なときは、ここでは計算せずにジョブ・コマンドにまわす
     //   2. いま受付中の授業と、warmAheadSeconds 秒のうちに受付が始まる授業の候補（受講者とそのそっくりさん）の
     //      特徴量を、メモリ（APCu）に置いておく。最初に受付する生徒も、写真の読み込み・復号を待たない
     //   失敗しても受付は止めない（記録して、次の読み直しでやり直す）
     private function prepareFaces(Camera $camera, CarbonImmutable $now): void
     {
         try {
-            $this->lookalikes->refreshIfStale(allowFullRebuild: false);
+            $this->lookalikes->refreshAfterCheckin($now);
 
             $warmed = [];
             foreach ([$now, $now->addSeconds($this->warmAheadSeconds)] as $at) {
@@ -324,13 +340,17 @@ class MatchController extends Controller
     //   前の日・古すぎる時刻を送ってきた受付は、届いた時刻で判定するので、一時停止中なら断る
     //   受付の方法の違いは、ためておいた受付でも断る（入校証のみへのすり替えを防ぐ）。端末は「記録されなかった受付」に残す
     //   受付の状態（一時停止・受付の方法）は、このリクエストでログインの確認のときに読んだカメラの行の値（Camera::checkinState()）
+    //   $resent … 同じ request_id の最初の送信が、すでに届いている（タッチの記録・照合ログがある）
+    //             最初の送信は、届いたときに一時停止・受付の方法を確かめて受け付けているので、ここでは確かめない
+    //             （返事だけが失われた送り直しを断ると、記録できていたのに、端末が「記録されませんでした」と出してしまう）
+    //             中身が最初の送信と同じかは、ResolveCardTouch（タッチの記録）・MatchFace（照合ログ）が確かめる（違えば 409）
     /** @return array{0: JsonResponse|null, 1: OccurredAt} */
-    private function gate(Camera $camera, bool $wrongMode, OccurredAt $occurred): array
+    private function gate(Camera $camera, bool $wrongMode, OccurredAt $occurred, bool $resent = false): array
     {
-        if (! $occurred->wasQueued($this->queuedAfterSeconds) && $camera->isPaused()) {
+        if (! $resent && ! $occurred->wasQueued($this->queuedAfterSeconds) && $camera->isPaused()) {
             return [CheckinResource::reply(CheckinReply::of(CheckinResult::Paused, '受付を一時停止しています。')), $occurred];
         }
-        if ($wrongMode) {
+        if (! $resent && $wrongMode) {
             return [CheckinResource::reply(CheckinReply::of(CheckinResult::ModeChanged, '受付の方法が変わりました。もう一度お願いします。')), $occurred];
         }
 

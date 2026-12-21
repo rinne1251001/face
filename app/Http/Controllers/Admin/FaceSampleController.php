@@ -13,6 +13,7 @@ use App\Models\AcademicYear;
 use App\Models\FaceSample;
 use App\Models\MatchLog;
 use App\Models\Student;
+use App\Services\Face\EmbeddingShape;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
 use App\Services\Face\FaceVector;
@@ -453,15 +454,15 @@ class FaceSampleController extends Controller
     //   古い写真のファイルは、確定したあとで消す。新しい写真のファイルは、失敗したら消す
     //   行は1枚ずつ消す・作る（FaceIndexObserver が動いて、照合の版が上がる。まとめて delete() すると動かない）
     //   入力のチェック（モデルのバージョン・枚数）は FaceSampleStoreRequest
-    public function store(FaceSampleStoreRequest $request, Student $student): JsonResponse
+    public function store(FaceSampleStoreRequest $request, Student $student, EmbeddingShape $shape): JsonResponse
     {
         $data = $request->validated();
 
-        // すべて検証してから保存する
+        // すべて検証してから保存する（特徴量の次元数は EmbeddingShape。config/face.php の min_dimension・max_dimension）
         $prepared = [];
         foreach ($data['samples'] as $i => $sample) {
             $prepared[] = [
-                'vector' => FaceVector::normalize($sample['embedding'], "samples.$i.embedding"),
+                'vector' => FaceVector::normalize($sample['embedding'], $shape, "samples.$i.embedding"),
                 'jpeg' => $this->images->sanitizeDataUrl($sample['image'], "samples.$i.image"),
             ];
         }

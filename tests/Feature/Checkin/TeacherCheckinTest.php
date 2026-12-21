@@ -164,6 +164,24 @@ class TeacherCheckinTest extends TestCase
         $this->assertSame(1, CardRead::query()->count());
     }
 
+    // 入校証のタッチの送り直し（同じ request_id・同じ入校証・同じ受付の方法）はタッチの記録を増やさない
+    //   同じ request_id が、別の入校証や別の受付の方法（入校証のみ ↔ 入校証＋顔認証）で使われたら 409
+    public function test_card_touch_request_id_is_bound_to_the_card_and_mode(): void
+    {
+        $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => true]);
+        $other = $this->studentOf($this->subject);
+        $other->cards()->create(['idm' => 'FEDCBA9876543210', 'is_active' => true]);
+        $touch = ['idm' => '0123456789ABCDEF', 'period' => 1, 'request_id' => (string) Str::uuid(), 'card_only' => true];
+
+        $this->postJson(route('teacher.checkin.card', $this->subject), $touch)->assertOk()->assertJsonPath('result', 'recorded');
+        $this->postJson(route('teacher.checkin.card', $this->subject), $touch)->assertOk()->assertJsonPath('result', 'recorded');
+        $this->postJson(route('teacher.checkin.card', $this->subject), ['idm' => 'FEDCBA9876543210'] + $touch)->assertConflict();
+        $this->postJson(route('teacher.checkin.card', $this->subject), ['card_only' => false] + $touch)->assertConflict();
+
+        $this->assertSame(1, CardRead::query()->count());
+        $this->assertSame(1, Attendance::query()->count());
+    }
+
     /** @param  array<string, mixed>  $payload */
     private function checkin(array $payload): TestResponse
     {

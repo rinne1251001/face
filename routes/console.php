@@ -16,6 +16,7 @@ Artisan::command('inspire', function () {
 Schedule::command('records:prune')->dailyAt('03:10')->withoutOverlapping();
 
 // 顔が似ている生徒どうしの紐づけを、必要なときだけ計算し直す（照合の索引の版が変わっていて、まだ計算していないとき）
-//   受付の通信のあとでは、変わった生徒の分しか計算しない（FaceLookalikes::refreshIfStale(allowFullRebuild: false)）ので、
-//   キャッシュを消した直後などに全員分が必要になったときは、ここで計算する（cron で schedule:run を動かせる環境だけ）
+//   受付の通信のあとでは、授業の時間帯は計算せず、それ以外の時間も変わった生徒の分しか計算しない
+//   （FaceLookalikes::refreshAfterCheckin()）。授業の時間帯に写真を変えたときや、キャッシュを消した直後などに
+//   全員分が必要になったときは、ここで計算する（cron で schedule:run を動かせる環境だけ）
 Schedule::command('faces:lookalikes --if-stale')->everyTenMinutes()->withoutOverlapping();

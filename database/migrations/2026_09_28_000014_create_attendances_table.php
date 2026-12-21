@@ -47,6 +47,8 @@ return new class extends Migration
             $table->index(['subject_id', 'date', 'period']);
             // 「確認が必要な打刻」を授業・日付ごとに探す
             $table->index(['needs_review', 'subject_id', 'date'], 'attendances_needs_review_index');
+            // 受付（request_id）で記録した出席を探す（照合ログの画面で、入校証のタッチと、そのタッチで記録した出席を結びつける）
+            $table->index('request_id');
         });
 
         // 出欠の手動変更の記録（だれが・いつ・何から何に変えたか）

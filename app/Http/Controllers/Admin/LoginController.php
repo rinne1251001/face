@@ -32,13 +32,13 @@ class LoginController extends Controller
     public function login(LoginRequest $request, LoginAttempts $attempts): RedirectResponse
     {
         $credentials = $request->credentials();
-        $ip = (string) $request->ip(); // 接続元（パスワードの間違いを、ログインID＋接続元ごとにも数える）
+        $ip = (string) $request->ip(); // 接続元（パスワードの試行を、ログインID＋接続元ごとにも数える）
 
-        $attempts->ensureCanTry('admin', $credentials['login_id'], $ip);
+        // パスワードを確かめる前に、この1回を数える（数えたあとで上限を超えていたら、ここで断る。合っていたら数え直す）
+        //   先に数えるので、同時に何回送られても、上限を超えた分は確かめずに断る（LoginAttempts::attempt()）
+        $attempts->attempt('admin', $credentials['login_id'], $ip);
 
         if (! Auth::guard('admin')->attempt($credentials, $request->boolean('remember'))) {
-            $attempts->failed('admin', $credentials['login_id'], $ip);
-
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');

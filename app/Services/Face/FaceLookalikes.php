@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Face;
 
 use App\Jobs\RebuildFaceIndex;
+use App\Services\ClassHours;
+use DateTimeInterface;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -27,10 +29,14 @@ use Illuminate\Support\Facades\Log;
  *   refreshIfStale() を呼ぶのは、RebuildFaceIndex（版を上げたあと）・教室のカメラの授業の一覧の読み直し・
  *   先生の受付の画面と、php artisan faces:lookalikes（全員分。--if-stale なら必要なときだけ）
  *
- * 受付の通信のあと（教室のカメラの授業の一覧の読み直し・先生の受付の画面）からは、変わった生徒の分だけを計算する
- *   （refreshIfStale(allowFullRebuild: false)）。全員分（2,000人で約30秒）が必要なときは、そこでは計算せず、
- *   キューのジョブ（index.rebuild が queue のとき）か、faces:lookalikes --if-stale（10分ごと。routes/console.php）にまわす。
- *   全員分を計算し終えるまでは、表に残っている前回の紐づけで照合する
+ * 受付の通信のあと（教室のカメラの授業の一覧の読み直し・先生の受付の画面）からは、refreshAfterCheckin() を呼ぶ
+ *   ・授業の時間帯（ClassHours。1限の受付開始〜retention.prune.run_after）は計算しない
+ *     変わった生徒の分だけでも、全校の平均ベクトル（全員分の写真を読んで復号する）が要るので、PHP-FPM のワーカーが数秒ふさがる。
+ *     登校の時間帯の受付と重ならないように、キューのジョブ（index.rebuild が queue のとき）か、
+ *     faces:lookalikes --if-stale（10分ごと。routes/console.php）にまかせる
+ *   ・授業の時間帯の外は、変わった生徒の分だけを計算する（refreshIfStale(allowFullRebuild: false)）
+ *     全員分（2,000人で約30秒）が必要なときは、そこでは計算せず、ジョブかコマンドにまわす
+ *   計算し終えるまでは、表に残っている前回の紐づけで照合する（受付の照合そのものは、受講者の写真を直接使うので止まらない）
  *   控えと「計算済みの版」は、全校の索引と同じキャッシュに置く。Web サーバーが2台以上なら、共有のキャッシュ（redis など）にする
  *
  * 計算の重さ（PHP で内積1回 約13マイクロ秒。1024次元）
@@ -49,6 +55,7 @@ final readonly class FaceLookalikes
         // 控えは生体データ用の鍵で暗号化してから置く（FaceDataEncrypter。平文の特徴量をディスクに置かない）
         //   使うのは encryptString()・decryptString() だけなので StringEncrypter で受け取る（FaceIndex と同じ）
         private StringEncrypter $encrypter,
+        private ClassHours $classHours,   // 授業の時間帯（受付の通信のあとからは、この間は計算しない。refreshAfterCheckin()）
         private string $modelVersion,
         private float $similarity,        // これ以上似ている2人を紐づける
         private float $fullRebuildRatio = 0.3, // 変わった生徒がこの割合を超えたら、全員分を計算し直す
@@ -78,6 +85,33 @@ final readonly class FaceLookalikes
         sort($ids);
 
         return $ids;
+    }
+
+    /**
+     * 受付の通信のあと（教室のカメラの授業の一覧の読み直し・先生の受付の画面の返事のあと）から呼ぶ
+     *   授業の時間帯は計算しない（版が変わっていれば、index.rebuild が queue ならジョブを入れ、そうでなければ
+     *   faces:lookalikes --if-stale か、授業の時間帯が終わってからの呼び出しにまかせる）
+     *   授業の時間帯の外は、変わった生徒の分だけを計算する（全員分は計算しない）
+     *
+     * @param  DateTimeInterface  $now  いまの時刻（呼ぶ側の時計 CheckinTime から取ったもの）
+     * @return bool 計算し直したら true
+     */
+    public function refreshAfterCheckin(DateTimeInterface $now): bool
+    {
+        // ふだんは、数秒だけ置いておいた版で比べる（授業の一覧の読み直しのたびに DB に聞かない）
+        if ($this->builtVersion() === $this->version->current()) {
+            return false;
+        }
+
+        if ($this->classHours->contains($now)) {
+            if ($this->rebuild === 'queue') {
+                RebuildFaceIndex::dispatch(); // キューのワーカーが計算する（ShouldBeUnique なので、何回呼んでも1つだけ）
+            }
+
+            return false;
+        }
+
+        return $this->refreshIfStale(allowFullRebuild: false);
     }
 
     /**

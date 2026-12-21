@@ -42,6 +42,8 @@ return [
             'journal_mode' => null,
             'synchronous' => null,
             'transaction_mode' => 'DEFERRED',
+            // 例外のメッセージに、SQL の値（氏名・IDm など）を入れない（? のまま。ログに個人情報を残さないため）
+            'mask_bindings_in_exception_messages' => (bool) env('DB_MASK_BINDINGS', true),
         ],
 
         'mysql' => [
@@ -61,7 +63,12 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                // 行ロックを待つ秒数の上限（既定の 50 秒は、受付の端末が待つ 8 秒より長すぎる）
+                //   超えたら例外になり、App\Exceptions\ServerBusy が 503 + Retry-After にする（端末は少し待って送り直す）
+                Mysql::ATTR_INIT_COMMAND => 'SET SESSION innodb_lock_wait_timeout = '.max(1, (int) env('DB_LOCK_WAIT_TIMEOUT', 5)),
             ]) : [],
+            // 例外のメッセージに、SQL の値（氏名・IDm など）を入れない（? のまま。ログに個人情報を残さないため）
+            'mask_bindings_in_exception_messages' => (bool) env('DB_MASK_BINDINGS', true),
         ],
 
         'mariadb' => [
@@ -81,7 +88,12 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                // 行ロックを待つ秒数の上限（既定の 50 秒は、受付の端末が待つ 8 秒より長すぎる）
+                //   超えたら例外になり、App\Exceptions\ServerBusy が 503 + Retry-After にする（端末は少し待って送り直す）
+                Mysql::ATTR_INIT_COMMAND => 'SET SESSION innodb_lock_wait_timeout = '.max(1, (int) env('DB_LOCK_WAIT_TIMEOUT', 5)),
             ]) : [],
+            // 例外のメッセージに、SQL の値（氏名・IDm など）を入れない（? のまま。ログに個人情報を残さないため）
+            'mask_bindings_in_exception_messages' => (bool) env('DB_MASK_BINDINGS', true),
         ],
 
         'pgsql' => [

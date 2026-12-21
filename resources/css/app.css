@@ -1447,8 +1447,8 @@ fieldset.form-container {
 .donut-chart {
     /* 色 */
     --color-attend:   var(--color-main); /* 出席 */
-    --color-official: color-mix(var(--color-main), var(--color-sub) 50%); /* 公欠 */
-    --color-late:     color-mix(var(--color-accent), var(--color-sub) 50%); /* 遅刻 */
+    --color-official: color-mix(var(--color-main), var(--color-sub) 30%); /* 公欠 */
+    --color-late:     color-mix(var(--color-accent), var(--color-sub) 30%); /* 遅刻 */
     --color-absent:   var(--color-accent); /* 欠席 */
 
     /* サイズ */
@@ -1521,7 +1521,7 @@ fieldset.form-container {
 ========================= */
 .tabs {
     width: 100%;
-    margin: 0 auto;
+    margin-inline: auto;
 }
 .tab-scroll {
     overflow-x: auto;

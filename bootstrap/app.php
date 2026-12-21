@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\ServerBusy;
 use App\Http\Controllers\Security\CspReportController;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TriggerRecordPruning;
@@ -68,5 +69,14 @@ return Application::configure(basePath: dirname(__DIR__))
             return redirect($e->redirectTo ?? url()->previous())
                 ->withInput(OldInput::from($request, $e->validator))
                 ->withErrors($e->errors(), is_string($errorBag) ? $errorBag : $e->errorBag);
+        });
+
+        // 混み合って処理できなかったエラー（デッドロック・ロック待ちの時間切れ・実行時間の上限）は、500 ではなく 503 + Retry-After
+        //   受付の端末は 503 を Retry-After のあとで送り直す（受付の書き込みは request_id で冪等）。くわしくは ServerBusy
+        //   返事だけを変える（もとの例外は、ふだんどおりログに残る）。503 の画面は resources/views/errors/503.blade.php
+        $exceptions->render(function (Throwable $e, Request $request) use ($exceptions) {
+            $busy = app(ServerBusy::class)->from($e);
+
+            return $busy === null ? null : $exceptions->handler->render($request, $busy);
         });
     })->create();

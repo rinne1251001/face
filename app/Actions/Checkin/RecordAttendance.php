@@ -27,6 +27,9 @@ use App\Services\Checkin\OccurredAt;
 //   記録を消した、というときに、端末の送り直しで記録が戻らないようにする（返事は revised）
 //   「先生が変えたか」を読んでから記録を作るまでの間に、先生の変更が確定することもあるので、
 //   記録を新しく作ったときは、作ったあとでもう一度確かめ、変えられていたら作った記録を取り消す
+//   取り消すのは「この受付が作ったまま」の行だけ。作った直後に先生が表から変えた行（ApplyManualChanges は
+//   method を manual に、teacher_id を先生にする。request_id はそのまま残る）は、先生が決めた出欠なので消さない
+//   先生の変更は、その受付の生徒の分だけを見る（request_id は端末が作る値なので、ほかの生徒の変更と混ぜない）
 final class RecordAttendance
 {
     /**
@@ -47,8 +50,8 @@ final class RecordAttendance
         $date = $occurred->at->toDateString();
         $device = self::deviceAttributes($source);
 
-        // この受付（request_id）の記録を、先生が手動で変えた・消した授業
-        $revisedKeys = $this->revisedKeys($requestId, $date);
+        // この受付（request_id）の、この生徒の記録を、先生が手動で変えた・消した授業
+        $revisedKeys = $this->revisedKeys($requestId, $student->id, $date);
 
         /** @var list<array{key: string, kind: 'recorded'|'created'|'existing'|'revised', slot: LessonSlot, attendance: Attendance|null}> $rows 授業の順 */
         $rows = [];
@@ -89,15 +92,24 @@ final class RecordAttendance
             $rows[] = ['key' => $key, 'kind' => $kind, 'slot' => $slot, 'attendance' => $attendance];
         }
 
-        // 新しく作った記録があれば、先生の変更をもう一度確かめる（読んでから作るまでの間に、先生が消していたら取り消す）
-        //   取り消すのは、この受付が作った行だけ（request_id が同じ行。そのあと先生が手動で作り直した行は消さない）
+        // 新しく作った記録があれば、先生の変更をもう一度確かめる（読んでから作るまでの間に、先生が変えた・消していたら取り消す）
+        //   取り消すのは、この受付が作ったままの行だけ
+        //     ・request_id が同じ（そのあと先生が消して、手動で作り直した行は request_id が null なので消さない）
+        //     ・記録の方法がこの受付のまま、teacher_id が null（作った直後に先生が表から変えた行は消さない）
+        //   どちらの場合も、返事は revised（先生が変更済み）。先生が変えた行はそのまま残る
         if (in_array('created', array_column($rows, 'kind'), true)) {
-            $revisedKeys = $this->revisedKeys($requestId, $date);
+            $revisedKeys = $this->revisedKeys($requestId, $student->id, $date);
             foreach ($rows as $i => $row) {
-                if ($row['kind'] === 'created' && $row['attendance'] !== null && isset($revisedKeys[$row['key']])) {
-                    Attendance::query()->whereKey($row['attendance']->id)->where('request_id', $requestId)->delete();
-                    $rows[$i] = ['kind' => 'revised', 'attendance' => null] + $row;
+                if ($row['kind'] !== 'created' || $row['attendance'] === null || ! isset($revisedKeys[$row['key']])) {
+                    continue;
                 }
+                Attendance::query()
+                    ->whereKey($row['attendance']->id)
+                    ->where('request_id', $requestId)
+                    ->where('method', $method)
+                    ->whereNull('teacher_id')
+                    ->delete();
+                $rows[$i] = ['kind' => 'revised', 'attendance' => null] + $row;
             }
         }
 
@@ -118,15 +130,17 @@ final class RecordAttendance
     }
 
     /**
-     * この受付（request_id）の記録を、先生が手動で変えた・消した授業（「授業ID-時限」 => true）
+     * この受付（request_id）の、この生徒の記録を、先生が手動で変えた・消した授業（「授業ID-時限」 => true）
+     *   索引は attendance_changes の request_id（生徒・日付は、見つかった行の中で絞る）
      *
      * @return array<string, true>
      */
-    private function revisedKeys(string $requestId, string $date): array
+    private function revisedKeys(string $requestId, int $studentId, string $date): array
     {
         /** @var array<string, true> */
         return AttendanceChange::query()
             ->where('request_id', $requestId)
+            ->where('student_id', $studentId)
             ->where('date', $date)
             ->where('action', AttendanceChange::ACTION_CHANGE)
             ->get(['subject_id', 'period'])

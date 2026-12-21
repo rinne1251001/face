@@ -12,6 +12,7 @@ use App\Models\FaceSample;
 use App\Models\MatchLog;
 use App\Services\Auth\LoginAttempts;
 use App\Services\CameraUnlock;
+use App\Services\ClassHours;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinTime;
@@ -66,6 +67,10 @@ class AppServiceProvider extends ServiceProvider
         // 時限の時刻と受付の開始（config/school.php の periods・checkin.opens_before）。CheckinWindow::for() が使う
         $this->app->bind(SchoolPeriods::class, fn (): SchoolPeriods => SchoolPeriods::fromConfig());
 
+        // 授業の時間帯（1限の受付開始〜retention.prune.run_after）。受付と重なる時間帯に、重い処理を動かさないために使う
+        //   （保持期間を過ぎた記録の削除・照合の索引とそっくりさんの紐づけの作り直し）
+        $this->app->bind(ClassHours::class, fn (Application $app): ClassHours => ClassHours::fromConfig($app->make(SchoolPeriods::class)));
+
         // 受け付ける特徴量の次元数（config/face.php の min_dimension・max_dimension）。FaceVector::normalize() が使う
         $this->app->bind(EmbeddingShape::class, fn (): EmbeddingShape => EmbeddingShape::fromConfig());
 
@@ -114,6 +119,8 @@ class AppServiceProvider extends ServiceProvider
         // 照合の索引の版：照合のたびに DB に聞かないように、数秒だけ APCu とプロセスのメモリに置く（config/face.php の index）
         $this->app->bind(FaceIndexVersion::class, fn (Application $app): FaceIndexVersion => new FaceIndexVersion(
             $app->make(FaceMemory::class),
+            $app->make(ClassHours::class), // 授業の時間帯は、返事のあとでも作り直さない（after_response のとき）
+            $app->make(ClockInterface::class),
             max(0, config()->integer('face.index.version_cache_seconds', 5)),
             config()->string('face.index.rebuild', 'after_response'),
         ));
@@ -125,6 +132,7 @@ class AppServiceProvider extends ServiceProvider
             $app->make(FaceIndexVersion::class),
             Cache::store('file'),
             $app->make(FaceDataEncrypter::class),
+            $app->make(ClassHours::class), // 受付の通信のあとからは、授業の時間帯は計算しない（refreshAfterCheckin()）
             config()->string('face.model_version'),
             min(config()->float('face.lookalike.similarity', 0.68), config()->float('face.threshold')),
             config()->float('face.lookalike.full_rebuild_ratio', 0.3),
@@ -142,6 +150,7 @@ class AppServiceProvider extends ServiceProvider
             config()->integer('face.replay.max_compare', 20),
             config()->string('face.model_version'),
             $app->make(FaceDataEncrypter::class)->hmac('checkin-embedding-fingerprint'),
+            $app->make(ClockInterface::class), // いまの時刻（比べる過去の送信の範囲。受付の CheckinTime と同じ時計）
         ));
 
         // 顔写真のファイル（config/face.php の images）。中身の暗号化とフォルダ名の鍵は、生体データ用の鍵
@@ -235,7 +244,7 @@ class AppServiceProvider extends ServiceProvider
                 config()->string('school.retention.prune.run_after', '16:40'),
                 $lottery,
                 $budgets,
-                $app->make(SchoolPeriods::class), // 授業の時間帯（1限の受付開始〜run_after）は消さない
+                $app->make(ClassHours::class), // 授業の時間帯（1限の受付開始〜run_after）は消さない
                 $app->make(ClockInterface::class), // いまの時刻（受付の CheckinTime と同じ時計）
             );
         });

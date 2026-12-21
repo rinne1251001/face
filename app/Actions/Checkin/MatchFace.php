@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Checkin;
 
+use App\Exceptions\RequestIdConflict;
 use App\Models\MatchLog;
 use App\Models\Student;
 use App\Services\Checkin\ChallengeIssuer;
@@ -14,12 +15,11 @@ use App\Services\Face\FaceIndex;
 use App\Services\Face\LivenessCheck;
 use App\Services\Face\ReplayGuard;
 use Carbon\CarbonImmutable;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * 顔認証の受付で、先生の画面と教室のカメラに共通の部分。
  *   0. 同じ request_id の照合ログがあれば、照合し直さずにその結果を使う（再送）。
- *      ただし、次のどれかに当てはまれば 409（ConflictHttpException。端末は「記録されなかった受付」に残す）
+ *      ただし、次のどれかに当てはまれば 409（RequestIdConflict。端末は「記録されなかった受付」に残す）
  *        ・別の端末（カメラ・先生）や、別の入校証の受付で使われた request_id
  *        ・最初の送信と、特徴量（fingerprint）か使い捨ての値（challenge_nonce）が違う
  *        ・最初の送信と日付が違う・最初の送信から max_delayed_seconds より後に届いた
@@ -43,6 +43,19 @@ final readonly class MatchFace
         private CheckinTime $time,
         private CheckinAudit $audit,
     ) {}
+
+    /**
+     * 同じ request_id の送信が、すでにこの端末から届いていたか（照合ログがある）
+     *   返事だけが回線で失われて、端末が送り直した受付。最初の送信は受け付けてよいと確かめたあとで照合しているので、
+     *   そのあとで一時停止・受付の方法の切り替えがあっても、断らずに handle() の手順 0（再送）に進めてよい
+     *   （Camera\MatchController::store()。中身が最初の送信と同じかは、手順 0 の fromExistingLog() が確かめる）
+     *
+     * @param  array{teacher_id: int}|array{camera_id: int}  $source
+     */
+    public function wasReceived(string $requestId, array $source): bool
+    {
+        return MatchLog::query()->where('request_id', $requestId)->first()?->isFrom($source) ?? false;
+    }
 
     /**
      * #[\NoDiscard] … 戻り値（照合の結果）を使わずに呼ぶと、PHP 8.5 が警告を出す（一致したかを見落とさないように）
@@ -152,12 +165,9 @@ final readonly class MatchFace
      */
     private function fromExistingLog(MatchLog $log, ?Student $cardOwner, array $source, SubmissionBinding $submission): FaceMatchOutcome
     {
-        $sameSource = isset($source['camera_id'])
-            ? $log->camera_id === $source['camera_id'] && $log->teacher_id === null
-            : $log->teacher_id === $source['teacher_id'] && $log->camera_id === null;
         $sameOwner = $cardOwner === null || $log->student_id === $cardOwner->id;
-        if (! $sameSource || ! $sameOwner || ! $this->isResendOf($log, $submission)) {
-            throw new ConflictHttpException('この受付のキー（request_id）は、別の受付で使われています。ページを再読み込みしてください。');
+        if (! $log->isFrom($source) || ! $sameOwner || ! $this->isResendOf($log, $submission)) {
+            throw new RequestIdConflict;
         }
 
         return $this->outcomeOf($log, $cardOwner);

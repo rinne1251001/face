@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Models\Concerns\ReadsClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
@@ -26,6 +27,7 @@ use Illuminate\Database\Eloquent\Model;
 class CheckinChallenge extends Model
 {
     use MassPrunable;
+    use ReadsClock; // clockNow()（prunable() の「いま」。受付と同じ時計）
 
     public $timestamps = false;
 
@@ -47,6 +49,6 @@ class CheckinChallenge extends Model
     /** @return Builder<static> */
     public function prunable(): Builder
     {
-        return static::query()->where('expires_at', '<', now()->subDays(config()->integer('school.checkin.challenge.retention_days', 7)));
+        return static::query()->where('expires_at', '<', self::clockNow()->subDays(config()->integer('school.checkin.challenge.retention_days', 7)));
     }
 }

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Faces\FaceMatchRequest;
 use App\Models\MatchLog;
 use App\Models\Student;
+use App\Services\Face\EmbeddingShape;
 use App\Services\Face\FaceIndex;
 use App\Services\Face\FaceVector;
 use Illuminate\Http\JsonResponse;
@@ -29,9 +30,9 @@ class FaceMatchController extends Controller
     }
 
     // 入力のチェック（モデルのバージョン・特徴量・なりすまし対策の値）は FaceMatchRequest
-    public function match(FaceMatchRequest $request, FaceIndex $faceIndex): JsonResponse
+    public function match(FaceMatchRequest $request, FaceIndex $faceIndex, EmbeddingShape $shape): JsonResponse
     {
-        $query = FaceVector::normalize($request->input('embedding'));
+        $query = FaceVector::normalize($request->input('embedding'), $shape);
         $result = $faceIndex->identify($query);
 
         // 照合の記録（しきい値の調整に使う）。管理者のテストなので teacher_id・camera_id は入れない

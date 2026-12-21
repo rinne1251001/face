@@ -29,7 +29,7 @@
                 <p class="muted">担任ではないため、出席率は、あなたが担当している授業の分だけで数えています。</p>
             @endif
 
-            <div class="tabs">
+            <div class="tabs mt-8">
                 <div class="tab-scroll">
                     <div class="tab-list">
                         <label class="tab-label"><input type="radio" name="tab" checked>カレンダー</label>

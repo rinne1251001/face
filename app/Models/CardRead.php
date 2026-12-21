@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Models\Concerns\ReadsClock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
@@ -18,14 +19,28 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $request_id 端末が送る冪等キー（同じタッチの再送で行を増やさない。管理者のタッチは null）
  * @property int|null $camera_id 教室のカメラでタッチした（先生の受付の画面・管理者のタッチなら null）
  * @property int|null $recorded_by_teacher_id 先生の受付の画面でタッチした（カメラ・管理者のタッチなら null）
+ * @property bool $card_only 入校証のみの受付でのタッチ（このタッチで出席を記録する。入校証＋顔認証・管理者のタッチなら false）
  */
 class CardRead extends Model
 {
     use MassPrunable;
+    use ReadsClock; // clockNow()（prunable() の「いま」。受付と同じ時計）
 
     public const UPDATED_AT = null; // タッチした時刻（created_at）だけ使う
 
-    protected $fillable = ['student_card_id', 'student_id', 'request_id', 'camera_id', 'recorded_by_teacher_id'];
+    protected $fillable = ['student_card_id', 'student_id', 'request_id', 'camera_id', 'recorded_by_teacher_id', 'card_only'];
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return [
+            'student_card_id' => 'integer',
+            'student_id' => 'integer',
+            'camera_id' => 'integer',
+            'recorded_by_teacher_id' => 'integer',
+            'card_only' => 'boolean',
+        ];
+    }
 
     // タッチしたカード
     /** @return BelongsTo<StudentCard, $this> */
@@ -66,12 +81,15 @@ class CardRead extends Model
     }
 
     /**
-     * 受付の画面のタッチを記録する（同じ request_id の再送なら、先に記録した行を返す）
+     * 受付の画面のタッチを記録する（同じ request_id の行がすでにあれば、新しく作らずにその行を返す）
      *   request_id は受付の画面から必ず送られてくる（ReadsCheckinMeta・Camera\MatchController::card() で必須にしている）
+     *   先にあった行が、このタッチの送り直しか（同じ入校証・同じ端末・同じ受付の方法か）は、呼ぶ側が isSameTouch() で確かめる
+     *   （ResolveCardTouch。違えば 409）
      *
      * @param  array{camera_id: int}|array{teacher_id: int}  $source  タッチした端末（教室のカメラ、または先生の受付の画面）
+     * @param  bool  $cardOnly  入校証のみの受付か（このタッチで出席を記録する）
      */
-    public static function recordTouch(StudentCard $card, int $studentId, string $requestId, array $source): self
+    public static function recordTouch(StudentCard $card, int $studentId, string $requestId, array $source, bool $cardOnly): self
     {
         return self::query()->createOrFirst(
             ['request_id' => $requestId],
@@ -80,14 +98,37 @@ class CardRead extends Model
                 'student_id' => $studentId,
                 'camera_id' => $source['camera_id'] ?? null,
                 'recorded_by_teacher_id' => $source['teacher_id'] ?? null,
+                'card_only' => $cardOnly,
             ],
         );
+    }
+
+    /**
+     * この端末でのタッチか（教室のカメラ、または先生の受付の画面）
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $source
+     */
+    public function isFrom(array $source): bool
+    {
+        return isset($source['camera_id'])
+            ? $this->camera_id === $source['camera_id'] && $this->recorded_by_teacher_id === null
+            : $this->recorded_by_teacher_id === $source['teacher_id'] && $this->camera_id === null;
+    }
+
+    /**
+     * 同じタッチ（同じ入校証・同じ端末・同じ受付の方法）か。同じ request_id の送り直しなら、すべて同じになる
+     *
+     * @param  array{camera_id: int}|array{teacher_id: int}  $source
+     */
+    public function isSameTouch(int $cardId, array $source, bool $cardOnly): bool
+    {
+        return $this->student_card_id === $cardId && $this->isFrom($source) && $this->card_only === $cardOnly;
     }
 
     // 消してよいタッチの記録：retention.card_reads_days より古いもの
     /** @return Builder<static> */
     public function prunable(): Builder
     {
-        return static::query()->where('created_at', '<', now()->subDays(config()->integer('school.retention.card_reads_days', 90)));
+        return static::query()->where('created_at', '<', self::clockNow()->subDays(config()->integer('school.retention.card_reads_days', 90)));
     }
 }

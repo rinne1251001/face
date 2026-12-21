@@ -44,6 +44,13 @@ return [
         //   face-checkin.js の INLINE_WINDOW（受付の場で送り直している時間。20秒）より長くする
         'queued_after_seconds' => 30,
 
+        // 受付の1回のリクエストで、PHP が計算してよい秒数（App\Http\Middleware\LimitCheckinTime。受付の POST だけ）
+        //   端末は 8 秒で待つのをやめて送り直す（face-checkin.js の REQUEST_TIMEOUT）。それより長くサーバーが計算し続けると、
+        //   送り直しが積み重なって、PHP-FPM のワーカーを使い切る。超えたら 503 + Retry-After（App\Exceptions\ServerBusy）
+        //   PHP のこの上限は、PHP 自身の計算の時間（顔の照合など）だけを数える。データベースの待ちは DB_LOCK_WAIT_TIMEOUT
+        //   （config/database.php）で切る。待ち時間も含めた上限は、PHP-FPM の request_terminate_timeout（サーバーの設定）で決める
+        'time_limit_seconds' => (int) env('CHECKIN_TIME_LIMIT', 10),
+
         // 受付ごとにサーバーが発行する使い捨ての値（App\Services\Checkin\ChallengeIssuer）
         //   端末は回線が切れても顔認証を続けられるよう、pool_size 個までためておき、顔認証1回につき1つ使う
         //   ttl_seconds … 発行してから、この秒数のうちに撮った顔だけ受け付ける（回線が切れていても、この時間は受付を続けられる）
@@ -128,25 +135,28 @@ return [
     ],
 
     // 回数制限：1分あたりの回数（App\Providers\AppServiceProvider の RateLimiter::for() で使う）
+    //   既定は本番の値。大人数で一度に試すとき（同じ教師のログインID・同じ接続元で何十人も受け付ける、など）だけ、
+    //   .env の RATE_LIMIT_* で上げる（.env.example にレビューのときの値の例がある）。上げたままにしない
     //   *_queued … 端末にためておいた受付の送り直し。受付の場の送信とは別に数える
     //              （回線が戻った直後に、たまった分の送り直しで、受付の場の回数を使い切らないように）
     //              かざした・写した時刻（captured_at）から checkin.queued_after_seconds 秒より遅れて届き、
     //              その時刻で出席・遅刻を判定する送信だけを、送り直しとして数える（App\Services\Checkin\QueuedCheckin）
     //   *_total  … 受付の場の送信と送り直しの合計。captured_at も端末の申告なので、遅れたふりをしても、これより多くは送れない
     //              受付の場の枠 ＋ 送り直しの枠の半分（2つの枠を両方使い切るほどの送信は、ふだんの受付では起きない）
+    //   回数は cache.limiter の場所で数える（config/cache.php。file では同時に届いた分を数え漏らす）
     'rate_limits' => [
-        'login' => 200,                 // 元は5・人数×2 ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
-        'password' => 5,                // パスワード変更：教師ごと
-        'checkin' => 1500,              // 元は120・人数×15 先生の受付：教師ごと
-        'checkin_queued' => 1500,       // 元は120・人数×15 先生の受付の、端末にためておいた分の送り直し：教師ごと
-        'checkin_total' => 2250,        // 元は180 先生の受付の、受付の場と送り直しの合計：教師ごと
-        'camera_checkin' => 1500,       // 元は120・人数×15 教室のカメラの受付：カメラごと
-        'camera_checkin_queued' => 1500, // 元は120・人数×15 教室のカメラの受付の、端末にためておいた分の送り直し：カメラごと
-        'camera_checkin_total' => 2250, // 元は180 教室のカメラの受付の、受付の場と送り直しの合計：カメラごと
-        'camera_lessons' => 300,        // 元は60・人数×3 教室のカメラの「いまの授業」の読み直し：カメラごと（ふだんは1分に1回ほど）
-        'face_match' => 600,            // 元は60・人数×6 照合テスト：管理者ごと
-        'card_match' => 1000,           // 元は120・人数×10 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
-        'csp_report' => 30,             // CSP の違反の知らせ（POST /csp-report。だれでも送れる）：接続元ごと
+        'login' => (int) env('RATE_LIMIT_LOGIN', 5),                                  // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
+        'password' => (int) env('RATE_LIMIT_PASSWORD', 5),                            // パスワード変更：教師ごと
+        'checkin' => (int) env('RATE_LIMIT_CHECKIN', 120),                            // 先生の受付：教師ごと
+        'checkin_queued' => (int) env('RATE_LIMIT_CHECKIN_QUEUED', 120),              // 先生の受付の、端末にためておいた分の送り直し：教師ごと
+        'checkin_total' => (int) env('RATE_LIMIT_CHECKIN_TOTAL', 180),                // 先生の受付の、受付の場と送り直しの合計：教師ごと
+        'camera_checkin' => (int) env('RATE_LIMIT_CAMERA_CHECKIN', 120),              // 教室のカメラの受付：カメラごと
+        'camera_checkin_queued' => (int) env('RATE_LIMIT_CAMERA_CHECKIN_QUEUED', 120), // 教室のカメラの受付の、端末にためておいた分の送り直し：カメラごと
+        'camera_checkin_total' => (int) env('RATE_LIMIT_CAMERA_CHECKIN_TOTAL', 180),  // 教室のカメラの受付の、受付の場と送り直しの合計：カメラごと
+        'camera_lessons' => (int) env('RATE_LIMIT_CAMERA_LESSONS', 60),               // 教室のカメラの「いまの授業」の読み直し：カメラごと（ふだんは1分に1回ほど）
+        'face_match' => (int) env('RATE_LIMIT_FACE_MATCH', 60),                       // 照合テスト：管理者ごと
+        'card_match' => (int) env('RATE_LIMIT_CARD_MATCH', 120),                      // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
+        'csp_report' => (int) env('RATE_LIMIT_CSP_REPORT', 30),                       // CSP の違反の知らせ（POST /csp-report。だれでも送れる）：接続元ごと
     ],
 
     // パスワードの間違い（App\Services\Auth\LoginAttempts）。どちらかを超えたら、decay_seconds 秒たつまで受け付けない

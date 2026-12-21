@@ -13,6 +13,7 @@ use App\Models\StudentLeave;
 use App\Models\Subject;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -59,6 +60,9 @@ class AttendanceStats
 
     public const CELL_OFF = 'off';
 
+    // クラスのこれまでの出席（classLessonCells()）で、記録があるセルの強さ（cellRank()。いちばん強い）
+    private const RANK_RECORDED = 3;
+
     /** @var array<int, array{records: Collection<int, AttendanceRecord>, lessons: int}> 授業ID => その授業の集計（同じ画面の中で何度も計算しないように覚えておく） */
     private array $cache = [];
 
@@ -94,15 +98,9 @@ class AttendanceStats
     /** @return Collection<int, AttendanceRecord> */
     public function forClass(SchoolClass $class): Collection
     {
-        $studentIds = $class->enrollments()->pluck('student_id')->map(static fn (mixed $id): int => (int) $id)->all();
+        $studentIds = $this->classStudentIds($class);
 
-        // このクラスの生徒が受けている、その年度の授業
-        $subjects = Subject::query()
-            ->where('academic_year_id', $class->academic_year_id)
-            ->whereHas('students', fn ($q) => $q->whereIn('students.id', $studentIds))
-            ->get();
-
-        return $this->forSubjects($subjects)->whereIn('student_id', $studentIds)->values();
+        return $this->forSubjects($this->classSubjects($class, $studentIds))->whereIn('student_id', $studentIds)->values();
     }
 
     // ある生徒の出欠（その年度の、受けているすべての授業）
@@ -345,6 +343,142 @@ class AttendanceStats
         return ['days' => $result, 'cells' => $cells];
     }
 
+    // ---------- クラスのこれまでの出席（分析のクラスの詳細の表） ----------
+
+    /**
+     * あるクラスの、これまでに授業があった日（新しい日から順。'Y-m-d'）
+     *   このクラスの生徒が受けている、その年度の授業（forClass() と同じ授業）について
+     *     ・時間割どおりに、このクラスが受ける時限がある日（祝日・休校・振替・変則授業・クラスの授業変更を反映）
+     *     ・このクラスの生徒に、出欠の記録がある日（手動で記録しただけの日も）
+     *   クラスの年度の初めから今日まで（今日の分も含む。年度が終わっていれば、年度の終わりまで）
+     *   $from・$to を渡すと、その期間の分だけ（例：表示している週。年度の初め〜今日の外の日は入らない）
+     *
+     * @return list<string>
+     */
+    public function classLessonDays(SchoolClass $class, ?CarbonInterface $from = null, ?CarbonInterface $to = null): array
+    {
+        $range = $this->yearRange($class->academicYear);
+        if ($range === null) {
+            return [];
+        }
+        [$yearFrom, $yearTo] = $range;
+        $from = $from === null ? $yearFrom : $yearFrom->max(CarbonImmutable::instance($from)->startOfDay());
+        $to = $to === null ? $yearTo : $yearTo->min(CarbonImmutable::instance($to)->startOfDay());
+        if ($to->lt($from)) {
+            return [];
+        }
+        $studentIds = $this->classStudentIds($class);
+        $subjects = $this->classSubjects($class, $studentIds);
+        if ($subjects->isEmpty()) {
+            return [];
+        }
+
+        $days = [];
+        foreach ($subjects as $subject) {
+            $this->useStudentClasses($subject);
+            for ($date = $to; $date->gte($from); $date = $date->subDay()) {
+                if ($this->classPeriodsOn($subject, $class->id, $date) !== []) {
+                    $days[$date->toDateString()] = true;
+                }
+            }
+        }
+
+        // このクラスの生徒に、出欠の記録がある日（索引 student_id, subject_id, date, period の先頭で探す）
+        Attendance::query()
+            ->whereIn('student_id', $studentIds)
+            ->whereIn('subject_id', $subjects->modelKeys())
+            ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
+            ->distinct()
+            ->pluck('date')
+            ->each(static function (mixed $date) use (&$days): void {
+                $days[substr($date instanceof CarbonInterface ? $date->toDateString() : (is_scalar($date) ? (string) $date : ''), 0, 10)] = true;
+            });
+
+        $days = array_map('strval', array_keys($days));
+        rsort($days);
+
+        return $days;
+    }
+
+    /**
+     * クラスの「これまでの出席」の表：決めた日の、コマ（時限）ごとの生徒の出欠
+     *   授業ごとの出欠（lessonCells()。授業の詳細の表・出席率と同じ決め方）を、このクラスの生徒の分だけ1つの表にまとめる
+     *   コマ … このクラスが受ける時限（classPeriodsOn()）と、このクラスの生徒に記録がある時限
+     *   同じコマに2つ以上の授業がある（選択授業など）ときは、生徒ごとに、その生徒が受ける授業の出欠を使う
+     *     （2つ以上の授業に出欠があれば、記録がある > 欠席（記録なし）> 未記録 > 受けない の順に強いほう。cellRank()）
+     *   どの授業も受けない生徒のセルは CELL_OFF
+     *   見出しに出すため、コマごとに、そのコマにあった授業の名前も返す
+     *
+     * @param  list<string>  $days  classLessonDays() の一部（'Y-m-d'。返す days も、この順に並ぶ）
+     * @return array{days: list<array{date: CarbonImmutable, periods: list<int>, subjects: array<int, list<string>>}>, cells: array<int, array<string, string>>}
+     *                                   subjects … 時限 => その時限の授業の名前 ／ cells … 生徒ID => 「日付|時限」 => 出欠
+     */
+    public function classLessonCells(SchoolClass $class, array $days): array
+    {
+        if ($days === [] || $this->yearRange($class->academicYear) === null) {
+            return ['days' => [], 'cells' => []];
+        }
+        $studentIds = $this->classStudentIds($class);
+        $cells = array_fill_keys($studentIds, []);
+        /** @var array<string, list<string>> $names 「日付|時限」 => そのコマの授業の名前 */
+        $names = [];
+
+        foreach ($this->classSubjects($class, $studentIds) as $subject) {
+            $lessons = $this->lessonCells($subject, $days);
+            foreach ($lessons['days'] as $day) {
+                $classPeriods = $this->classPeriodsOn($subject, $class->id, $day['date']);
+                foreach ($day['periods'] as $period) {
+                    $key = $day['date']->toDateString().'|'.$period;
+                    // このクラスの生徒の分（この授業の受講生だけ。受講生でない生徒のセルは、ほかの授業か CELL_OFF）
+                    $own = [];
+                    foreach ($studentIds as $studentId) {
+                        if (isset($lessons['cells'][$studentId][$key])) {
+                            $own[$studentId] = $lessons['cells'][$studentId][$key];
+                        }
+                    }
+                    // このクラスの授業ではないコマ（ほかのクラスだけの時限）は出さない。ただし、このクラスの生徒に記録があれば出す
+                    $hasRecord = array_filter($own, static fn (string $cell): bool => self::cellRank($cell) === self::RANK_RECORDED) !== [];
+                    if (! in_array($period, $classPeriods, true) && ! $hasRecord) {
+                        continue;
+                    }
+
+                    $names[$key][] = $subject->name;
+                    foreach ($own as $studentId => $cell) {
+                        $current = $cells[$studentId][$key] ?? null;
+                        if ($current === null || self::cellRank($cell) > self::cellRank($current)) {
+                            $cells[$studentId][$key] = $cell;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 日ごとに、コマのある時限をまとめる（コマがない日は出さない）。どの授業も受けない生徒のセルは CELL_OFF
+        $result = [];
+        foreach ($days as $day) {
+            $periods = [];
+            $subjects = [];
+            foreach ($names as $key => $subjectNames) {
+                if (str_starts_with($key, "{$day}|")) {
+                    $period = (int) substr($key, 11);
+                    $periods[] = $period;
+                    $subjects[$period] = $subjectNames;
+                    foreach ($studentIds as $studentId) {
+                        $cells[$studentId][$key] ??= self::CELL_OFF;
+                    }
+                }
+            }
+            if ($periods === []) {
+                continue;
+            }
+            sort($periods);
+            ksort($subjects);
+            $result[] = ['date' => CarbonImmutable::parse($day), 'periods' => $periods, 'subjects' => $subjects];
+        }
+
+        return ['days' => $result, 'cells' => $cells];
+    }
+
     /**
      * これまでの出席を調べる期間（授業の年度の初め 〜 今日。まだ始まっていない年度なら null）
      *   1年分の休校・振替・授業変更もまとめて読んでおく（日ごとに SQL を出さないため）
@@ -353,7 +487,23 @@ class AttendanceStats
      */
     private function historyRange(Subject $subject): ?array
     {
-        $year = $subject->academicYear;
+        $range = $this->yearRange($subject->academicYear);
+        if ($range === null) {
+            return null;
+        }
+        $subject->loadMissing('schedules');
+
+        return $range;
+    }
+
+    /**
+     * 年度の初め 〜 今日（年度が終わっていれば、年度の終わり）。まだ始まっていない年度・年度がなければ null
+     *   1年分の休校・振替・授業変更もまとめて読んでおく（日ごとに SQL を出さないため。同じ期間なら2回目からは読まない）
+     *
+     * @return array{0: CarbonImmutable, 1: CarbonImmutable}|null
+     */
+    private function yearRange(?AcademicYear $year): ?array
+    {
         if ($year === null) {
             return null;
         }
@@ -363,9 +513,63 @@ class AttendanceStats
             return null;
         }
         $this->calendar->preload($from, $to);
-        $subject->loadMissing('schedules');
 
         return [$from, $to];
+    }
+
+    /** @return list<int> このクラスに在籍している生徒の ID */
+    private function classStudentIds(SchoolClass $class): array
+    {
+        return array_values($class->enrollments()->pluck('student_id')->map(static fn (mixed $id): int => (int) $id)->all());
+    }
+
+    /**
+     * このクラスの生徒が受けている、その年度の授業（名前の順）
+     *   年度と時間割も読んでおく（授業ごとに SQL を出さないため）
+     *
+     * @param  list<int>  $studentIds  classStudentIds()
+     * @return EloquentCollection<int, Subject>
+     */
+    private function classSubjects(SchoolClass $class, array $studentIds): EloquentCollection
+    {
+        return Subject::query()
+            ->where('academic_year_id', $class->academic_year_id)
+            ->whereHas('students', static fn ($q) => $q->whereIn('students.id', $studentIds))
+            ->with(['academicYear', 'schedules'])
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
+    }
+
+    // 受講生のクラスを、授業に覚えさせる（Subject::periodsOn()・classIdsOn() が、受講生と在籍を読み込まないように）
+    private function useStudentClasses(Subject $subject): void
+    {
+        $subject->useClassIds(array_values(array_filter($this->studentClasses($subject), static fn (?int $id): bool => $id !== null)));
+    }
+
+    /**
+     * ある日に、このクラスが受けるこの授業の時限（Subject::periodsOn() のうち、このクラスの授業変更でやめた時限は除く）
+     *   受けるかの判定は、出席一覧の表・受付と同じ LessonRoster::classTakes()
+     *
+     * @return list<int>
+     */
+    private function classPeriodsOn(Subject $subject, int $classId, CarbonInterface $date): array
+    {
+        return array_values(array_filter(
+            $subject->periodsOn($date),
+            static fn (int $period): bool => LessonRoster::classTakes($classId, $subject->classIdsOn($date, $period)),
+        ));
+    }
+
+    // 1つのコマに2つ以上の授業の出欠があるときの強さ（大きいほうを使う。classLessonCells()）
+    private static function cellRank(string $cell): int
+    {
+        return match ($cell) {
+            self::CELL_OFF => 0,
+            AttendanceStatus::UNRECORDED => 1,
+            self::CELL_MISSING => 2,
+            default => self::RANK_RECORDED, // 記録がある（present・late・excused・absent）
+        };
     }
 
     /** @return list<string> 出欠の記録がある日（'Y-m-d'） */
@@ -542,6 +746,38 @@ class AttendanceStats
     public static function previousMonth(string $month): string
     {
         return Carbon::createFromFormat('!Y-m', $month)->subMonth()->format('Y-m');
+    }
+
+    /**
+     * 出欠の内訳の推移（月の順）：出席率・公欠率・遅刻率・欠席率の折れ線グラフ4本分（クラスの分析の「推移」）
+     *   出席率 …（出席 ＋ 遅刻）÷（コマ数 − 公欠）（rate()・monthlyPoints() と同じ）
+     *   遅刻率 … 遅刻 ÷（コマ数 − 公欠）（出席率の分母と同じ。出席率の内数）
+     *   欠席率 … 100 − 出席率（欠席 ÷（コマ数 − 公欠）。四捨五入しても、出席率と足して 100% になるように）
+     *   公欠率 … 公欠 ÷ コマ数（公欠は出席率の分母から外すので、すべてのコマのうちの割合）
+     *   記録がない月は、どれも rate が null（点を打たない）。公欠だけの月は、出席率・遅刻率・欠席率が null
+     *
+     * @param  Collection<int, AttendanceRecord>  $records
+     * @param  array<string, string>  $months  yearMonths() の戻り値
+     * @return array{present: list<array{label: string, rate: int|null}>, excused: list<array{label: string, rate: int|null}>, late: list<array{label: string, rate: int|null}>, absent: list<array{label: string, rate: int|null}>}
+     */
+    public static function monthlyTrend(Collection $records, array $months): array
+    {
+        $byMonth = $records->groupBy('month');
+
+        $trend = ['present' => [], 'excused' => [], 'late' => [], 'absent' => []];
+        foreach ($months as $month => $label) {
+            $group = $byMonth->get($month);
+            $summary = $group === null ? null : self::summarize($group);
+            $base = $summary === null ? 0 : $summary['total'] - $summary['excused']; // 出席率の分母（公欠を外したコマ数）
+            $present = $summary['rate'] ?? null;
+
+            $trend['present'][] = ['label' => $label, 'rate' => $present];
+            $trend['excused'][] = ['label' => $label, 'rate' => $summary !== null && $summary['total'] > 0 ? (int) round($summary['excused'] / $summary['total'] * 100) : null];
+            $trend['late'][] = ['label' => $label, 'rate' => $summary !== null && $base > 0 ? (int) round($summary['late'] / $base * 100) : null];
+            $trend['absent'][] = ['label' => $label, 'rate' => $present === null ? null : 100 - $present];
+        }
+
+        return $trend;
     }
 
     // 折れ線グラフの点（月の順）。記録がない月は rate が null（点を打たない）

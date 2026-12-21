@@ -16,13 +16,15 @@ use Illuminate\Validation\ValidationException;
 //   次のどちらかが合っていれば通す
 //     ・ログインIDを空にして（またはカメラのログインIDで）、このカメラのパスワード
 //     ・先生のログインIDとパスワード（ログインできない設定の先生は通さない）
-//   間違いの数え方
-//     ・カメラごと・IPアドレスごと：decaySeconds 秒に maxAttempts 回まで（合っていたら数え直す。config/school.php の camera_unlock）
+//   間違いの数え方（どれも、パスワードを確かめる前に1回分を先に数え、数えたあとで上限を超えていたら断る）
+//     先に数えるので、同時に何回送られても、上限を超えた分は確かめずに断る（合っていたら数え直す）
+//     ・カメラごと・IPアドレスごと：decaySeconds 秒に maxAttempts 回まで（config/school.php の camera_unlock）
 //     ・ログインID＋接続元ごと・ログインIDごと：ログイン画面とは別に数える（LoginAttempts の kiosk。config/school.php の password_attempts.kiosk）
 //       教室の端末は生徒も触れるので、わざと間違えても、先生の職員用ログイン・カメラのログインは止まらないようにする。
 //       教室のカメラを何台も回って、同じ先生のパスワードを試し続けることはできない（台数にかかわらず、ログインIDごとに数える）
 //     ・ログイン画面のほうで止まっている（間違いが続いた）ログインIDは、ここでも受け付けない
-//       （ログイン画面で止められた分を、教室の端末で試し続けられないように。ここでの間違いは、ログイン画面の数には入れない）
+//       （ログイン画面で止められた分を、教室の端末で試し続けられないように。ここでの試行は、ログイン画面の数には入れない。
+//        LoginAttempts::ensureNotLocked() で、数えずに確かめる）
 final readonly class CameraUnlock
 {
     public function __construct(
@@ -39,9 +41,9 @@ final readonly class CameraUnlock
             'password' => ['required', 'string'],
         ], ['password.required' => 'パスワードを入力してください。']);
 
-        // カメラごと・IPアドレスごとに、間違えた回数を数える
+        // カメラごと・IPアドレスごとに、この1回を先に数える（数えたあとで上限を超えていたら断る。合っていたら数え直す）
         $key = 'camera-unlock:'.$camera->id.'|'.$request->ip();
-        if (RateLimiter::tooManyAttempts($key, $this->maxAttempts)) {
+        if (RateLimiter::increment($key, $this->decaySeconds) > $this->maxAttempts) {
             throw ValidationException::withMessages([
                 'password' => '間違いが続いたため、'.RateLimiter::availableIn($key).'秒後にもう一度入力してください。',
             ]);
@@ -56,18 +58,16 @@ final readonly class CameraUnlock
         // 教室の端末での間違いは、ログイン画面とは別に数える（同じログインIDでも、カメラと先生で混ざらないように種類を付ける）
         $kioskId = "{$loginGuard}:{$countedId}";
 
-        // 確かめる前に止める：ログイン画面で止まっているか、教室の端末での間違いが続いたログインID
+        // 確かめる前に止める：ログイン画面で止まっている（数えずに確かめる）か、教室の端末での試行が続いたログインID（先に数える）
         $ip = (string) $request->ip();
-        $this->attempts->ensureCanTry($loginGuard, $countedId, $ip, 'password');
-        $this->attempts->ensureCanTry('kiosk', $kioskId, $ip, 'password');
+        $this->attempts->ensureNotLocked($loginGuard, $countedId, $ip, 'password');
+        $this->attempts->attempt('kiosk', $kioskId, $ip, 'password');
 
         $matches = $isCamera
             ? Hash::check($password, $camera->password)
             : $this->teacherMatches($loginId, $password);
 
         if (! $matches) {
-            RateLimiter::hit($key, $this->decaySeconds);
-            $this->attempts->failed('kiosk', $kioskId, $ip);
             throw ValidationException::withMessages(['password' => 'ログインIDまたはパスワードが違います。']);
         }
 

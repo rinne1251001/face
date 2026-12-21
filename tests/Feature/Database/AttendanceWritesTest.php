@@ -14,6 +14,7 @@ use App\Models\AttendanceChange;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Services\Checkin\CheckinOutcome;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\LessonSlot;
 use App\Services\CheckinWindow;
@@ -27,6 +28,7 @@ use Tests\TestCase;
 
 /**
  * 出席の書き込みの、データベースごとの動き（ApplyManualChanges・RecordAttendance）
+ *   受付と先生の変更が重なったとき：受付が作った記録を先生が変えたら、先生の変更を残す
  *
  * RefreshDatabase はテスト全体を1つのトランザクションで包むので、
  *   ・ApplyManualChanges の READ COMMITTED（トランザクションの外でだけ付ける）が一度も実行されない
@@ -110,6 +112,88 @@ class AttendanceWritesTest extends TestCase
         $this->assertSame([], $outcome->recorded);
         $this->assertCount(1, $outcome->existing);
         $this->assertSame(AttendanceStatus::Absent, Attendance::query()->sole()->status);
+    }
+
+    // 受付が記録を作った直後（作ったあとの「先生の変更」の確かめ直しの前）に、先生が表から欠席にして保存した
+    //   受付の取り消しで、先生の欠席を消さない（返事は「先生が変更済み」。先生の欠席が残る）
+    public function test_teacher_change_right_after_checkin_created_the_record_is_kept(): void
+    {
+        $fired = false;
+        Attendance::created(function () use (&$fired): void {
+            if ($fired) {
+                return;
+            }
+            $fired = true;
+            app(ApplyManualChanges::class)->handle([$this->change(AttendanceStatus::Absent)], $this->teacher, $this->today);
+        });
+
+        $outcome = $this->recordCheckin((string) Str::uuid());
+
+        $this->assertTrue($fired);
+        $this->assertSame([], $outcome->recorded);
+        $this->assertCount(1, $outcome->revised);
+        $attendance = Attendance::query()->sole();
+        $this->assertSame(AttendanceStatus::Absent, $attendance->status);
+        $this->assertSame(AttendanceMethod::Manual, $attendance->method);
+        $this->assertSame($this->teacher->id, $attendance->teacher_id);
+        $this->assertSame(
+            [['present', 'absent']],
+            AttendanceChange::query()->get()->map(fn (AttendanceChange $c) => [$c->before_status, $c->after_status])->all(),
+        );
+    }
+
+    // 受付が記録を作った直後に、先生が記録を消した：作った記録は取り消したまま（先生の「未記録」のまま）
+    public function test_teacher_delete_right_after_checkin_created_the_record_stays_deleted(): void
+    {
+        $fired = false;
+        Attendance::created(function () use (&$fired): void {
+            if ($fired) {
+                return;
+            }
+            $fired = true;
+            app(ApplyManualChanges::class)->handle([$this->change(null)], $this->teacher, $this->today);
+        });
+
+        $outcome = $this->recordCheckin((string) Str::uuid());
+
+        $this->assertCount(1, $outcome->revised);
+        $this->assertSame(0, Attendance::query()->count());
+    }
+
+    // 先生の変更の記録は、その受付の生徒の分だけを見る（同じ request_id が、ほかの生徒の変更の記録に残っていても記録する）
+    public function test_changes_of_another_student_with_same_request_id_do_not_block_checkin(): void
+    {
+        $requestId = (string) Str::uuid();
+        $other = $this->studentOf($this->subject);
+        AttendanceChange::query()->create([
+            'student_id' => $other->id,
+            'subject_id' => $this->subject->id,
+            'date' => $this->today->toDateString(),
+            'period' => 1,
+            'action' => AttendanceChange::ACTION_CHANGE,
+            'before_status' => 'present',
+            'after_status' => null,
+            'request_id' => $requestId,
+            'teacher_id' => $this->teacher->id,
+        ]);
+
+        $outcome = $this->recordCheckin($requestId);
+
+        $this->assertCount(1, $outcome->recorded);
+        $this->assertSame([], $outcome->revised);
+        $this->assertSame(1, Attendance::query()->where('student_id', $this->student->id)->count());
+    }
+
+    private function recordCheckin(string $requestId): CheckinOutcome
+    {
+        return app(RecordAttendance::class)->handle(
+            $this->student,
+            [new LessonSlot($this->subject, 1, CheckinWindow::for($this->today, 1))],
+            AttendanceMethod::Face,
+            app(CheckinTime::class)->resolve(null, CarbonImmutable::now()),
+            $requestId,
+            ['teacher_id' => $this->teacher->id],
+        );
     }
 
     private function change(?AttendanceStatus $status): ManualChange

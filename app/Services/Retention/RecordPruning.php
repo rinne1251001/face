@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Retention;
 
 use App\Jobs\PruneExpiredRecords;
-use App\Services\SchoolPeriods;
+use App\Services\ClassHours;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Psr\Clock\ClockInterface;
@@ -37,13 +37,10 @@ final readonly class RecordPruning
 {
     private const MARKER = 'retention:pruned_on'; // 最後に消し終えた日（Y-m-d）
 
-    private int $classesFrom;  // 授業の時間帯の始まり（0時からの分。1限の受付開始：1限の開始 − checkin.opens_before）
-    private int $classesUntil; // 授業の時間帯の終わり（0時からの分。この分からは消してよい。run_after と最後の時限の終わりの遅いほう）
-
     /**
      * @param  array{0: int, 1: int}  $lottery  [当たり, 回数]
      * @param  array<string, float>  $budgets  mode ごとの、1回に消し続けてよい秒数
-     * @param  SchoolPeriods  $periods  時限の時刻（授業の時間帯を求めるため）
+     * @param  ClassHours  $classHours  授業の時間帯（1限の受付開始〜run_after。この間は消さない）
      * @param  ClockInterface  $clock  いまの時刻（テストでは、固定した時計を渡せる）
      */
     public function __construct(
@@ -52,18 +49,9 @@ final readonly class RecordPruning
         private string $runAfter,
         private array $lottery,
         private array $budgets,
-        SchoolPeriods $periods,
+        private ClassHours $classHours,
         private ClockInterface $clock,
-    ) {
-        $starts = array_map(self::minutes(...), array_column($periods->periods, 'start'));
-        $ends = array_map(self::minutes(...), array_column($periods->periods, 'end'));
-        $runAfterMinutes = self::minutes($runAfter);
-
-        // 時限が1つも設定されていなければ、授業の時間帯はない（始まりと終わりを同じにする）
-        // 時限の時刻を変えて、最後の時限の終わりが run_after より遅くなっても、授業中には消さないように、遅いほうまでにする
-        $this->classesFrom = $starts === [] ? $runAfterMinutes : max(0, min($starts) - $periods->opensBeforeMinutes);
-        $this->classesUntil = $ends === [] ? $runAfterMinutes : max($runAfterMinutes, max($ends) + 1); // 終わりの分（16:30）までは遅刻を受け付ける
-    }
+    ) {}
 
     // リクエストのたびに呼ぶ（くじに当たって、消す時期なら、mode に合わせて消し始める）
     //   いまの時刻は、くじに当たったときだけ、時計から1回取る
@@ -113,21 +101,11 @@ final readonly class RecordPruning
         return $now->format('H:i') >= $this->runAfter;
     }
 
-    // 授業の時間帯（1限の受付開始から run_after まで）か。曜日・祝日にかかわらず、毎日この時間帯は消さない
+    // 授業の時間帯（1限の受付開始から run_after まで）か。曜日・祝日にかかわらず、毎日この時間帯は消さない（ClassHours）
     //   （休みの日かどうかを調べると、リクエストのたびに SQL が出るため。休みの日は、夕方か朝の受付の前に消す）
     public function duringClasses(CarbonImmutable $now): bool
     {
-        $minute = $now->hour * 60 + $now->minute;
-
-        return $minute >= $this->classesFrom && $minute < $this->classesUntil;
-    }
-
-    // '09:00' → 0時からの分（540）。'9:00' のように、時が1桁でもよい
-    private static function minutes(string $time): int
-    {
-        [$hour, $minute] = array_map('intval', explode(':', $time, 2) + [1 => '0']);
-
-        return $hour * 60 + $minute;
+        return $this->classHours->contains($now);
     }
 
     // 消し終えた（明日まで、リクエストからは消さない）。消し終えた日は、時計から取った今日

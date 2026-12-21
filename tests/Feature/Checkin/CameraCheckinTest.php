@@ -161,6 +161,81 @@ class CameraCheckinTest extends TestCase
         $touch(-60)->assertJsonPath('result', 'paused');              // 先の時刻
     }
 
+    // 返事だけが回線で失われた、入校証のみの受付の送り直し（同じ request_id）：
+    //   そのあとで一時停止・受付の方法の切り替えがあっても、最初の受付と同じ「記録しました」を返す（「記録されませんでした」にしない）
+    //   新しい受付（別の request_id）は、ふだんどおり一時停止で断る
+    public function test_resent_card_only_touch_keeps_first_result_after_pause_or_mode_change(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::Card);
+        $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => true]);
+        $touch = ['idm' => '0123456789ABCDEF', 'request_id' => (string) Str::uuid()];
+
+        $this->postJson(route('camera.checkin.card'), $touch)->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->camera->updateCheckinState(paused: true);
+        $this->postJson(route('camera.checkin.card'), $touch)->assertOk()->assertJsonPath('result', 'recorded');
+        $this->postJson(route('camera.checkin.card'), ['request_id' => (string) Str::uuid()] + $touch)
+            ->assertOk()->assertJsonPath('result', 'paused');
+
+        $this->camera->updateCheckinState(CheckinMode::Face, paused: false);
+        $this->postJson(route('camera.checkin.card'), $touch)->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->assertSame(1, CardRead::query()->count());
+        $this->assertSame(1, Attendance::query()->where('student_id', $this->student->id)->count());
+    }
+
+    // 入校証＋顔認証のタッチの送り直しは、あとで入校証のみに切り替わっていても、入校証だけで記録しない（最初のタッチと同じ扱い）
+    public function test_resent_card_face_touch_is_not_recorded_as_card_only(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::CardFace);
+        $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => true]);
+        $touch = ['idm' => '0123456789ABCDEF', 'request_id' => (string) Str::uuid()];
+
+        $this->postJson(route('camera.checkin.card'), $touch)->assertOk()->assertJsonPath('result', 'ready');
+
+        $this->camera->updateCheckinState(CheckinMode::Card);
+        $this->postJson(route('camera.checkin.card'), $touch)->assertOk()->assertJsonPath('result', 'ready');
+
+        $this->assertFalse(CardRead::query()->sole()->card_only);
+        $this->assertSame(0, Attendance::query()->count());
+    }
+
+    // 顔認証の送り直し（同じ request_id・同じ中身）も、一時停止・受付の方法の切り替えのあとで「記録しました」を返す
+    public function test_resent_face_checkin_keeps_first_result_after_pause_or_mode_change(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::Face);
+        $payload = $this->facePayload();
+
+        $this->postJson(route('camera.checkin.store'), $payload)->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->camera->updateCheckinState(paused: true);
+        $this->postJson(route('camera.checkin.store'), $payload)->assertOk()->assertJsonPath('result', 'recorded');
+        $this->postJson(route('camera.checkin.store'), $this->facePayload())->assertOk()->assertJsonPath('result', 'paused');
+
+        $this->camera->updateCheckinState(CheckinMode::CardFace, paused: false);
+        $this->postJson(route('camera.checkin.store'), $payload)->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->assertSame(1, Attendance::query()->where('student_id', $this->student->id)->count());
+    }
+
+    // 同じ request_id が、別の入校証のタッチで使われたら 409（タッチの記録も増やさない）
+    public function test_request_id_reused_for_another_card_is_conflict(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::CardFace);
+        $this->student->cards()->create(['idm' => '0123456789ABCDEF', 'is_active' => true]);
+        $other = $this->studentOf($this->subject);
+        $other->cards()->create(['idm' => 'FEDCBA9876543210', 'is_active' => true]);
+        $requestId = (string) Str::uuid();
+
+        $this->postJson(route('camera.checkin.card'), ['idm' => '0123456789ABCDEF', 'request_id' => $requestId])
+            ->assertOk()->assertJsonPath('result', 'ready');
+        $this->postJson(route('camera.checkin.card'), ['idm' => 'FEDCBA9876543210', 'request_id' => $requestId])
+            ->assertConflict()
+            ->assertJsonPath('message', 'この受付のキー（request_id）は、別の受付で使われています。ページを再読み込みしてください。');
+
+        $this->assertSame(1, CardRead::query()->count());
+    }
+
     // クラスのある授業で、授業の年度に在籍していてクラスだけ未定の生徒も、この教室のカメラで受け付ける
     //   （以前は「在籍がない生徒」だけをクラス未定としていたため、受講者にならなかった）
     public function test_unassigned_student_of_class_subject_is_accepted(): void
