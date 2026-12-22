@@ -27,7 +27,8 @@ use Psr\Clock\ClockInterface;
 //     （祝日・休講のコマや、まだ出欠を取っていないコマを、全員欠席として数えないため）
 //   ・行われたコマで、受けるはずの生徒に記録がなければ「欠席」として数える（顔認証をしなかった人は欠席）
 //     ただし、受付がまだ終わっていないコマ（今日のこれからの授業）は、記録がある生徒だけを数える
-//     （受付の時間は CheckinWindow。顔認証の受付では、来た生徒の分しか記録が作られないため）
+//     （受付の時間は CheckinWindow と、そのコマの出席URLの受付時間。どちらも終わったら「受付が終わった」。LessonClosing）
+//     （顔認証の受付では、来た生徒の分しか記録が作られないため）
 //     受けるはずの生徒 ＝ 授業の受講生（クラスの授業変更で、そのコマを受けないクラスの生徒は除く。クラス未定の生徒は含める）
 //                        その日に休学中・退学済みの生徒も除く（StudentLeave。記録があれば、その記録は数える）
 //   ・出席率 ＝（出席 ＋ 遅刻）÷（コマ数 − 公欠）。公欠は、出席にも欠席にも数えない
@@ -71,6 +72,7 @@ class AttendanceStats
     public function __construct(
         private SchoolCalendar $calendar,
         private ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+        private LessonClosing $closing, // コマの受付が終わったか（出席URLの受付時間も見る）
     ) {}
 
     // この集計で使う「いま」（最初に呼んだときに1回だけ時計から取り、あとは同じ時刻を返す）
@@ -119,12 +121,25 @@ class AttendanceStats
      */
     public function forSubjects(iterable $subjects): Collection
     {
-        $all = collect();
+        $all = [];
         foreach ($subjects as $subject) {
-            $all = $all->concat($this->forSubject($subject));
+            foreach ($this->forSubject($subject) as $record) {
+                $all[] = $record;
+            }
         }
 
-        return $all;
+        return collect($all);
+    }
+
+    /**
+     * 集計の行をコレクションにする（まだ始まっていない年度などで、行がないときも同じ型にするため）
+     *
+     * @param  list<AttendanceRecord>  $records
+     * @return Collection<int, AttendanceRecord>
+     */
+    private static function recordsOf(array $records): Collection
+    {
+        return collect($records);
     }
 
     /** @return array{records: Collection<int, AttendanceRecord>, lessons: int} */
@@ -137,22 +152,23 @@ class AttendanceStats
     /** @return array{records: Collection<int, AttendanceRecord>, lessons: int} */
     private function build(Subject $subject): array
     {
-        $year = $subject->academicYear;
-        $now = $this->now();
-        $to = $now->startOfDay()->min($year->end_date); // 今日まで（年度が終わっていれば、年度の終わりまで）
-        if ($to->lt($year->start_date)) {
-            return ['records' => collect(), 'lessons' => 0]; // まだ始まっていない年度
+        $range = $this->yearRange($subject->academicYear);
+        if ($range === null) {
+            return ['records' => self::recordsOf([]), 'lessons' => 0]; // まだ始まっていない年度（年度がない授業も）
         }
+        [$from, $to] = $range; // 年度の初め 〜 今日（年度が終わっていれば、年度の終わりまで）
+        $now = $this->now();
 
-        // 1年分の休校・振替・授業変更をまとめて読む（コマごとに SQL を出さないため）
-        $this->calendar->preload($year->start_date, $to);
+        // 1年分の休校・振替・授業変更と、出席URLの受付時間をまとめて読む（コマごとに SQL を出さないため）
+        $this->calendar->preload($from, $to);
+        $this->closing->preload([$subject->id], $from, $to);
         $subject->loadMissing('schedules');
 
         // 受講生と、そのクラス（この授業の年度の在籍）。classIdsOn() もこれを使う（受講生と在籍のモデルは読み込まない）
         $classOf = $this->studentClasses($subject);
         $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
         // 受講生の休学・退学の期間（1年分をまとめて読む。生徒ID => [[初日, 最終日], ...]）
-        $away = StudentLeave::periodsFor(array_keys($classOf), $year->start_date, $to);
+        $away = StudentLeave::periodsFor(array_keys($classOf), $from, $to);
 
         $today = $now->toDateString();
         /** @var array<string, array{student_id: int, date: string|null, month: string, weekday: int, period: int, present: int, late: int, excused: int, absent: int}> $tally */
@@ -166,7 +182,7 @@ class AttendanceStats
             $weekday = $date->dayOfWeekIso;
             $todayDate = $day === $today ? $day : null;
 
-            if (CheckinWindow::for($date, $period)->hasClosed($now)) {
+            if ($this->closing->hasClosed($subject->id, $date, $period, $now)) {
                 foreach ($this->expectedStudentIds($subject, $date, $period, $classOf, $away) as $studentId) {
                     $statuses[$studentId] ??= 'absent'; // 記録がなければ欠席
                 }
@@ -200,13 +216,13 @@ class AttendanceStats
             ->toBase()
             ->select(['student_id', 'date', 'period', 'status'])
             ->where('subject_id', $subject->id)
-            ->whereBetween('date', [$year->start_date->toDateString(), $to->toDateString()])
+            ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
             ->orderBy('date')
             ->orderBy('period')
             ->cursor();
         foreach ($rows as $row) {
-            $day = substr((string) $row->date, 0, 10);
-            $period = (int) $row->period;
+            $day = substr(is_scalar($row->date) ? (string) $row->date : '', 0, 10);
+            $period = is_numeric($row->period) ? (int) $row->period : 0;
             $key = "{$day}|{$period}";
             if ($key !== $currentKey) {
                 if ($currentKey !== null) {
@@ -214,7 +230,7 @@ class AttendanceStats
                 }
                 [$currentKey, $currentDay, $currentPeriod, $statuses] = [$key, $day, $period, []];
             }
-            $statuses[(int) $row->student_id] = (string) $row->status;
+            $statuses[is_numeric($row->student_id) ? (int) $row->student_id : 0] = is_scalar($row->status) ? (string) $row->status : '';
         }
         if ($currentKey !== null) {
             $count($currentDay, $currentPeriod, $statuses);
@@ -236,7 +252,7 @@ class AttendanceStats
             );
         }
 
-        return ['records' => collect($records), 'lessons' => $lessons];
+        return ['records' => self::recordsOf($records), 'lessons' => $lessons];
     }
 
     // ---------- これまでの出席（授業の詳細の表） ----------
@@ -279,7 +295,7 @@ class AttendanceStats
      *
      * @param  list<string>  $days  lessonDays() の一部（'Y-m-d'）
      * @return array{days: list<array{date: CarbonImmutable, periods: list<int>}>, cells: array<int, array<string, string>>}
-     *                                   cells … 生徒ID => 「日付|時限」（例：2026-12-16|1） => 出欠
+     *                                                                                                                       cells … 生徒ID => 「日付|時限」（例：2026-12-16|1） => 出欠
      */
     public function lessonCells(Subject $subject, array $days): array
     {
@@ -289,6 +305,7 @@ class AttendanceStats
         }
         [$from, $to] = $range;
         $now = $this->now();
+        $this->closing->preload([$subject->id], $from, $to); // 出席URLの受付時間（受付が終わったかの判定に使う）
 
         // 受講生と、そのクラス・休学と退学の期間（build() と同じ）
         $classOf = $this->studentClasses($subject);
@@ -327,7 +344,7 @@ class AttendanceStats
             foreach ($periods as $period) {
                 $key = "{$day}|{$period}";
                 $statuses = $recorded[$key] ?? [];
-                $missingIsAbsent = $statuses !== [] && CheckinWindow::for($date, $period)->hasClosed($now);
+                $missingIsAbsent = $statuses !== [] && $this->closing->hasClosed($subject->id, $date, $period, $now);
                 $expected = array_fill_keys($this->expectedStudentIds($subject, $date, $period, $classOf, $away), true);
 
                 foreach (array_keys($classOf) as $studentId) {
@@ -411,7 +428,7 @@ class AttendanceStats
      *
      * @param  list<string>  $days  classLessonDays() の一部（'Y-m-d'。返す days も、この順に並ぶ）
      * @return array{days: list<array{date: CarbonImmutable, periods: list<int>, subjects: array<int, list<string>>}>, cells: array<int, array<string, string>>}
-     *                                   subjects … 時限 => その時限の授業の名前 ／ cells … 生徒ID => 「日付|時限」 => 出欠
+     *                                                                                                                                                           subjects … 時限 => その時限の授業の名前 ／ cells … 生徒ID => 「日付|時限」 => 出欠
      */
     public function classLessonCells(SchoolClass $class, array $days): array
     {
@@ -520,7 +537,7 @@ class AttendanceStats
     /** @return list<int> このクラスに在籍している生徒の ID */
     private function classStudentIds(SchoolClass $class): array
     {
-        return array_values($class->enrollments()->pluck('student_id')->map(static fn (mixed $id): int => (int) $id)->all());
+        return array_values($class->enrollments()->pluck('student_id')->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)->all());
     }
 
     /**
@@ -602,7 +619,8 @@ class AttendanceStats
             ->orderBy('student_subject.student_id')
             ->get(['student_subject.student_id', 'enrollments.school_class_id'])
             ->each(static function (object $row) use (&$classOf): void {
-                $classOf[(int) $row->student_id] = $row->school_class_id === null ? null : (int) $row->school_class_id;
+                $studentId = is_numeric($row->student_id) ? (int) $row->student_id : 0;
+                $classOf[$studentId] = is_numeric($row->school_class_id) ? (int) $row->school_class_id : null;
             });
 
         return $classOf;
@@ -646,12 +664,13 @@ class AttendanceStats
      */
     public static function summarize(Collection $records): array
     {
-        $counts = [
-            'present' => (int) $records->sum('present'),
-            'late' => (int) $records->sum('late'),
-            'excused' => (int) $records->sum('excused'),
-            'absent' => (int) $records->sum('absent'),
-        ];
+        $counts = ['present' => 0, 'late' => 0, 'excused' => 0, 'absent' => 0];
+        foreach ($records as $record) {
+            $counts['present'] += $record->present;
+            $counts['late'] += $record->late;
+            $counts['excused'] += $record->excused;
+            $counts['absent'] += $record->absent;
+        }
 
         $total = array_sum($counts);
         $base = $total - $counts['excused']; // 公欠は分母から外す
@@ -745,7 +764,7 @@ class AttendanceStats
     // 前の月（'2026-01' → '2025-12'）
     public static function previousMonth(string $month): string
     {
-        return Carbon::createFromFormat('!Y-m', $month)->subMonth()->format('Y-m');
+        return CarbonImmutable::parse("{$month}-01")->subMonth()->format('Y-m');
     }
 
     /**

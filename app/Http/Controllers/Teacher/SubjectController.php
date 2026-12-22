@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Teacher;
 
+use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
-use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Classroom;

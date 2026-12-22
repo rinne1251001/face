@@ -59,6 +59,7 @@ class StudentLeaveController extends Controller
             // 年度更新で結果（進級・卒業など）が決まった在籍は、書き換えない
             if ($enrollment->result !== null) {
                 $result = Enrollment::RESULTS[$enrollment->result] ?? $enrollment->result;
+
                 return $this->backToLeaveForm($request, $student, ['start_date' => "{$year->label}の在籍は、年度末の結果（{$result}）が決まっているため、退学を登録できません。"]);
             }
         }

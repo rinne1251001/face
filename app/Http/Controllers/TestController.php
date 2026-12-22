@@ -3,13 +3,9 @@
 namespace App\Http\Controllers;
 
 // 必要なクラスや機能をインポートする
-use App\Models\Subject;
-use App\Models\Student;
-use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
-use Illuminate\Validation\Rule;
-
 
 // クラス宣言（ファイルの名前を書く）
 class TestController extends Controller

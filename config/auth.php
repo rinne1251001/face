@@ -1,8 +1,8 @@
 <?php
 
 use App\Models\Admin;
-use App\Models\Teacher;
 use App\Models\Camera;
+use App\Models\Teacher;
 
 return [
 

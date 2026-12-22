@@ -17,6 +17,7 @@ use Illuminate\View\View;
 class SettingController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
+
     // 設定一覧画面
     public function index(): View
     {

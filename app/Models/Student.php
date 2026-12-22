@@ -6,8 +6,8 @@ namespace App\Models;
 
 use App\Observers\FaceIndexObserver;
 use Carbon\CarbonInterface;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,6 +16,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[ObservedBy([FaceIndexObserver::class])]
 class Student extends Model
 {
+    // 学籍番号の長さの上限（students.student_number の長さ。入力のチェックで使う）
+    public const NUMBER_MAX = 20;
+
     // deactivated_at は入れない（is_active を変えたときに booted() が自動で入れる。画面からは受け取らない）
     protected $fillable = ['name', 'furigana', 'student_number', 'is_active'];
 

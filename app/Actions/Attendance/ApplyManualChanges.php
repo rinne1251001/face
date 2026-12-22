@@ -30,7 +30,7 @@ final class ApplyManualChanges
     private const ATTEMPTS = 3; // デッドロックしたら、この回数まで最初からやり直す
 
     /**
-     * @param list<ManualChange> $changes 表の上で変更されたセル（rosterFor() で確認済み）
+     * @param  list<ManualChange>  $changes  表の上で変更されたセル（rosterFor() で確認済み）
      * @return int 変更した件数
      */
     public function handle(array $changes, Teacher $teacher, CarbonImmutable $date): int
@@ -73,6 +73,7 @@ final class ApplyManualChanges
                 if ($created->wasRecentlyCreated) {
                     $this->logChange($keys, null, $change, $teacher);
                     $count++;
+
                     continue;
                 }
                 $current = Attendance::query()->whereKey($created->id)->lockForUpdate()->first();

@@ -158,7 +158,7 @@ return [
         'card_match' => (int) env('RATE_LIMIT_CARD_MATCH', 120),                      // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
         'csp_report' => (int) env('RATE_LIMIT_CSP_REPORT', 30),                       // CSP の違反の知らせ（POST /csp-report。だれでも送れる）：接続元ごと
         // 出席URL（/remote/{token}。だれでも送れる）。教室では生徒みんなが学校の同じ接続元から送ることがあるので、接続元ごとの枠は大きめ
-        'remote_identify' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY', 10),             // 学籍番号とキーワード：学籍番号ごと（キーワードを総当たりで試されないように）
+        'remote_identify' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY', 10),             // 学籍番号とキーワード：学籍番号＋接続元ごと（ほかの接続元からは、本人を締め出せない）
         'remote_identify_ip' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_IP', 200),      // 学籍番号とキーワード：接続元ごと（学籍番号を替えながら試されないように）
         'remote_checkin' => (int) env('RATE_LIMIT_REMOTE_CHECKIN', 200),              // 顔認証：接続元ごと
     ],
@@ -167,7 +167,7 @@ return [
     //   max        … ログインID ＋ 接続元（IP）ごと。わざと間違えて止めても、止まるのはその接続元からだけ
     //   max_per_id … ログインIDごと（接続元をまとめて）。接続元を替えながら試し続けても、合わせてこの回数で止まる
     //                ほかの人がたくさんの接続元から、わざと間違えて止めることもできるので、max より多めにする
-    //   リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies も設定する（でないと、接続元がみなプロキシの IP になる）
+    //   リバースプロキシの後ろに置くときは、config/trustedproxy.php（.env の TRUSTED_PROXIES）も設定する（でないと、接続元がみなプロキシの IP になる）
     //   teacher … 教師のログイン画面
     //   admin   … 管理者のログイン画面（すべての顔写真を見られるので、止める時間を長くする）
     //   camera  … カメラのログイン画面
@@ -191,6 +191,6 @@ return [
     // 管理者の画面（ログイン画面を含む）を開ける接続元（App\Http\Middleware\RestrictAdminIps）
     //   .env の ADMIN_ALLOWED_IPS にカンマ区切りで書く（例：10.0.0.0/8,192.168.1.10）
     //   * ならどこからでも開ける。空なら、本番（APP_ENV=production）ではだれも開けない（開発の環境では絞らない）
-    //   リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies も設定する（でないと、プロキシの IP で判定される）
+    //   リバースプロキシの後ろに置くときは、config/trustedproxy.php（.env の TRUSTED_PROXIES）も設定する（でないと、プロキシの IP で判定される）
     'admin_allowed_ips' => array_values(array_filter(array_map('trim', explode(',', (string) env('ADMIN_ALLOWED_IPS', ''))))),
 ];

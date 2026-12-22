@@ -39,4 +39,24 @@ class FaceSampleStoreRequest extends FormRequest
             'samples.size' => '顔写真は'.self::SAMPLES_PER_REGISTRATION.'枚そろえて登録してください。撮り直してください。',
         ];
     }
+
+    /**
+     * 送られてきた顔写真（チェックを通った値。枚数は SAMPLES_PER_REGISTRATION 枚）
+     *   embedding … 特徴量（形と次元数は、保存の前に FaceVector::normalize() で確かめる）
+     *   image     … 写真の data URL（JPEG かは、保存の前に FaceImageStore::sanitizeDataUrl() で確かめる）
+     *
+     * @return list<array{embedding: mixed, image: string}>
+     */
+    public function samples(): array
+    {
+        $samples = [];
+        foreach ((array) $this->safe()->input('samples', []) as $sample) {
+            if (is_array($sample)) {
+                $image = $sample['image'] ?? null;
+                $samples[] = ['embedding' => $sample['embedding'] ?? null, 'image' => is_string($image) ? $image : ''];
+            }
+        }
+
+        return $samples;
+    }
 }

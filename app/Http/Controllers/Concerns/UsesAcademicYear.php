@@ -34,8 +34,9 @@ trait UsesAcademicYear
     // 読み取り専用の年度なら、変更させない
     // （画面ではボタンを出していないが、開いたままの古い画面から送られた場合などのため）
     //   $today … 判定に使う「今日」（リクエストの最初に1回だけ取った時刻）。省くと today()（AcademicYear::isEditable()）
-    protected function ensureEditable(AcademicYear $year, ?CarbonInterface $today = null): void
+    protected function ensureEditable(?AcademicYear $year, ?CarbonInterface $today = null): void
     {
+        abort_if($year === null, 404); // 年度のない授業・クラス（年度を消すと消えるので、ふつうはない）
         abort_unless($year->isEditable($today), 403,
             "{$year->label}は読み取り専用のため、変更できません。変更が必要なときは、管理者が年度の画面で編集を許可してください。");
     }

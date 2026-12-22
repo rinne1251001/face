@@ -68,10 +68,11 @@ final class ResolveCardTouch
             }
         }
 
+        // 停止中の生徒（卒業・退学など）の入校証でも、名前は返さない（拾った入校証をかざすだけで、持ち主の名前がわからないように）
         if (! $card->is_active || ! $student->is_active) {
             return CheckinReply::of(
                 CheckinResult::CardInactive,
-                $card->is_active ? "{$student->name} さんは停止中のため、受け付けできません。" : '使用停止中の入校証です。',
+                $card->is_active ? 'この入校証の生徒は停止中のため、受け付けできません。' : '使用停止中の入校証です。',
             );
         }
 

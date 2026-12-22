@@ -10,6 +10,7 @@ use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\SchoolClass;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 
 // クラスの登録・編集（Admin\SchoolClassController の store・update）。編集のときは、ルートの {schoolClass}
@@ -45,6 +46,13 @@ class SchoolClassRequest extends FormRequest
             // 担任（0人でもよい。何人でも）。1つもチェックしなければ送られてこない
             'teacher_ids' => ['nullable', 'array'],
             'teacher_ids.*' => ['integer', 'distinct', 'exists:teachers,id'],
+            // 受講する授業（0個でもよい）。クラスの年度の授業だけ。チェックを外した授業は外れる（Roster\SyncClassSubjects）
+            'subject_ids' => ['nullable', 'array'],
+            'subject_ids.*' => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $year->id)],
+            // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。曜日ごとの、このクラスの行の教室。空は「指定なし」
+            'subject_rooms' => ['nullable', 'array'],
+            'subject_rooms.*' => ['array'],
+            'subject_rooms.*.*' => ['nullable', 'integer', 'exists:classrooms,id'],
         ];
     }
 
@@ -65,6 +73,11 @@ class SchoolClassRequest extends FormRequest
             'classroom_id' => 'ホームルームの教室',
             'teacher_ids' => '担任',
             'teacher_ids.*' => '担任',
+            'subject_ids' => '受講する授業',
+            'subject_ids.*' => '受講する授業',
+            'subject_rooms' => '受講する授業の教室',
+            'subject_rooms.*' => '受講する授業の教室',
+            'subject_rooms.*.*' => '受講する授業の教室',
         ];
     }
 
@@ -91,6 +104,23 @@ class SchoolClassRequest extends FormRequest
     public function teacherIds(): array
     {
         return $this->validatedIds('teacher_ids');
+    }
+
+    /** @return list<int> 受講する授業（チェックを外した授業は外れる） */
+    public function subjectIds(): array
+    {
+        return $this->validatedIds('subject_ids');
+    }
+
+    /**
+     * 受講する授業ごとの教室（授業ID => 曜日 => 教室ID。空は「指定なし」）
+     *   教室の列がある画面（subject_rooms_listed）からの保存のときだけ。それ以外は null（教室は変えない）
+     *
+     * @return array<mixed>|null
+     */
+    public function subjectRooms(): ?array
+    {
+        return $this->boolean('subject_rooms_listed') ? Arr::wrap($this->safe()->input('subject_rooms')) : null;
     }
 
     private function editing(): ?SchoolClass

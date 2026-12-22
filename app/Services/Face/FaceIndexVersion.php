@@ -77,7 +77,7 @@ final readonly class FaceIndexVersion
 
         match ($this->rebuild) {
             // 返事を返したあとなら、版を上げたトランザクションはもう終わっている
-            //（取り消されていても、いまの版の索引を作るだけで、困ることはない）
+            // （取り消されていても、いまの版の索引を作るだけで、困ることはない）
             'after_response' => $this->classHours->contains($this->clock->now()) ? null : RebuildFaceIndex::dispatchAfterResponse(),
             'queue' => RebuildFaceIndex::dispatch()->afterCommit(),
             default => null,

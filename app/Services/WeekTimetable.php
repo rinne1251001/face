@@ -22,7 +22,7 @@ class WeekTimetable
 
     /**
      * @param  Collection<int, Subject>  $subjects  表に出す授業（schedules と academicYear を読み込み、
-     *                                            授業ごとのクラスは SubjectClassMap::apply() で入れておく。入れていなければ students.enrollments を読み込む）
+     *                                              授業ごとのクラスは SubjectClassMap::apply() で入れておく。入れていなければ students.enrollments を読み込む）
      * @param  int|null  $classId  クラスの時間割にするときは、そのクラスのID（そのクラスが受ける時限だけを出す）
      * @param  (Closure(Subject, Carbon, int): ?string)|null  $detail  授業名の下に出す一言（LessonPlaces の forClass() など）
      * @return array{days: Collection<int, array{date: Carbon, label: string, note: string|null, off: bool}>, grid: array<int, array<string, array<int, array{id: int, name: string, special: bool, detail: string|null}>>>, lastPeriod: int}

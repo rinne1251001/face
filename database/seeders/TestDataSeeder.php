@@ -550,6 +550,7 @@ class TestDataSeeder extends Seeder
     // 並びをばらばらにした配列（シーダーの最初に乱数の種を固定しているので、毎回同じ並びになる）
     /**
      * @template T
+     *
      * @param  array<array-key, T>  $items
      * @return list<T>
      */

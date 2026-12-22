@@ -131,7 +131,8 @@ class CameraCheckinTest extends TestCase
         $this->postJson(route('camera.checkin.store'), $this->facePayload() + ['idm' => '0123456789ABCDEF'])
             ->assertOk()
             ->assertJsonPath('result', 'card_inactive')
-            ->assertJsonPath('message', "{$this->student->name} さんは停止中のため、受け付けできません。");
+            ->assertJsonPath('message', 'この入校証の生徒は停止中のため、受け付けできません。') // 名前は返さない
+            ->assertJsonMissingPath('student');
 
         $this->postJson(route('camera.checkin.store'), $this->facePayload() + ['idm' => 'FFFFFFFFFFFFFFFF'])
             ->assertOk()

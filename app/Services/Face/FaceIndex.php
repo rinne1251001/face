@@ -64,8 +64,8 @@ final class FaceIndex
      * 他人のほうが近い・差が小さければ不一致にする。比べる相手に、受講者のそっくりさんを入れておくと、
      * 受講者でないそっくりさん（双子など）が持ち主の入校証を使ったときにも気づける。
      *
-     * @param list<float> $unitQuery 正規化済みの特徴量
-     * @param list<int> $rivalIds 比べる相手（持ち主は含めない）
+     * @param  list<float>  $unitQuery  正規化済みの特徴量
+     * @param  list<int>  $rivalIds  比べる相手（持ち主は含めない）
      */
     public function verify(Student $owner, array $unitQuery, array $rivalIds): MatchResult
     {
@@ -89,8 +89,8 @@ final class FaceIndex
      * 入校証なしの受付：候補（いまの授業の受講者と、そのそっくりさん）の中だけで照合する。
      * 候補にいなければ、全校では探さずに「一致しない」にする（受付の画面では、だれだったかを使わないため）。
      *
-     * @param list<int> $candidateIds
-     * @param list<float> $unitQuery
+     * @param  list<int>  $candidateIds
+     * @param  list<float>  $unitQuery
      */
     public function identifyAmong(array $candidateIds, array $unitQuery): MatchResult
     {
@@ -105,7 +105,7 @@ final class FaceIndex
      * 全校で照合する（管理者の照合テストの画面）：全校の平均ベクトルで上位 identifyCandidates 人に絞り、その人たちの写真とだけ照合する。
      * 1,000人×5枚なら、内積は 5,000 回から約 1,025 回に、読み込む量は約 20MB から約 4MB になる。
      *
-     * @param list<float> $unitQuery
+     * @param  list<float>  $unitQuery
      */
     public function identify(array $unitQuery): MatchResult
     {
@@ -135,7 +135,7 @@ final class FaceIndex
      * 次のリクエストまで残る場所（APCu か、memory が process のときのプロセスのメモリ）がなければ、何もしない
      * （PHP-FPM で APCu がないと、プロセスのメモリはリクエストの終わりで消えるので、用意しても使われない）
      *
-     * @param list<int> $candidateIds
+     * @param  list<int>  $candidateIds
      */
     public function warmCandidates(array $candidateIds): void
     {
@@ -180,7 +180,7 @@ final class FaceIndex
     /**
      * 生徒ごとの類似度から、1位・2位・margin と、本人と認めるかを決める
      *
-     * @param array<int, float> $scores
+     * @param  array<int, float>  $scores
      */
     private function rank(array $scores): MatchResult
     {
@@ -207,8 +207,8 @@ final class FaceIndex
     /**
      * 2段で比べる：平均ベクトルで上位 identifyCandidates 人に絞り、その人たちの写真のいちばん近い類似度を返す
      *
-     * @param array{centroids: array<int, string>, samples: array<int, list<string>>} $set
-     * @param list<float> $unitQuery
+     * @param  array{centroids: array<int, string>, samples: array<int, list<string>>}  $set
+     * @param  list<float>  $unitQuery
      * @return array<int, float> 生徒ID => いちばん近い写真との類似度（写真のない生徒は入らない）
      */
     private function narrowedScores(array $set, array $unitQuery, ?int $exceptId = null): array
@@ -233,8 +233,8 @@ final class FaceIndex
     /**
      * 平均ベクトルとの類似度（近い順）
      *
-     * @param array<int, string> $centroids
-     * @param list<float> $unitQuery
+     * @param  array<int, string>  $centroids
+     * @param  list<float>  $unitQuery
      * @return array<int, float>
      */
     private function centroidScores(array $centroids, array $unitQuery): array
@@ -254,8 +254,8 @@ final class FaceIndex
     /**
      * その生徒の写真のうち、いちばん近い類似度（写真がなければ null）
      *
-     * @param array{centroids: array<int, string>, samples: array<int, list<string>>} $set
-     * @param list<float> $unitQuery
+     * @param  array{centroids: array<int, string>, samples: array<int, list<string>>}  $set
+     * @param  list<float>  $unitQuery
      */
     private function bestSampleScore(array $set, int $studentId, array $unitQuery): ?float
     {
@@ -275,7 +275,7 @@ final class FaceIndex
      * 生徒ごとの、照合に使える写真の特徴量（float32 を連結したバイナリ文字列）。DB から読んで復号する
      * 停止中の生徒の写真は入れない
      *
-     * @param list<int> $studentIds
+     * @param  list<int>  $studentIds
      * @return array<int, list<string>> 生徒ID => 写真ごとの特徴量
      */
     private function loadSamples(array $studentIds): array
@@ -304,7 +304,7 @@ final class FaceIndex
      * 復号したものをプロセスのメモリか APCu に置いて使い回す（版番号＋顔ぶれごと）
      * 写真が rosterMemoryMaxSamples 枚より多い顔ぶれは、置かずに毎回読む（APCu を使い切らないように）
      *
-     * @param list<int> $studentIds
+     * @param  list<int>  $studentIds
      * @return array{centroids: array<int, string>, samples: array<int, list<string>>}
      */
     private function candidateSet(array $studentIds): array
@@ -338,7 +338,7 @@ final class FaceIndex
     /**
      * 写真の特徴量の平均を、長さ1にしたもの（float32 を連結したバイナリ文字列）
      *
-     * @param list<string> $packedSamples
+     * @param  list<string>  $packedSamples
      */
     private static function centroidOf(array $packedSamples): string
     {
@@ -436,7 +436,7 @@ final class FaceIndex
     /**
      * 全校の平均ベクトルを、プロセスのメモリか APCu に置いて、そのまま返す（FaceMemory）
      *
-     * @param array<int, string> $centroids
+     * @param  array<int, string>  $centroids
      * @return array<int, string>
      */
     private function toMemory(string $key, array $centroids): array

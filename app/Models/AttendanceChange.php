@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AttendanceChange extends Model
 {
     public const ACTION_CHANGE = 'change';
+
     public const ACTION_REVIEW = 'review';
 
     // この表には created_at だけがある（updated_at を書き込もうとしないようにする）

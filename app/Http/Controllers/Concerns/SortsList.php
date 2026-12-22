@@ -17,7 +17,7 @@ trait SortsList
      * @param  Builder<TModel>  $query  並び替えるクエリ（どのモデルのクエリでも使える）
      * @param  array<string, mixed>  $columns  並び替えできる列（キー => 列名 または サブクエリ）
      * @param  string  $defaultDirection  URL に向きがないときの向き（照合ログのように「新しい順」から始めたいときは 'desc'）
-     * @return array{0: string, 1: 'asc'|'desc'}  [実際に使った列のキー, 'asc' か 'desc']
+     * @return array{0: string, 1: 'asc'|'desc'} [実際に使った列のキー, 'asc' か 'desc']
      */
     protected function applySort(Builder $query, Request $request, array $columns, string $default, string $defaultDirection = 'asc'): array
     {

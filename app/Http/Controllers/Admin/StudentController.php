@@ -22,8 +22,8 @@ use App\Models\Subject;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceIndexVersion;
 use App\Services\Face\FaceQuality;
-use App\Services\SubjectClassMap;
 use App\Services\LessonPlaces;
+use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
 use App\Support\Like;
 use Carbon\CarbonImmutable;
@@ -135,7 +135,7 @@ class StudentController extends Controller
         $students = $query
             ->orderBy('student_number') // 同じ値どうしは学籍番号順（同じクラスの中など）
             ->orderBy('id')
-            ->paginate(config('app.per_page'))
+            ->paginate(config()->integer('app.per_page'))
             ->withQueryString();       // ページ送りのリンクにも、年度・検索・並び替えの条件を付ける
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示に使う）
@@ -179,16 +179,16 @@ class StudentController extends Controller
     {
         return [
             'student_number' => 'student_number',
-            'name'           => 'furigana',
+            'name' => 'furigana',
             // 学年・出席番号・クラス名は別のテーブル（その年度の在籍）にあるので、サブクエリで取り出して並び替える
-            'grade'          => Enrollment::select('enrollments.grade')
+            'grade' => Enrollment::select('enrollments.grade')
                 ->whereColumn('enrollments.student_id', 'students.id')
                 ->where('enrollments.academic_year_id', $year->id),
             // 出席番号は文字列なので、数値に変換してから並べる（9 → 11 の順になるように）
-            'attend_number'  => Enrollment::selectRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER)
+            'attend_number' => Enrollment::selectRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER)
                 ->whereColumn('enrollments.student_id', 'students.id')
                 ->where('enrollments.academic_year_id', $year->id),
-            'class'          => SchoolClass::select('school_classes.name')
+            'class' => SchoolClass::select('school_classes.name')
                 ->join('enrollments', 'enrollments.school_class_id', '=', 'school_classes.id')
                 ->whereColumn('enrollments.student_id', 'students.id')
                 ->where('enrollments.academic_year_id', $year->id),
@@ -230,7 +230,6 @@ class StudentController extends Controller
             ->with('status', "{$student->name} さんを登録しました。顔写真は一覧の「顔を登録」から後で登録できます。");
     }
 
-
     // カレンダーで表示する週は ?date=（その日を含む週。形は DateQueryRequest で確かめる）
     public function show(DateQueryRequest $request, Student $student, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
@@ -253,7 +252,7 @@ class StudentController extends Controller
         ]);
 
         // 在籍の履歴（新しい年度が上）
-        $enrollments = $student->enrollments->sortByDesc(fn (Enrollment $enrollment) => $enrollment->academicYear->year)->values();
+        $enrollments = $student->enrollments->sortByDesc(fn (Enrollment $enrollment): int => $enrollment->academicYear->year ?? 0)->values();
 
         // ?year= の年度（なければ今年度）の在籍。その年度にいなければ、いちばん新しい年度の在籍（1つもなければ null）
         $year = $this->findYear($request);
@@ -278,7 +277,7 @@ class StudentController extends Controller
     /** @return array<string, mixed> */
     private function weekCalendar(DateQueryRequest $request, Student $student, Enrollment $enrollment, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): array
     {
-        $year = $enrollment->academicYear;
+        $year = $enrollment->academicYear ?? abort(404); // 在籍には年度がある（年度を消すと在籍も消える）
 
         // 表示する週（月曜日）。指定がなければ、年度の途中なら今週、年度の外なら年度の最初の週
         $today = today();
@@ -318,15 +317,15 @@ class StudentController extends Controller
         $subjects = $this->subjectsOf($year);
 
         return view('admin.students.bulk', [
-            'year'               => $year,
-            'departments'        => Department::orderBy('id')->get(),
-            'maxGrade'           => Department::maxYears(),
-            'classes'            => $this->classesOf($year),
-            'subjects'           => $subjects,
-            'subjectOptions'     => $this->subjectOptions($subjects), // 受講する授業の検索の候補
+            'year' => $year,
+            'departments' => Department::orderBy('id')->get(),
+            'maxGrade' => Department::maxYears(),
+            'classes' => $this->classesOf($year),
+            'subjects' => $subjects,
+            'subjectOptions' => $this->subjectOptions($subjects), // 受講する授業の検索の候補
             // 受講する授業の表に最初から出す授業：入力エラーで戻ってきたときは、さっきチェックしていた授業（最初は空）
             //   前回の入力は文字列や null のこともあるので、必ず配列にする
-            'selectedSubjectIds' => array_map('intval', (array) old('subject_ids', [])),
+            'selectedSubjectIds' => self::intIds((array) old('subject_ids', [])),
         ]);
     }
 
@@ -367,7 +366,7 @@ class StudentController extends Controller
             $ids = [];
             foreach (array_chunk(array_column($rows, 'student_number'), self::BULK_CHUNK) as $numbers) {
                 $ids += Student::query()->whereIn('student_number', $numbers)->pluck('id', 'student_number')
-                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)
                     ->all();
             }
 
@@ -451,7 +450,7 @@ class StudentController extends Controller
             ->orderBy('year')
             ->get();
         if ($lockedYears->isNotEmpty()) {
-            return back()->with('error', $lockedYears->pluck('label')->join('・')
+            return back()->with('error', $lockedYears->map(static fn (AcademicYear $y): string => $y->label)->join('・')
                 .'の記録があるため、削除できません。照合から外すだけなら「照合の対象にする」のチェックを外してください。');
         }
 
@@ -506,10 +505,10 @@ class StudentController extends Controller
     private function subjectOptions($subjects): array
     {
         return $subjects->map(fn (Subject $subject): array => [
-            'id'       => $subject->id,
-            'name'     => $subject->name,
+            'id' => $subject->id,
+            'name' => $subject->name,
             'schedule' => $subject->schedule_label, // 「月曜 1限・水曜 3〜5限」（決まっていなければ「不定期」）
-            'grade'    => $subject->grade,
+            'grade' => $subject->grade,
         ])->values()->all();
     }
 
@@ -541,32 +540,50 @@ class StudentController extends Controller
         $hasOld = session()->hasOldInput();
 
         // 休学・退学の記録（初日の順）。取り消せるのは、初日を含む年度が読み取り専用でないものだけ
-        $leaves = $student->exists ? $student->leaves()->orderBy('start_date')->orderBy('id')->get() : collect();
-        $years = $leaves->isEmpty() ? collect() : AcademicYear::query()->get();
-        $removableLeaveIds = $leaves
-            ->filter(fn (StudentLeave $leave): bool => $years
-                ->first(fn (AcademicYear $y): bool => $leave->start_date->between($y->start_date, $y->end_date))
-                ?->isEditable() ?? true)
-            ->pluck('id')
-            ->all();
+        //   新しい生徒（まだ保存していない）は記録がないので、SQL を出さない
+        $leaves = $student->exists
+            ? $student->leaves()->orderBy('start_date')->orderBy('id')->get()
+            : (new StudentLeave)->newCollection();
+        $removableLeaveIds = [];
+        if ($leaves->isNotEmpty()) {
+            $years = AcademicYear::query()->get();
+            $removableLeaveIds = $leaves
+                ->filter(fn (StudentLeave $leave): bool => $years
+                    ->first(fn (AcademicYear $y): bool => $leave->start_date->between($y->start_date, $y->end_date))
+                    ?->isEditable() ?? true)
+                ->map(static fn (StudentLeave $leave): int => $leave->id)
+                ->values()
+                ->all();
+        }
 
         $subjects = $this->subjectsOf($year);
 
         return [
-            'year'               => $year,
-            'student'            => $student,
-            'enrollment'         => $enrollment,
-            'departments'        => Department::orderBy('id')->get(),
-            'maxGrade'           => Department::maxYears(),
-            'classes'            => $this->classesOf($year),
-            'subjects'           => $subjects,
-            'subjectOptions'     => $this->subjectOptions($subjects), // 受講する授業の検索の候補
-            'subjectRooms'       => $this->subjectRoomsForForm($student, $year, $hasOld), // 受講する授業ごとの教室
-            'leaves'             => $leaves,
-            'removableLeaveIds'  => $removableLeaveIds,
-            'selectedSubjectIds' => array_map('intval', $hasOld
+            'year' => $year,
+            'student' => $student,
+            'enrollment' => $enrollment,
+            'departments' => Department::orderBy('id')->get(),
+            'maxGrade' => Department::maxYears(),
+            'classes' => $this->classesOf($year),
+            'subjects' => $subjects,
+            'subjectOptions' => $this->subjectOptions($subjects), // 受講する授業の検索の候補
+            'subjectRooms' => $this->subjectRoomsForForm($student, $year, $hasOld), // 受講する授業ごとの教室
+            'leaves' => $leaves,
+            'removableLeaveIds' => $removableLeaveIds,
+            'selectedSubjectIds' => self::intIds($hasOld
                 ? (array) old('subject_ids', []) // 前回の入力は文字列や null のこともあるので、必ず配列にする
                 : ($student->exists ? $student->subjects->where('academic_year_id', $year->id)->pluck('id')->all() : [])),
         ];
+    }
+
+    /**
+     * 送られてきた ID の一覧を、整数の一覧にする（数字でない値は 0。前回の入力・pluck() の値は mixed のため）
+     *
+     * @param  array<mixed>  $ids
+     * @return list<int>
+     */
+    private static function intIds(array $ids): array
+    {
+        return array_values(array_map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0, $ids));
     }
 }

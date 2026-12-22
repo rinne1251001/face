@@ -56,7 +56,7 @@ final readonly class RecordPruner
      */
     private function massPrune(string $class, ?float $deadline): bool
     {
-        $model = new $class();
+        $model = new $class;
         if (! method_exists($model, 'prunable')) {
             return true;
         }
@@ -83,7 +83,7 @@ final readonly class RecordPruner
      */
     private function pruneEach(string $class, ?float $deadline): bool
     {
-        $model = new $class();
+        $model = new $class;
         if (! method_exists($model, 'prunable')) {
             return true;
         }

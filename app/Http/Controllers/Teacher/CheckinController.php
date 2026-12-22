@@ -21,6 +21,7 @@ use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\CheckinTime;
+use App\Services\Checkin\LessonGate;
 use App\Services\Checkin\LessonSlot;
 use App\Services\Checkin\OccurredAt;
 use App\Services\Checkin\SubjectLessonCache;
@@ -52,6 +53,7 @@ use Throwable;
 // 今日の時限とクラスは SubjectLessonCache から読む（受付のたびに、受講生全員と在籍を読まない）
 // この生徒がこの時限にこの授業を受けるか（受講者・休学中か・クラスの授業変更）と、受講者の一覧・人数は LessonRoster で決める
 //   （出席一覧の表・教室のカメラの受付と同じ判定。受講生とクラスもキャッシュから読む）
+//   その日のその時限に授業があるか・受けるか・その返事は、出席URLの受付と共通の LessonGate
 // request_id は必須（ReadsCheckinMeta）。記録した出席・タッチの記録には、受付をした先生（recorded_by_teacher_id）も残す（監査のため）
 class CheckinController extends Controller
 {
@@ -61,7 +63,8 @@ class CheckinController extends Controller
         private readonly CheckinTime $checkinTime,
         private readonly SubjectLessonCache $subjectLessons,
         private readonly FaceLookalikes $lookalikes, // 顔が似ている生徒どうしの紐づけ（照合の候補に足す）
-        private readonly LessonRoster $roster,       // この時限にこの授業を受ける生徒（受講の判定）
+        private readonly LessonRoster $roster,       // この時限にこの授業を受ける生徒（受付の画面の人数）
+        private readonly LessonGate $lessonGate,     // 授業があるか・受けるか（出席URLの受付と共通）
     ) {}
 
     // 受付の画面（カメラと、入校証リーダー）
@@ -248,11 +251,11 @@ class CheckinController extends Controller
     }
 
     // この授業の受講者（照合の候補は、これにそっくりさんを足したもの）。その日に休学中・退学済みの生徒は入れない
-    //   LessonRoster のキャッシュから読む（受付のたびに受講生の SQL を出さない）
+    //   LessonRoster のキャッシュから読む（受付のたびに受講生の SQL を出さない。LessonGate::rosterIds()）
     /** @return list<int> */
     private function rosterIds(Subject $subject, CarbonImmutable $at): array
     {
-        return array_keys($this->roster->studentsOn($subject, $at));
+        return $this->lessonGate->rosterIds($subject, $at);
     }
 
     // 照合の準備（challenges() の返事を返したあと）
@@ -296,22 +299,11 @@ class CheckinController extends Controller
             return [$this->closed($slot, $receivedAt), $occurred];
         }
 
-        if (! in_array($slot->period, $this->subjectLessons->periodsOn($subject, $within->at->startOfDay()), true)) {
-            return [$this->noLesson($slot), $occurred];
+        if (! $this->lessonGate->hasLesson($subject, $within->at, $slot->period)) {
+            return [CheckinResource::reply(LessonGate::noLessonReply("今日の{$slot->period}限", '出席は記録できません。')), $occurred];
         }
 
         return [null, $within];
-    }
-
-    // その日のその時限に、この授業がないときの返事
-    //   受付の画面を開いたあとで授業変更・休校が入った、端末にためておいた受付が届く前に時間割が変わった、など
-    //   返事は closed（受付時間の外と同じ扱い。端末は送り直さない）。文で、授業がないことを伝える
-    private function noLesson(LessonSlot $slot): JsonResponse
-    {
-        return CheckinResource::reply(CheckinReply::of(
-            CheckinResult::Closed,
-            "今日の{$slot->period}限に、この授業はありません（休校・授業変更など）。出席は記録できません。",
-        ));
     }
 
     // 受付時間の外のときの返事（端末の時刻でも、サーバーに届いた時刻でも外だった）
@@ -326,19 +318,11 @@ class CheckinController extends Controller
 
     // この生徒が、この授業のこの時限を受けないときは、その返事（受けるなら null）
     //   日付は、ほかの判定と同じ $occurred->at（判定に使う時刻を1つにそろえる）
-    //   返事には、生徒の名前・クラスも、受けない理由（受講者でない・授業変更）も入れない（どの受付の方法でも同じ文。カメラの受付と同じ）
-    //     入校証だけなら、拾った入校証をかざすだけで、持ち主の名前やクラスの予定がわかってしまう
-    //     顔認証だけなら、照合が別人を選んだときに、その人の名前がわかってしまう
+    //   返事には、生徒の名前・クラスも、受けない理由も入れない（LessonGate::notEnrolledReply()。出席URLの受付と同じ文）
     //     （入校証＋顔認証で顔が一致しないときは、MatchFace が mismatch を返すので、ここには来ない）
     private function notEnrolled(Subject $subject, Student $student, int $period, OccurredAt $occurred): ?CheckinReply
     {
         // 受講者でない・その日に休学中か退学済み・クラスの授業変更でこの時限を受けないクラス（LessonRoster::takes()）
-        if ($this->roster->takes($student, $subject, $occurred->at->startOfDay(), $period)) {
-            return null;
-        }
-
-        $hint = 'この時限のこの授業の受講者ではありません';
-
-        return CheckinReply::of(CheckinResult::NotEnrolled, "{$hint}。")->with(['hint' => $hint]);
+        return $this->lessonGate->takes($student, $subject, $occurred->at, $period) ? null : LessonGate::notEnrolledReply();
     }
 }

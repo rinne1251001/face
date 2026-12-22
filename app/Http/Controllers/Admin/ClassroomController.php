@@ -17,8 +17,8 @@ use App\Services\ClassroomLessons;
 use App\Services\LessonPlaces;
 use App\Services\WeekTimetable;
 use App\Support\Like;
-use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
 
@@ -99,7 +99,7 @@ class ClassroomController extends Controller
     {
         // まだデータベースに保存されていない中身が空のSubjectオブジェクトを生成
         // old('入力項目名')だけでなく、old('入力項目名', $subject->カラム名)と書くことができるのでcreateとeditを同じ画面にまとめられる
-        return view('admin.rooms.form', ['room' => new Classroom()]);
+        return view('admin.rooms.form', ['room' => new Classroom]);
     }
 
     // 新規作成保存処理
@@ -110,6 +110,7 @@ class ClassroomController extends Controller
 
         return redirect()->route('admin.rooms.show', $room)->with('status', '教室を追加しました。');
     }
+
     // 詳細画面
     // 教室の詳細と、この教室で行う授業の1週間のカレンダー（?date= でその日の週）
     public function show(DateQueryRequest $request, Classroom $room, WeekTimetable $timetable, ClassroomLessons $lessons, LessonPlaces $places): View
@@ -135,10 +136,11 @@ class ClassroomController extends Controller
                 ->where('academic_year_id', $yearId)
                 ->orderBy('name'),
         ]);
-        
+
         return view('admin.rooms.form', compact('room'));
 
     }
+
     // 編集保存処理
     public function update(ClassroomRequest $request, Classroom $room): RedirectResponse
     {

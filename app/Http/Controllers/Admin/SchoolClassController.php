@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Roster\SyncClassSubjects;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -22,18 +23,23 @@ use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 // クラスの一覧・追加・編集・削除（管理者のみ）
 // クラスは年度ごとに別のもの。一覧と追加は ?year=2026 の年度（なければ今年度）、編集はそのクラスの年度で行う
 // 過去の年度は読み取り専用（年度の画面で「編集を許可」したときだけ変更できる）
-// 受け持ちの教師は「教師」の画面で設定する
+// 担任は、この画面と「教師」の画面のどちらでも設定できる
+// 受講する授業（と授業ごとの教室）は、この画面と「授業」の画面の「クラス」のどちらでも設定できる（保存は Roster\SyncClassSubjects）
 class SchoolClassController extends Controller
 {
     use SortsList;        // 並び替えの共通処理（$this->applySort() が使えるようになる）
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
+
+    public function __construct(private readonly SyncClassSubjects $syncSubjects) {}
 
     // 生徒数の絞り込みの選択肢（URL の ?students= に使うキー => [画面の文字, 最小, 最大]）
     // 最大が null のものは「〜人以上」。選択肢を増やしたいときは、ここに1行足すだけ
@@ -134,10 +140,13 @@ class SchoolClassController extends Controller
         $year = $request->year();
         $data = $request->toAttributes();
         $teacherIds = $request->teacherIds();
+        $subjectIds = $request->subjectIds();
+        $subjectRooms = $request->subjectRooms();
 
-        $schoolClass = DB::transaction(function () use ($year, $data, $teacherIds): SchoolClass {
+        $schoolClass = DB::transaction(function () use ($year, $data, $teacherIds, $subjectIds, $subjectRooms): SchoolClass {
             $schoolClass = $year->schoolClasses()->create($data);
             $schoolClass->teachers()->sync($teacherIds); // 担任
+            $this->syncSubjects->handle($schoolClass, $subjectIds, $subjectRooms); // 受講する授業と、授業ごとの教室
 
             return $schoolClass;
         });
@@ -217,7 +226,7 @@ class SchoolClassController extends Controller
             'hasNextWeek' => $monday->copy()->addWeek()->lte($year->end_date),
         ]);
     }
-    
+
     // 編集画面（読み取り専用の年度のクラスなら、見るだけの画面になる）
     public function edit(SchoolClass $schoolClass): View
     {
@@ -229,11 +238,15 @@ class SchoolClassController extends Controller
         $year = $request->year(); // クラスの年度
         $data = $request->toAttributes();
         $teacherIds = $request->teacherIds();
+        $subjectIds = $request->subjectIds();
+        $subjectRooms = $request->subjectRooms();
 
-        DB::transaction(function () use ($schoolClass, $data, $teacherIds): void {
+        DB::transaction(function () use ($schoolClass, $data, $teacherIds, $subjectIds, $subjectRooms): void {
             $schoolClass->update($data);
             // 担任（チェックを外した教師は外れる。クラスは1つの年度にしかないので、ほかの年度の受け持ちには影響しない）
             $schoolClass->teachers()->sync($teacherIds);
+            // 受講する授業（チェックを外した授業は外れる）と、授業ごとの教室
+            $this->syncSubjects->handle($schoolClass, $subjectIds, $subjectRooms);
         });
 
         return redirect()->route('admin.classes.show', [$schoolClass, 'year' => $year->year])->with('status', '保存しました。');
@@ -254,10 +267,12 @@ class SchoolClassController extends Controller
         return redirect()->route('admin.classes.index', ['year' => $year->year])->with('status', '削除しました。');
     }
 
-    // フォーム画面に渡すデータ（年度・クラスと、教室・学年・担任の選択肢）
+    // フォーム画面に渡すデータ（年度・クラスと、教室・学年・担任・受講する授業の選択肢）
     /** @return array<string, mixed> */
     private function formData(AcademicYear $year, SchoolClass $schoolClass): array
     {
+        $hasOld = session()->hasOldInput();
+
         // いまの担任（入力エラーで戻ってきたときは、さっき選んでいた教師）
         $selectedTeacherIds = session()->hasOldInput()
             ? array_map('intval', array_filter((array) old('teacher_ids', []), 'is_numeric'))
@@ -270,6 +285,10 @@ class SchoolClassController extends Controller
             ->orderBy('id')
             ->get(['id', 'name', 'login_id', 'can_login']);
 
+        // 受講する授業の選択肢：その年度の授業（時間割の順）
+        //   曜日ごとの「教室と担当教師」の行と教室も読み込む（教室の列で、選べる教室と、このクラスの行の教室に使う）
+        $subjects = Subject::with('schedules.rooms.classroom')->where('subjects.academic_year_id', $year->id)->orderBySchedule()->get();
+
         return [
             'year' => $year,
             'schoolClass' => $schoolClass,
@@ -277,6 +296,12 @@ class SchoolClassController extends Controller
             'maxGrade' => Department::maxYears(),
             // いまの担任（画面を開いたときに、下の一覧に並べておく）
             'selectedTeachers' => $teachers->whereIn('id', $selectedTeacherIds)->values(),
+            // 受講する授業（partials.subject-picker）。いま受けている授業（入力エラーで戻ってきたときは、さっき選んでいた授業）
+            'subjects' => $subjects,
+            'selectedSubjectIds' => self::intIds($hasOld
+                ? Arr::wrap(old('subject_ids', []))
+                : ($schoolClass->exists ? $schoolClass->subjects()->pluck('subjects.id')->all() : [])),
+            'subjectRooms' => $this->subjectRoomsForForm($schoolClass, $subjects, $hasOld), // 授業ごとの、このクラスの行の教室
             // ---- ここから下は JavaScript に渡す（@json）。担任の欄で、名前・ログインIDで検索する候補 ----
             'teacherOptions' => $teachers->map(fn (Teacher $teacher): array => [
                 'id' => $teacher->id,
@@ -285,6 +310,50 @@ class SchoolClassController extends Controller
                 'can_login' => $teacher->can_login, // false なら「ログインできない設定」と小さく出す
             ])->values(),
         ];
+    }
+
+    /**
+     * 受講する授業ごとの、このクラスの行の教室（授業ID => 曜日 => 教室ID）。partials.subject-picker の教室の列の初期値
+     *   入力エラーで戻ってきたときは、さっきの入力。そうでなければ、時間割入力のこのクラスの行
+     *   教室がない行（「指定なし」）は ''（画面で手で「指定なし」にしたのと同じ扱い。開いただけで自動の教室に変わらないように）
+     *
+     * @param  Collection<int, Subject>  $subjects  formData() の授業（schedules.rooms を読み込んである）
+     * @return array<int, array<int, int|string>>
+     */
+    private function subjectRoomsForForm(SchoolClass $schoolClass, Collection $subjects, bool $hasOld): array
+    {
+        $rooms = [];
+        if ($hasOld) {
+            foreach (Arr::wrap(old('subject_rooms')) as $subjectId => $days) {
+                foreach (Arr::wrap($days) as $day => $classroomId) {
+                    if (is_numeric($subjectId) && is_numeric($day)) {
+                        $rooms[(int) $subjectId][(int) $day] = is_numeric($classroomId) ? (int) $classroomId : '';
+                    }
+                }
+            }
+        } elseif ($schoolClass->exists) {
+            foreach ($subjects as $subject) {
+                foreach ($subject->schedules as $schedule) {
+                    $row = $schedule->rooms->firstWhere('school_class_id', $schoolClass->id);
+                    if ($row !== null) {
+                        $rooms[$subject->id][$schedule->day_of_week] = $row->classroom_id ?? '';
+                    }
+                }
+            }
+        }
+
+        return $rooms;
+    }
+
+    /**
+     * 送られてきた ID の一覧を、整数の一覧にする（数字でない値は除く。前回の入力・pluck() の値は mixed のため）
+     *
+     * @param  array<mixed>  $ids
+     * @return list<int>
+     */
+    private static function intIds(array $ids): array
+    {
+        return array_values(array_map('intval', array_filter($ids, 'is_numeric')));
     }
 
     // 一覧で並び替えできる列（URL の ?sort= に使うキー => 並び替えに使う列）

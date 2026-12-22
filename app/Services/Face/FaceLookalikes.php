@@ -46,6 +46,7 @@ use Illuminate\Support\Facades\Log;
 final readonly class FaceLookalikes
 {
     private const TABLE = 'face_lookalikes';
+
     private const INSERT_CHUNK = 500;
 
     public function __construct(
@@ -66,7 +67,7 @@ final readonly class FaceLookalikes
     /**
      * 生徒たちと、そのそっくりさん（重複なし・小さい順）
      *
-     * @param list<int> $studentIds
+     * @param  list<int>  $studentIds
      * @return list<int>
      */
     public function withLookalikes(array $studentIds): array
@@ -199,7 +200,7 @@ final readonly class FaceLookalikes
     /**
      * 全員の組み合わせを計算して、表を入れ替える
      *
-     * @param array<int, string> $centroids
+     * @param  array<int, string>  $centroids
      * @return int 紐づけた組の数
      */
     private function rebuildFrom(array $centroids): int
@@ -236,8 +237,8 @@ final readonly class FaceLookalikes
     /**
      * 変わった生徒の分だけ計算し直す（その生徒が入っている組を消して、いまの平均ベクトルで組み直す）
      *
-     * @param list<int> $changed
-     * @param array<int, string> $centroids
+     * @param  list<int>  $changed
+     * @param  array<int, string>  $centroids
      */
     private function refreshFor(array $changed, array $centroids): void
     {
@@ -273,8 +274,8 @@ final readonly class FaceLookalikes
     /**
      * 前回の控えと比べて、平均ベクトルが変わった・増えた・いなくなった生徒
      *
-     * @param array<int, string> $previous
-     * @param array<int, string> $current
+     * @param  array<int, string>  $previous
+     * @param  array<int, string>  $current
      * @return list<int>
      */
     private function changedIds(array $previous, array $current): array
@@ -293,7 +294,7 @@ final readonly class FaceLookalikes
     }
 
     /**
-     * @param array<int, string> $centroids
+     * @param  array<int, string>  $centroids
      * @return array<int, list<float>>
      */
     private function unpackAll(array $centroids): array
@@ -353,7 +354,7 @@ final readonly class FaceLookalikes
     /**
      * @template T
      *
-     * @param callable(): T $callback
+     * @param  callable(): T  $callback
      * @return T|null ロックを取れなかったら null
      */
     private function withLock(callable $callback): mixed

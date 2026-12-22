@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Teacher\RemoteLinkRequest;
 use App\Models\AcademicYear;
+use App\Models\Attendance;
 use App\Models\RemoteLink;
 use App\Models\Subject;
 use App\Models\Teacher;
@@ -28,6 +29,9 @@ class RemoteLinkController extends Controller
     use CurrentTeacher; // currentTeacher()（ログイン中の教師。ルートの auth:teacher で確かめ済み）
 
     private const PER_PAGE = 20;
+
+    // 同じ端末の印に使う文字（1台目が A。27台目からは 27・28… の数字。sharedDevices()）
+    private const DEVICE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
     // 一覧：新しい日付・時限から。人数は、その出席URLで記録した出席の数。いま受付中かも出す（$now）
     public function index(Request $request, CheckinTime $time): View
@@ -64,6 +68,7 @@ class RemoteLinkController extends Controller
             'subjects' => $subjects,
             'periods' => $periods->periods,
             'records' => null,
+            'sharedDevices' => [],
         ]);
     }
 
@@ -81,21 +86,24 @@ class RemoteLinkController extends Controller
         return redirect()->route('teacher.remote-links.index')->with('status', '出席URLを発行しました。');
     }
 
-    // 編集の画面：URL（コピーできる）と、この出席URLで記録した出席（時刻・生徒・状態・IP アドレス・ブラウザ）も出す
-    //   IP アドレス・ブラウザは照合ログに入っている（照合ログを消したあとの記録では出ない）
+    // 編集の画面：URL（コピーできる）と、この出席URLで記録した出席（時刻・生徒・状態・端末・IP アドレス・ブラウザ）も出す
+    //   端末・IP アドレス・ブラウザは照合ログに入っている（照合ログを消したあとの記録では出ない）
+    //   端末 … 同じ端末から2人以上が記録していたら、端末ごとに A・B… の印を付ける（その記録には「要確認」も付いている）
     public function edit(Request $request, RemoteLink $remoteLink, SchoolPeriods $periods): View
     {
         $teacher = $this->currentTeacher($request);
+        $records = $remoteLink->attendances()
+            ->with(['student', 'matchLog'])
+            ->orderBy('checked_at')
+            ->orderBy('id')
+            ->get();
 
         return view('teacher.remote-links.form', [
             'link' => $remoteLink,
             'subjects' => $this->subjectChoices($teacher, $remoteLink->subject),
             'periods' => $periods->periods,
-            'records' => $remoteLink->attendances()
-                ->with(['student', 'matchLog'])
-                ->orderBy('checked_at')
-                ->orderBy('id')
-                ->get(),
+            'records' => $records,
+            'sharedDevices' => self::sharedDevices($records), // 出席の ID => 端末の印（A・B…）
         ]);
     }
 
@@ -110,6 +118,41 @@ class RemoteLinkController extends Controller
         }
 
         return redirect()->route('teacher.remote-links.index')->with('status', '出席URLを更新しました。');
+    }
+
+    /**
+     * 同じ端末から2人以上が記録した出席に、端末ごとの印（A・B…）を付ける（ほかの出席には付けない）
+     *
+     * @param  Collection<int, Attendance>  $records
+     * @return array<int, string> 出席の ID => 端末の印
+     */
+    private static function sharedDevices(Collection $records): array
+    {
+        $students = []; // 端末の目印 => [生徒ID => true]
+        foreach ($records as $record) {
+            $hash = $record->matchLog?->device_hash;
+            if ($hash !== null) {
+                $students[$hash][$record->student_id] = true;
+            }
+        }
+
+        $labels = []; // 端末の目印 => 印（A〜Z。27台目からは 27・28…）
+        foreach ($students as $hash => $ids) {
+            if (count($ids) >= 2) {
+                $n = count($labels);
+                $labels[$hash] = $n < strlen(self::DEVICE_LETTERS) ? substr(self::DEVICE_LETTERS, $n, 1) : (string) ($n + 1);
+            }
+        }
+
+        $marks = [];
+        foreach ($records as $record) {
+            $hash = $record->matchLog?->device_hash;
+            if ($hash !== null && isset($labels[$hash])) {
+                $marks[$record->id] = $labels[$hash];
+            }
+        }
+
+        return $marks;
     }
 
     /**

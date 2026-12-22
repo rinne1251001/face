@@ -9,10 +9,12 @@ use App\Actions\Checkin\FaceMatchStatus;
 use App\Actions\Checkin\MatchFace;
 use App\Actions\Checkin\RecordAttendance;
 use App\Enums\AttendanceMethod;
+use App\Enums\TimeSource;
 use App\Http\Requests\Remote\RemoteCheckinRequest;
 use App\Http\Requests\Remote\RemoteIdentifyRequest;
 use App\Http\Resources\CheckinResource;
 use App\Models\Attendance;
+use App\Models\FaceSample;
 use App\Models\RemoteLink;
 use App\Models\Student;
 use App\Models\Subject;
@@ -22,10 +24,10 @@ use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\CheckinTime;
+use App\Services\Checkin\LessonGate;
 use App\Services\Checkin\LessonSlot;
-use App\Services\Checkin\SubjectLessonCache;
+use App\Services\Checkin\OccurredAt;
 use App\Services\Face\FaceLookalikes;
-use App\Services\LessonRoster;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,16 +35,21 @@ use Illuminate\Http\Response;
 
 // 出席URL（/remote/{token}。App\Models\RemoteLink）：生徒が自分の端末で出席を記録する。ログインはいらない
 //   流れ：画面を開く（show）→ 学籍番号とキーワード（identify）→ 顔認証（store）
-//     identify … 受付時間か → 学籍番号とキーワードが合うか → その日のその時限に授業があるか → 受講者か → 記録済みか
-//                すべて通れば、生徒をセッションに入れて、使い捨ての値を1つ発行する（このあとの顔認証で使う）
-//                生徒の名前は、まだ返さない（キーワードを知っている人が、学籍番号から名前を調べられないように）
+//     identify … 受付時間か → キーワードが合うか → その日のその時限に授業があるか → 学籍番号の生徒が受講者か
+//                → 顔写真があるか → 記録済みか。すべて通れば、生徒をセッションに入れて、使い捨ての値を1つ発行する
+//                生徒の名前と、出欠の種類（出席・遅刻・公欠・欠席）は、まだ返さない
+//                （URL とキーワードを知っている人が、学籍番号からクラスメートの名前や出欠を調べられないように）
 //     store    … セッションの生徒の顔とだけ比べる（入校証ありの受付と同じ MatchFace の verify。学籍番号は、入校証の代わり）
-//                一致したら、記録の方法を URL（AttendanceMethod::Url）にして記録する。名前を返すのはここ
+//                一致したら、記録の方法を URL（AttendanceMethod::Url）にして記録する。名前と出欠の種類を返すのはここ
+//   返事は、ほかの受付と同じ形（CheckinReply → CheckinResource。{ result, message, ... }）
+//   授業があるか・受講者か・その返事は、先生の受付と共通の LessonGate
 //   受付時間は、先生が出席URLごとに決めた時間（教室のカメラの受付時間とは別）。受付時間の中は出席（RemoteLink::window()）
 //   判定に使う時刻は、サーバーに届いた時刻（生徒の端末の時計は使わない。端末に受付をためておく仕組みもない）
-//   監査：照合ログに、送ってきた端末の IP アドレスとブラウザも残す（断った照合も含む）。
+//     送り直し（同じ request_id の最初の送信が届いていた）は、最初の送信が届いた時刻で判定する（MatchFace::firstReceivedAt()）
+//   監査：照合ログに、送ってきた端末の IP アドレス・ブラウザ・端末の目印も残す（断った照合も含む）。
 //         照合ログに残らない断り（学籍番号・キーワードの間違いなど）は、受付の監査ログに残す（CheckinAudit::remoteRejected()）
-//   回数制限は、ルートの throttle:remote-identify（学籍番号ごと・接続元ごと）と throttle:remote-checkin（接続元ごと）
+//   同じ端末から：同じ出席URLで、同じ端末からほかの生徒も記録したら、どちらの出席にも「要確認」を付ける（flagSharedDevice()）
+//   回数制限は、ルートの throttle:remote-identify（学籍番号＋接続元ごと・接続元ごと）と throttle:remote-checkin（接続元ごと）
 class RemoteCheckinController extends Controller
 {
     // セッションに入れる、学籍番号とキーワードが合った生徒（後ろに出席URLの id を付ける）
@@ -50,8 +57,7 @@ class RemoteCheckinController extends Controller
 
     public function __construct(
         private readonly CheckinTime $checkinTime,
-        private readonly SubjectLessonCache $subjectLessons,
-        private readonly LessonRoster $roster,
+        private readonly LessonGate $lessonGate,
         private readonly FaceLookalikes $lookalikes,
         private readonly CheckinAudit $audit,
     ) {}
@@ -73,72 +79,90 @@ class RemoteCheckinController extends Controller
     }
 
     // 学籍番号とキーワード（合っていれば、顔認証に進む）
+    //   返事で、学籍番号が「ある・ない」「受講者・受講者でない」を区別しない（どちらも invalid の同じ文）
+    //   授業があるかは、学籍番号を調べる前に確かめる（授業がないことは、学籍番号が正しいかとは関係がない）
+    //   顔写真がない（no_face）・記録済み（already）は、受講者だとわかってから返すので、キーワードを知っている人には
+    //   「この学籍番号の生徒が、この授業の受講者だ」ということまではわかる。クラスメートどうしで知っていることなので、受け入れる
     public function identify(RemoteIdentifyRequest $request, RemoteLink $remoteLink, ChallengeIssuer $issuer): JsonResponse
     {
         $now = $this->checkinTime->now();
         $subject = $this->subjectOf($remoteLink);
+        $date = $this->lessonDate($remoteLink);
 
-        // 1. 受付時間か（学籍番号・キーワードを確かめる前に断る。受付時間の外には、合っているかどうかも教えない）
+        // 1. 受付時間か（キーワードを確かめる前に断る。受付時間の外には、合っているかどうかも教えない）
         if (! $remoteLink->window()->isOpenAt($now)) {
-            return $this->rejected($request, $remoteLink, null, 'closed', CheckinResult::Closed->value, $this->closedMessage($remoteLink, $now));
+            return $this->rejected($request, $remoteLink, null, 'closed', CheckinReply::of(CheckinResult::Closed, $this->closedMessage($remoteLink, $now)));
         }
 
-        // 2. 学籍番号とキーワード（どちらが違っていても同じ返事。停止中の生徒は、学籍番号が違うのと同じ扱い）
+        // 2. キーワード（違っていれば、学籍番号は調べない）
+        if (! $remoteLink->keywordMatches($request->keyword())) {
+            return $this->rejected($request, $remoteLink, null, 'invalid', self::invalidReply());
+        }
+
+        // 3. その日のその時限に、この授業があるか（出席URLを発行したあとで、休校・授業変更が入ったとき）
+        if (! $this->lessonGate->hasLesson($subject, $date, $remoteLink->period)) {
+            return $this->rejected($request, $remoteLink, null, 'no_lesson', $this->noLessonReply($remoteLink));
+        }
+
+        // 4. 学籍番号の生徒が、この時限のこの授業の受講者か（停止中の生徒・受講者でない・休学中・授業変更で受けない）
+        //    「学籍番号が違う」と同じ返事にする（監査ログには、受講者でない生徒の ID を残す）
         $student = Student::query()
             ->where('student_number', $request->studentNumber())
             ->where('is_active', true)
             ->first();
-        $keywordOk = $remoteLink->keywordMatches($request->keyword());
-        if ($student === null || ! $keywordOk) {
-            return $this->rejected($request, $remoteLink, null, 'invalid', 'invalid', '学籍番号かキーワードが違います。');
+        if ($student === null) {
+            return $this->rejected($request, $remoteLink, null, 'invalid', self::invalidReply());
+        }
+        if (! $this->lessonGate->takes($student, $subject, $date, $remoteLink->period)) {
+            return $this->rejected($request, $remoteLink, $student->id, 'not_enrolled', self::invalidReply());
         }
 
-        // 3. その日のその時限に、この授業があるか（出席URLを発行したあとで、休校・授業変更が入ったとき）
-        if (! $this->hasLesson($remoteLink, $subject)) {
-            return $this->rejected($request, $remoteLink, $student->id, 'no_lesson', CheckinResult::Closed->value, $this->noLessonMessage($remoteLink));
+        // 5. 顔写真が登録されているか（ないと、何度やっても一致しない。照合に使うのと同じ版の写真だけを数える）
+        $hasFace = FaceSample::query()
+            ->where('student_id', $student->id)
+            ->where('model_version', config()->string('face.model_version'))
+            ->exists();
+        if (! $hasFace) {
+            return $this->rejected($request, $remoteLink, $student->id, 'no_face', CheckinReply::of(
+                CheckinResult::NoFace,
+                '顔写真が登録されていないため、出席URLでは記録できません。先生に伝えてください。',
+            ));
         }
 
-        // 4. この時限のこの授業の受講者か（受講者でない・休学中・退学済み・クラスの授業変更で受けない）
-        if (! $this->takes($student, $subject, $remoteLink)) {
-            return $this->rejected($request, $remoteLink, $student->id, 'not_enrolled', CheckinResult::NotEnrolled->value, 'この授業の受講者ではありません。先生に確かめてください。');
-        }
-
-        // 5. もう記録があれば、顔認証はしない（教室のカメラ・先生の受付・手動で記録済み、またはこの出席URLで記録済み）
-        $existing = Attendance::query()
+        // 6. もう記録があれば、顔認証はしない（出欠の種類は言わない。顔が一致するまでは、本人かわからないため）
+        $recorded = Attendance::query()
             ->where('student_id', $student->id)
             ->where('subject_id', $subject->id)
             ->where('date', $remoteLink->date)
             ->where('period', $remoteLink->period)
-            ->first();
-        if ($existing !== null) {
-            return response()->json([
-                'result' => CheckinResult::Already->value,
-                'message' => "この授業はもう記録されています（{$existing->statusLabel()}）。",
-            ]);
+            ->exists();
+        if ($recorded) {
+            return CheckinResource::reply(CheckinReply::of(CheckinResult::Already, 'この授業は、もう記録されています。'));
         }
 
-        // 6. 顔認証へ：生徒をセッションに入れて、使い捨ての値を1つ発行する
+        // 7. 顔認証へ：生徒をセッションに入れて、使い捨ての値を1つ発行する
         //    まだ使われていない値は、出席URL・ブラウザのセッションごとに数える（多すぎると 0 個。ChallengeIssuer::issue()）
         $request->session()->put(self::SESSION_KEY.$remoteLink->id, $student->id);
         $challenges = $issuer->issue(['remote_link_id' => $remoteLink->id], $issuer->loginKey($request->session(), 'remote'), $now, 1);
         if ($issuer->enabled() && $challenges === []) {
-            return response()->json(['result' => 'retry', 'message' => '混み合っています。少し待ってから、もう一度お願いします。']);
+            return CheckinResource::reply(CheckinReply::of(CheckinResult::Busy, '混み合っています。少し待ってから、もう一度お願いします。'));
         }
 
-        return response()->json([
-            'result' => CheckinResult::Ready->value,
-            'message' => 'カメラに顔を向けてください。',
-            'challenge' => isset($challenges[0]) ? ['nonce' => $challenges[0]['nonce'], 'action' => $challenges[0]['action']] : null,
-        ]);
+        // 使い捨ての値と、求める動作（使わない設定なら null）
+        return CheckinResource::reply(CheckinReply::of(CheckinResult::Ready, 'カメラに顔を向けてください。')->with([
+            'challenge_nonce' => $challenges[0]['nonce'] ?? null,
+            'challenge_action' => $challenges[0]['action'] ?? null,
+        ]));
     }
 
     // 顔認証（セッションの生徒の顔とだけ比べる）→ 一致したら記録する
     public function store(RemoteCheckinRequest $request, RemoteLink $remoteLink, MatchFace $matchFace, RecordAttendance $record): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
-        $occurred = $this->checkinTime->resolve(null, $receivedAt); // 判定に使う時刻は、サーバーに届いた時刻
         $subject = $this->subjectOf($remoteLink);
+        $date = $this->lessonDate($remoteLink);
         $source = ['remote_link_id' => $remoteLink->id]; // だれの受付か（照合ログ・出席の記録に残す）
+        $client = $request->clientInfo($remoteLink->id);  // 照合ログに残す、送ってきた端末の情報
 
         // 0. 学籍番号とキーワードが合った生徒（セッションが切れた・別の出席URLの画面から送った ときは、最初からやり直してもらう）
         $studentId = $request->session()->get(self::SESSION_KEY.$remoteLink->id);
@@ -146,35 +170,50 @@ class RemoteCheckinController extends Controller
             ? Student::query()->whereKey($studentId)->where('is_active', true)->first()
             : null;
         if ($student === null) {
-            return $this->rejected($request, $remoteLink, null, 'restart', 'restart', '最初から、学籍番号とキーワードを入れ直してください。');
+            return $this->rejected($request, $remoteLink, null, 'restart', CheckinReply::of(
+                CheckinResult::Restart,
+                '最初から、学籍番号とキーワードを入れ直してください。',
+            ));
         }
 
-        // 1. 受付時間か・授業があるか・受講者か（学籍番号を入れたあとで、時間が過ぎた・授業変更が入ったとき）
-        if (! $remoteLink->window()->isOpenAt($occurred->at)) {
-            return $this->rejected($request, $remoteLink, $student->id, 'closed', CheckinResult::Closed->value, $this->closedMessage($remoteLink, $receivedAt));
-        }
-        if (! $this->hasLesson($remoteLink, $subject)) {
-            return $this->rejected($request, $remoteLink, $student->id, 'no_lesson', CheckinResult::Closed->value, $this->noLessonMessage($remoteLink));
-        }
-        if (! $this->takes($student, $subject, $remoteLink)) {
-            return $this->rejected($request, $remoteLink, $student->id, 'not_enrolled', CheckinResult::NotEnrolled->value, 'この授業の受講者ではありません。先生に確かめてください。');
+        // 1. 判定に使う時刻
+        //    送り直し（同じ request_id の最初の送信が、この出席URLから届いていた）なら、最初の送信が届いた時刻
+        //    最初の送信は、受付時間・授業・受講者を確かめてから照合しているので、ここでは確かめ直さない
+        //    （返事だけが回線で失われて、送り直しが受付時間を過ぎて届いたときに「受付は終わりました」と出さないように）
+        //    中身が最初の送信と同じか（特徴量・使い捨ての値・同じ生徒）は、MatchFace の手順 0 が確かめる（違えば 409）
+        $firstAt = $matchFace->firstReceivedAt($request->requestId(), $source);
+        $occurred = $firstAt === null
+            ? $this->checkinTime->resolve(null, $receivedAt)
+            : new OccurredAt($firstAt, TimeSource::Server, $receivedAt);
+
+        if ($firstAt === null) {
+            // 2. 受付時間か・授業があるか・受講者か（学籍番号を入れたあとで、時間が過ぎた・授業変更が入ったとき）
+            if (! $remoteLink->window()->isOpenAt($occurred->at)) {
+                return $this->rejected($request, $remoteLink, $student->id, 'closed', CheckinReply::of(CheckinResult::Closed, $this->closedMessage($remoteLink, $receivedAt)));
+            }
+            if (! $this->lessonGate->hasLesson($subject, $date, $remoteLink->period)) {
+                return $this->rejected($request, $remoteLink, $student->id, 'no_lesson', $this->noLessonReply($remoteLink));
+            }
+            if (! $this->lessonGate->takes($student, $subject, $date, $remoteLink->period)) {
+                return $this->rejected($request, $remoteLink, $student->id, 'not_enrolled', LessonGate::notEnrolledReply());
+            }
         }
 
-        // 2. 使い捨ての値 → なりすまし対策 → 照合 → 使い回しの検知 → 照合ログ（MatchFace）
+        // 3. 使い捨ての値 → なりすまし対策 → 照合 → 使い回しの検知 → 照合ログ（MatchFace）
         //    学籍番号の生徒を「入校証の持ち主」として渡す（その生徒の写真と、比べる相手の写真を比べる verify）
         //    比べる相手は、この授業の受講者と、そのそっくりさん（先生の受付の、入校証ありのときと同じ）
         $candidates = array_values(array_diff(
-            $this->lookalikes->withLookalikes(array_keys($this->roster->studentsOn($subject, $this->lessonDate($remoteLink)))),
+            $this->lookalikes->withLookalikes($this->lessonGate->rosterIds($subject, $date)),
             [$student->id],
         ));
-        $match = $matchFace->handle($request->faceSubmission(), $student, $candidates, $source, $occurred, $request->clientInfo());
+        $match = $matchFace->handle($request->faceSubmission(), $student, $candidates, $source, $occurred, $client);
         if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
-            $this->audit->remoteRejected($match->status->value, $remoteLink->id, $student->id, $request->ip(), $request->clientInfo()['user_agent']);
+            $this->audit->remoteRejected($match->status->value, $remoteLink->id, $student->id, $request->ip(), $client['user_agent']);
 
             return CheckinResource::reply($this->faceRejected($match));
         }
 
-        // 3. 記録（方法は URL。受付時間の中は出席。再送は「記録しました」、先に記録済みなら「記録済み」）
+        // 4. 記録（方法は URL。受付時間の中は出席。再送は「記録しました」、先に記録済みなら「記録済み」）
         $outcome = $record->handle(
             $student,
             [new LessonSlot($subject, $remoteLink->period, $remoteLink->window())],
@@ -185,7 +224,45 @@ class RemoteCheckinController extends Controller
             $match->log?->id,
         );
 
+        // 5. 同じ端末から、この出席URLでほかの生徒も記録していたら「要確認」を付ける（生徒への返事には出さない）
+        if ($outcome->recorded !== []) {
+            $this->flagSharedDevice($remoteLink, $client['device_hash']);
+        }
+
         return CheckinResource::reply(CheckinResponse::from($outcome));
+    }
+
+    /**
+     * 同じ出席URLで、同じ端末（端末の目印 device_hash が同じ）から2人以上の生徒が記録していたら、その全員の出席に「要確認」を付ける
+     *   「友達のスマホで代わりに記録する」を、先生が出席一覧の「要確認」で確かめられるようにする
+     *   どちらが代わりに記録したかはわからないので、どちらにも付ける。先生が「確認済みにする」で外せる（ConfirmReviews）
+     *   先生が表から変えた記録（方法が手動になったもの）には付けない
+     *   IP アドレスは目印にしない（教室で使うと、全員が学校の同じ IP アドレスになるため）
+     *   記録を作ったあとで数えるので、同じ端末から同時に2人が送っても、あとに数えた方が2人とも見つける
+     */
+    private function flagSharedDevice(RemoteLink $link, ?string $deviceHash): void
+    {
+        if ($deviceHash === null) {
+            return;
+        }
+
+        $ids = Attendance::query()
+            ->join('match_logs', 'match_logs.id', '=', 'attendances.match_log_id')
+            ->where('attendances.remote_link_id', $link->id)
+            ->where('attendances.method', AttendanceMethod::Url)
+            ->where('match_logs.device_hash', $deviceHash)
+            ->get(['attendances.id', 'attendances.student_id']);
+        if ($ids->pluck('student_id')->unique()->count() < 2) {
+            return;
+        }
+
+        Attendance::query()->whereKey($ids->pluck('id')->all())->where('needs_review', false)->update(['needs_review' => true]);
+    }
+
+    // 学籍番号かキーワードが違う・受講者でないときの返事（どれかは教えない）
+    private static function invalidReply(): CheckinReply
+    {
+        return CheckinReply::of(CheckinResult::Invalid, '学籍番号かキーワードが違うか、この授業の受講者ではありません。');
     }
 
     // 顔認証で記録まで進まなかったときの返事（生徒の名前は返さない。学籍番号を入れただけの人に、名前がわからないように）
@@ -203,12 +280,12 @@ class RemoteCheckinController extends Controller
     }
 
     // 断ったときの返事（受付の監査ログにも残す）
-    private function rejected(Request $request, RemoteLink $link, ?int $studentId, string $reason, string $result, string $message): JsonResponse
+    private function rejected(Request $request, RemoteLink $link, ?int $studentId, string $reason, CheckinReply $reply): JsonResponse
     {
         $userAgent = $request->userAgent();
         $this->audit->remoteRejected($reason, $link->id, $studentId, $request->ip(), $userAgent === null ? null : mb_substr($userAgent, 0, 255));
 
-        return response()->json(['result' => $result, 'message' => $message]);
+        return CheckinResource::reply($reply);
     }
 
     private function closedMessage(RemoteLink $link, CarbonImmutable $now): string
@@ -221,21 +298,9 @@ class RemoteCheckinController extends Controller
             : "受付は {$when} からです。";
     }
 
-    private function noLessonMessage(RemoteLink $link): string
+    private function noLessonReply(RemoteLink $link): CheckinReply
     {
-        return "{$link->lessonLabel()}に、この授業はありません（休校・授業変更など）。先生に確かめてください。";
-    }
-
-    // その日のその時限に、この授業があるか（祝日・休校・授業の期間・全クラスが授業変更でやめた時限なら、ない。出席受付と同じ）
-    private function hasLesson(RemoteLink $link, Subject $subject): bool
-    {
-        return in_array($link->period, $this->subjectLessons->periodsOn($subject, $this->lessonDate($link)), true);
-    }
-
-    // この生徒が、その日のその時限にこの授業を受けるか（受講者・休学中か・クラスの授業変更。LessonRoster::takes()）
-    private function takes(Student $student, Subject $subject, RemoteLink $link): bool
-    {
-        return $this->roster->takes($student, $subject, $this->lessonDate($link), $link->period);
+        return LessonGate::noLessonReply($link->lessonLabel(), '先生に確かめてください。');
     }
 
     private function lessonDate(RemoteLink $link): CarbonImmutable

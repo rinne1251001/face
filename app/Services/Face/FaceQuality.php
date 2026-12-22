@@ -21,6 +21,7 @@ use stdClass;
 final class FaceQuality
 {
     private const CACHE_DAYS = 30;  // levels() の結果をキャッシュしておく日数（使われなくなった古いキーが消えるまで）
+
     private const CHUNK_SIZE = 200; // levels() で、キャッシュの読み書きと写真の読み込みをまとめてする人数
 
     /**
@@ -28,8 +29,8 @@ final class FaceQuality
      *
      * @param  Collection<int, FaceSample>  $samples  生徒1人分の写真（embedding と model_version を読み込んでおく）
      * @return array{level: string, label: string, passed: int, usable: int, scores: array<int, float>}
-     *   level … none（今のモデルの写真がない）／few（1枚だけで判定できない）／good／fair／poor
-     *   scores … 写真ID => 一番似ているほかの写真との類似度（一覧で、低い写真に印を付ける）
+     *                                                                                                  level … none（今のモデルの写真がない）／few（1枚だけで判定できない）／good／fair／poor
+     *                                                                                                  scores … 写真ID => 一番似ているほかの写真との類似度（一覧で、低い写真に印を付ける）
      */
     public function of(Collection $samples): array
     {
@@ -68,7 +69,7 @@ final class FaceQuality
 
         $level = match (true) {
             $result['passed'] === $usable->count() => 'good',
-            $result['passed'] * 2 >= $usable->count() => 'fair',
+            $usable->count() <= $result['passed'] * 2 => 'fair',
             default => 'poor',
         };
         $label = ['good' => '良い', 'fair' => 'ふつう', 'poor' => '要再登録'][$level];

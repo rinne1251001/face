@@ -19,7 +19,7 @@ return [
     ],
 
     // HSTS（Strict-Transport-Security）：「このサイトは https でしか開かない」とブラウザに覚えさせる
-    //   https で開いたときだけ付ける（リバースプロキシの後ろでは、bootstrap/app.php の trustProxies を設定しないと https と分からない）
+    //   https で開いたときだけ付ける（リバースプロキシの後ろでは、config/trustedproxy.php（.env の TRUSTED_PROXIES）を設定しないと https と分からない）
     //   一度覚えさせると、max_age 秒たつまで http に戻せないので、短い期間から始める
     //   https で問題なく動くのを確かめたら、1年（31536000）まで延ばす。0 なら付けない
     //   include_subdomains … 同じドメインの下のほかのサービス（*.学校.ac.jp）にも https を強いる。ほかのサービスも

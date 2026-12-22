@@ -58,7 +58,7 @@ final readonly class FaceImageStore
 
         // 中身が JPEG か（拡張子や Data URL の書き方ではなく、ファイルの先頭から調べる）・大きすぎないか
         $info = @getimagesizefromstring($binary);
-        if ($info === false || $info[2] !== IMAGETYPE_JPEG || $info[0] < 1 || $info[1] < 1 || $info[0] * $info[1] > $this->maxPixels) {
+        if ($info === false || $info[2] !== IMAGETYPE_JPEG || $info[0] < 1 || $info[1] < 1 || $this->maxPixels < $info[0] * $info[1]) {
             throw $fail();
         }
 

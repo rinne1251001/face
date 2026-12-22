@@ -8,18 +8,19 @@ use App\Actions\Attendance\ApplyManualChanges;
 use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
-use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\UsesClock;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\DateQueryRequest;
 use App\Http\Requests\Teacher\ReviewAttendanceRequest;
 use App\Http\Requests\Teacher\SubjectAttendanceRequest;
-use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
+use App\Services\LessonClosing;
 use App\Services\LessonRoster;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
@@ -40,13 +41,13 @@ class AttendanceController extends Controller
     use UsesClock; // now()・day()
 
     public function __construct(
-        private readonly ClockInterface $clock,   // いまの時刻（テストでは、固定した時計を結びつけられる）
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる。UsesClock::now() が読む）
         private readonly LessonRoster $roster,    // この時限にこの授業を受ける生徒
     ) {}
 
     // 授業の出席一覧（?date=2026-10-05 で日付を指定。省略すると今日）
     //   その日のこの授業の時限を、すべて列に並べる（3〜5限の授業なら 3限・4限・5限 の3列）
-    public function attendance(DateQueryRequest $request, Subject $subject, SchoolCalendar $calendar): View
+    public function attendance(DateQueryRequest $request, Subject $subject, SchoolCalendar $calendar, LessonClosing $closing): View
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
         $now = $this->now(); // このリクエストの「今」は1回だけ取る
@@ -84,12 +85,13 @@ class AttendanceController extends Controller
 
         // 時限ごとの、受付時間と人数
         //   記録がない生徒を「欠席」として扱うのは、受付が終わったコマで、記録が1件以上あるとき
+        //   受付が終わったか：カメラ・先生の受付と、出席URL（あれば）の受付が、どちらも終わった（LessonClosing。分析と同じ）
         //   （記録が1件もないコマは、受付をしていない（休講・まだ出欠を取っていない）とみなして「未記録」のまま。分析の数え方と同じ）
         $summaries = [];
         foreach ($periods as $period) {
             $window = CheckinWindow::for($date, $period);
             $records = $attendances->where('period', $period);
-            $absentIfMissing = $records->isNotEmpty() && $window->hasClosed($now);
+            $absentIfMissing = $records->isNotEmpty() && $closing->hasClosed($subject->id, $date, $period, $now);
 
             // 人数は、この時限を受ける生徒で数える（記録がない生徒は、欠席か未記録）
             $taking = $students->filter(fn (Student $student) => $takes[$student->id][$period]);
@@ -211,6 +213,9 @@ class AttendanceController extends Controller
     private function nearestLessonDate(Subject $subject, CarbonImmutable $date, int $step, SchoolCalendar $calendar): ?CarbonImmutable
     {
         $year = $subject->academicYear;
+        if ($year === null) {
+            return null; // 年度のない授業（年度を消すと消えるので、ふつうはない）
+        }
         $first = CarbonImmutable::instance($year->start_date)->startOfDay();
         $last = CarbonImmutable::instance($year->end_date)->startOfDay();
         $calendar->preload($first, $last); // 1日ずつ SQL を出さないように、年度の休校・振替などをまとめて読み込む
@@ -276,7 +281,7 @@ class AttendanceController extends Controller
     private function studentsInTableOrder(Subject $subject, array $ids): Collection
     {
         if ($ids === []) {
-            return new Collection();
+            return new Collection;
         }
 
         return Student::query()

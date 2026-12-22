@@ -59,6 +59,7 @@ final class RecordAttendance
             $key = self::key($slot->subject->id, $slot->period);
             if (isset($revisedKeys[$key])) {
                 $rows[] = ['key' => $key, 'kind' => 'revised', 'slot' => $slot, 'attendance' => null];
+
                 continue;
             }
 

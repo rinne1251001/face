@@ -29,7 +29,9 @@ use Tests\TestCase;
  * 出席URL（/remote/{token}。RemoteCheckinController）
  *   学籍番号とキーワード（identify）→ 顔認証（checkin）。顔は、学籍番号の生徒の顔とだけ比べる
  *   記録の方法は URL。受付時間は出席URLごとに先生が決めた時間で、その中は出席（教室のカメラの受付時間とは別）
- *   照合ログには、送ってきた端末の IP アドレスとブラウザも残る。照合ログに残らない断りは、受付の監査ログに残る
+ *   照合ログには、送ってきた端末の IP アドレス・ブラウザ・端末の目印も残る。照合ログに残らない断りは、受付の監査ログに残る
+ *   顔認証の前は、名前も出欠の種類も返さない。学籍番号が違う・受講者でないも、同じ返事にする
+ *   同じ端末から何人も記録したら、その全員の出席に「要確認」を付ける
  *
  * 2026-12-16（水）9:05。国語は水曜1限（教室のカメラの受付時間なら、9:01 からは遅刻）
  *   出席URL：1限・受付 9:00〜9:10・キーワード「Sakura」
@@ -42,11 +44,15 @@ class RemoteCheckinTest extends TestCase
 
     private const USER_AGENT = 'Mozilla/5.0 (TestPhone) RemoteCheckinTest/1.0';
 
+    private const INVALID = '学籍番号かキーワードが違うか、この授業の受講者ではありません。';
+
     private Teacher $teacher;
 
     private Subject $subject;
 
     private Student $student;
+
+    private Student $classmate;
 
     private RemoteLink $link;
 
@@ -64,6 +70,9 @@ class RemoteCheckinTest extends TestCase
         $this->subject->update(['name' => '国語']);
         $this->student = $this->studentOf($this->subject);
         $this->registerFace($this->student);
+        // 受講生は、受付のたびに読み直さない（LessonRoster のキャッシュ）ので、受付の前に足しておく
+        $this->classmate = $this->studentOf($this->subject);
+        $this->registerFace($this->classmate);
 
         $this->link = RemoteLink::query()->create([
             'subject_id' => $this->subject->id,
@@ -83,7 +92,6 @@ class RemoteCheckinTest extends TestCase
     public function test_page_opens_by_token_and_is_not_indexed(): void
     {
         $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{40}$/', $this->link->token);
-        $this->assertStringEndsWith('/remote/'.$this->link->token, $this->link->url());
 
         $this->get($this->link->url())
             ->assertOk()
@@ -95,25 +103,47 @@ class RemoteCheckinTest extends TestCase
         $this->get('/remote/'.$this->link->id)->assertNotFound(); // 連番の id では開けない
     }
 
-    // 学籍番号とキーワードのどちらが違っても、同じ返事（どちらが合っていたかを教えない）。使い捨ての値も出さない
-    public function test_wrong_keyword_and_unknown_student_number_get_the_same_answer(): void
+    // 生徒に配る URL は APP_URL から作る（先生がいま開いているホスト名は使わない）
+    public function test_url_is_built_from_app_url_not_the_teachers_host(): void
     {
-        $wrongKeyword = $this->identify(['keyword' => 'Momiji'])->assertOk()->json();
-        $unknownNumber = $this->identify(['student_number' => '0000000'])->assertOk()->json();
+        config(['app.url' => 'https://school.example.jp/']);
 
-        $this->assertSame(['result' => 'invalid', 'message' => '学籍番号かキーワードが違います。'], $wrongKeyword);
-        $this->assertSame($wrongKeyword, $unknownNumber);
+        $this->assertSame('https://school.example.jp/remote/'.$this->link->token, $this->link->url());
+
+        $this->actingAsTeacher($this->teacher);
+        $this->withServerVariables(['HTTP_HOST' => '192.168.0.5'])
+            ->get('http://192.168.0.5/teacher/remote-links')
+            ->assertOk()
+            ->assertSee('data-copy="https://school.example.jp/remote/'.$this->link->token.'"', false);
+    }
+
+    // キーワードが違う・学籍番号がない・停止中の生徒・受講者でない は、どれも同じ返事（どれかを教えない）。使い捨ての値も出さない
+    public function test_invalid_keyword_number_and_non_taker_get_the_same_answer(): void
+    {
+        $outsider = $this->studentOf(); // 在籍しているが、国語の受講生ではない
+        $graduate = $this->studentOf($this->subject);
+        $graduate->update(['is_active' => false]);
+
+        $answers = [
+            $this->identify(['keyword' => 'Momiji'])->assertOk()->json(),
+            $this->identify(['student_number' => '0000000'])->assertOk()->json(),
+            $this->identify(['student_number' => $graduate->student_number])->assertOk()->json(),
+            $this->identify(['student_number' => $outsider->student_number])->assertOk()->json(),
+        ];
+        foreach ($answers as $answer) {
+            $this->assertSame(['result' => 'invalid', 'message' => self::INVALID], $answer);
+        }
         $this->assertSame(0, CheckinChallenge::query()->count());
 
         // 受付の監査ログ：理由・出席URL・接続元・ブラウザ（間違った学籍番号やキーワードそのものは残さない）
-        $record = $this->audit->getRecords()[0];
-        $this->assertSame('checkin.remote_rejected', $record->message);
-        $this->assertSame('invalid', $record->context['reason']);
-        $this->assertSame($this->link->id, $record->context['remote_link_id']);
-        $this->assertNull($record->context['student_id']);
-        $this->assertSame('127.0.0.1', $record->context['ip']);
-        $this->assertSame(self::USER_AGENT, $record->context['user_agent']);
-        $this->assertStringNotContainsString('Momiji', json_encode($this->audit->getRecords(), JSON_UNESCAPED_UNICODE) ?: '');
+        $records = $this->audit->getRecords();
+        $this->assertSame('checkin.remote_rejected', $records[0]->message);
+        $this->assertSame(['invalid', 'invalid', 'invalid', 'not_enrolled'], array_map(static fn ($r): mixed => $r->context['reason'], $records));
+        $this->assertSame($outsider->id, $records[3]->context['student_id']);
+        $this->assertSame($this->link->id, $records[0]->context['remote_link_id']);
+        $this->assertSame('127.0.0.1', $records[0]->context['ip']);
+        $this->assertSame(self::USER_AGENT, $records[0]->context['user_agent']);
+        $this->assertStringNotContainsString('Momiji', json_encode($records, JSON_UNESCAPED_UNICODE) ?: '');
     }
 
     // キーワードは、全角・半角と大文字・小文字を区別しない（学籍番号も全角で入れてよい）
@@ -133,14 +163,25 @@ class RemoteCheckinTest extends TestCase
             ->assertJsonMissingPath('student');
 
         $this->assertStringNotContainsString($this->student->name, (string) $response->getContent());
-        $this->assertSame(64, strlen((string) $response->json('challenge.nonce')));
         $challenge = CheckinChallenge::query()->sole();
+        $response->assertJsonPath('challenge_nonce', $challenge->nonce)->assertJsonPath('challenge_action', $challenge->action);
         $this->assertSame($this->link->id, $challenge->remote_link_id);
         $this->assertNull($challenge->teacher_id);
         $this->assertNull($challenge->camera_id);
     }
 
-    // 受付時間の外は、学籍番号・キーワードが合っているかを確かめる前に断る
+    // 顔写真が登録されていない生徒は、顔認証に進ませない（何度やっても一致しないため）
+    public function test_student_without_face_photos_is_told_so(): void
+    {
+        $unregistered = $this->studentOf($this->subject); // 受付の前に足す（受講生のキャッシュは、最初の受付で作られる）
+
+        $this->identify(['student_number' => $unregistered->student_number])->assertOk()
+            ->assertJsonPath('result', 'no_face')
+            ->assertJsonPath('message', '顔写真が登録されていないため、出席URLでは記録できません。先生に伝えてください。');
+        $this->assertSame(0, CheckinChallenge::query()->count());
+    }
+
+    // 受付時間の外は、キーワードが合っているかを確かめる前に断る
     public function test_identify_outside_the_link_window_is_closed(): void
     {
         $this->travelTo(CarbonImmutable::parse(self::TODAY.' 09:11:00'));
@@ -154,40 +195,33 @@ class RemoteCheckinTest extends TestCase
             ->assertJsonPath('message', '受付は 12/16（水）1限 9:00〜9:10 からです。');
     }
 
-    public function test_student_who_does_not_take_the_lesson_is_rejected(): void
-    {
-        $other = $this->studentOf(); // 在籍しているが、国語の受講生ではない
-
-        $this->identify(['student_number' => $other->student_number])->assertOk()
-            ->assertJsonPath('result', 'not_enrolled')
-            ->assertJsonMissingPath('student');
-        $this->assertSame('not_enrolled', $this->audit->getRecords()[0]->context['reason']);
-        $this->assertSame($other->id, $this->audit->getRecords()[0]->context['student_id']);
-    }
-
-    public function test_already_recorded_lesson_skips_face_check(): void
+    // 記録済みでも、顔認証の前は出欠の種類（公欠・欠席など）を返さない
+    public function test_already_recorded_lesson_does_not_reveal_the_status(): void
     {
         Attendance::query()->create([
             'student_id' => $this->student->id,
             'subject_id' => $this->subject->id,
             'date' => self::TODAY,
             'period' => 1,
-            'status' => AttendanceStatus::Late,
-            'method' => AttendanceMethod::Face,
+            'status' => AttendanceStatus::Excused,
+            'method' => AttendanceMethod::Manual,
         ]);
 
-        $this->identify()->assertOk()
+        $response = $this->identify()->assertOk()
             ->assertJsonPath('result', 'already')
-            ->assertJsonPath('message', 'この授業はもう記録されています（遅刻）。');
+            ->assertJsonPath('message', 'この授業は、もう記録されています。')
+            ->assertJsonMissingPath('status_label');
+        $this->assertStringNotContainsString('公欠', (string) $response->getContent());
         $this->assertSame(0, CheckinChallenge::query()->count());
     }
 
     // 顔が一致したら、方法 URL・出席で記録する（9:05 は教室のカメラなら遅刻だが、出席URLの受付時間の中なので出席）
-    //   照合ログに、出席URL・IP アドレス・ブラウザが残る
+    //   名前と出欠の種類は、ここで返す。照合ログに、出席URL・IP アドレス・ブラウザ・端末の目印が残る
     public function test_matching_face_records_present_by_url_with_client_info(): void
     {
         $this->identify()->assertOk();
-        $this->checkin($this->payload($this->student))->assertOk()
+        $deviceId = (string) Str::uuid();
+        $this->checkin($this->payload($this->student, $deviceId))->assertOk()
             ->assertJsonPath('result', 'recorded')
             ->assertJsonPath('student.name', $this->student->name)
             ->assertJsonPath('status_label', '出席');
@@ -207,6 +241,9 @@ class RemoteCheckinTest extends TestCase
         $this->assertSame('127.0.0.1', $log->ip_address);
         $this->assertSame(self::USER_AGENT, $log->user_agent);
         $this->assertSame('出席URL', $log->sourceLabel());
+        // 端末ID そのものは残さず、出席URLごとの HMAC だけを残す
+        $this->assertSame(64, strlen((string) $log->device_hash));
+        $this->assertStringNotContainsString($deviceId, (string) $log->device_hash);
     }
 
     // 受付時間は、教室のカメラの受付時間（1限は 8:30〜9:50）とは別に決められる
@@ -220,14 +257,27 @@ class RemoteCheckinTest extends TestCase
         $this->assertSame(AttendanceStatus::Present, Attendance::query()->sole()->status);
     }
 
+    // 記録できたあとの送り直しが、受付時間を過ぎて届いても「記録しました」（最初の送信が届いた時刻で判定する）
+    public function test_resend_after_the_window_closed_is_still_recorded(): void
+    {
+        $this->identify()->assertOk();
+        $payload = $this->payload($this->student);
+        $this->checkin($payload)->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->travelTo(CarbonImmutable::parse(self::TODAY.' 09:12:00')); // 受付は 9:10 まで
+        $this->checkin($payload)->assertOk()->assertJsonPath('result', 'recorded')->assertJsonPath('status_label', '出席');
+        $this->assertSame(1, Attendance::query()->count());
+        $this->assertSame(1, MatchLog::query()->count());
+
+        // 送り直しでない（新しい request_id）なら、受付時間の外として断る
+        $this->checkin(['request_id' => (string) Str::uuid()] + $payload)->assertOk()->assertJsonPath('result', 'closed');
+    }
+
     // ほかの生徒の顔では記録しない（名前も返さない）。断った照合も、IP アドレス付きで照合ログに残る
     public function test_other_students_face_is_mismatch_without_name(): void
     {
-        $other = $this->studentOf($this->subject);
-        $this->registerFace($other);
-
         $this->identify()->assertOk();
-        $response = $this->checkin($this->payload($other))->assertOk()
+        $response = $this->checkin($this->payload($this->classmate))->assertOk()
             ->assertJsonPath('result', 'mismatch')
             ->assertJsonMissingPath('student');
 
@@ -237,6 +287,37 @@ class RemoteCheckinTest extends TestCase
         $this->assertFalse($log->accepted);
         $this->assertSame('127.0.0.1', $log->ip_address);
         $this->assertSame('mismatch', collect($this->audit->getRecords())->last()?->context['reason']);
+    }
+
+    // 同じ端末から2人が記録したら、2人とも「要確認」（生徒への返事には出さない）。別の端末なら付けない
+    public function test_two_students_from_the_same_device_are_flagged_for_review(): void
+    {
+        $phone = (string) Str::uuid();
+        $third = $this->studentOf($this->subject); // 受付の前に足す（受講生のキャッシュは、最初の受付で作られる）
+        $this->registerFace($third);
+
+        $this->identify()->assertOk();
+        $this->checkin($this->payload($this->student, $phone))->assertOk()->assertJsonPath('result', 'recorded');
+        $this->assertFalse($this->attendanceOf($this->student)->needs_review); // 1人目だけなら付けない
+
+        // 同じスマホで、クラスメートの分も記録する
+        $this->identify(['student_number' => $this->classmate->student_number])->assertOk();
+        $response = $this->checkin($this->payload($this->classmate, $phone))->assertOk()
+            ->assertJsonPath('result', 'recorded')
+            ->assertJsonPath('needs_review', false);
+        $this->assertStringNotContainsString('確認', (string) $response->json('message'));
+        $this->assertTrue($this->attendanceOf($this->student)->needs_review);
+        $this->assertTrue($this->attendanceOf($this->classmate)->needs_review);
+        $this->assertStringContainsString('同じ端末', $this->attendanceOf($this->classmate)->reviewNote());
+
+        // 別の端末から記録した生徒には付けない
+        $this->identify(['student_number' => $third->student_number])->assertOk();
+        $this->checkin($this->payload($third, (string) Str::uuid()))->assertOk()->assertJsonPath('result', 'recorded');
+        $this->assertFalse($this->attendanceOf($third)->needs_review);
+
+        // 先生の編集画面には、同じ端末の印が出る
+        $this->actingAsTeacher($this->teacher);
+        $this->get(route('teacher.remote-links.edit', $this->link))->assertOk()->assertSeeText('同じ端末 A');
     }
 
     // 学籍番号とキーワードを送らずに、顔認証だけを送っても記録しない
@@ -249,9 +330,6 @@ class RemoteCheckinTest extends TestCase
     // 出席URLで使った request_id・発行した使い捨ての値は、先生の受付では使えない（MatchLog::isFrom()・ChallengeIssuer::consume()）
     public function test_request_id_and_challenge_of_a_link_cannot_be_used_by_a_teacher(): void
     {
-        // 受講生は、受付のたびに読み直さない（LessonRoster のキャッシュ）ので、受付の前に足しておく
-        $other = $this->studentOf($this->subject);
-
         $this->identify()->assertOk();
         $payload = $this->payload($this->student);
         $this->checkin($payload)->assertOk()->assertJsonPath('result', 'recorded');
@@ -260,7 +338,7 @@ class RemoteCheckinTest extends TestCase
         $this->postJson(route('teacher.checkin.store', $this->subject), ['period' => 1] + $payload)->assertStatus(409);
 
         // まだ使っていない、出席URLの値（記録済みの生徒には発行しないので、ほかの受講生で受け取る）
-        $this->identify(['student_number' => $other->student_number])->assertOk()->assertJsonPath('result', 'ready');
+        $this->identify(['student_number' => $this->classmate->student_number])->assertOk()->assertJsonPath('result', 'ready');
         $unused = CheckinChallenge::query()->whereNull('request_id')->sole();
         $this->postJson(route('teacher.checkin.store', $this->subject), [
             'period' => 1,
@@ -270,34 +348,80 @@ class RemoteCheckinTest extends TestCase
         ] + $payload)->assertOk()->assertJsonPath('result', 'challenge_failed');
     }
 
-    // 学籍番号ごとの回数制限（キーワードを総当たりで試されないように）
-    public function test_identify_is_rate_limited_per_student_number(): void
+    // 回数制限は「学籍番号＋接続元」と「接続元」：ほかの接続元から間違いを送り続けても、本人は締め出されない
+    public function test_identify_limit_cannot_be_used_to_lock_out_a_student_from_another_ip(): void
     {
-        config(['school.rate_limits.remote_identify' => 2]);
+        config(['school.rate_limits.remote_identify' => 3]);
 
-        $this->identify(['keyword' => 'a'])->assertOk();
-        $this->identify(['keyword' => 'b'])->assertOk();
-        $this->identify()->assertStatus(429);
+        for ($i = 0; $i < 3; $i++) {
+            $this->identifyFrom('198.51.100.9', ['keyword' => "x{$i}"])->assertOk();
+        }
+        $this->identifyFrom('198.51.100.9')->assertStatus(429); // 同じ接続元からは止める
+
+        $this->identifyFrom('203.0.113.5')->assertOk()->assertJsonPath('result', 'ready'); // 本人は別の接続元から入れる
+    }
+
+    // 接続元ごとの枠：学籍番号を替えながら送っても、同じ接続元からは止める
+    public function test_identify_is_limited_per_ip_across_student_numbers(): void
+    {
+        config(['school.rate_limits.remote_identify_ip' => 2]);
+
+        $this->identifyFrom('198.51.100.9', ['student_number' => '1000001'])->assertOk();
+        $this->identifyFrom('198.51.100.9', ['student_number' => '1000002'])->assertOk();
+        $this->identifyFrom('198.51.100.9', ['student_number' => '1000003'])->assertStatus(429);
+    }
+
+    // プロキシの後ろ：信頼するプロキシ（config/trustedproxy.php）から届いたときだけ、X-Forwarded-For の接続元を使う
+    public function test_client_ip_comes_from_trusted_proxy_header_only(): void
+    {
+        config(['trustedproxy.proxies' => ['10.0.0.10']]);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.10'])
+            ->withHeader('X-Forwarded-For', '203.0.113.7')
+            ->postJson(route('remote.identify', ['remoteLink' => $this->link->token]), ['student_number' => '0000000', 'keyword' => 'x'])
+            ->assertOk();
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])
+            ->withHeader('X-Forwarded-For', '203.0.113.8')
+            ->postJson(route('remote.identify', ['remoteLink' => $this->link->token]), ['student_number' => '0000000', 'keyword' => 'x'])
+            ->assertOk();
+
+        $ips = array_map(static fn ($r): mixed => $r->context['ip'], $this->audit->getRecords());
+        $this->assertSame(['203.0.113.7', '198.51.100.9'], $ips); // 信頼しない接続元の X-Forwarded-For は使わない
     }
 
     /** @param  array<string, string>  $values */
     private function identify(array $values = []): TestResponse
     {
-        return $this->withHeader('User-Agent', self::USER_AGENT)->postJson(route('remote.identify', ['remoteLink' => $this->link->token]), $values + [
-            'student_number' => $this->student->student_number,
-            'keyword' => 'Sakura',
-        ]);
+        return $this->identifyFrom('127.0.0.1', $values);
+    }
+
+    /** @param  array<string, string>  $values */
+    private function identifyFrom(string $ip, array $values = []): TestResponse
+    {
+        return $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->withHeader('User-Agent', self::USER_AGENT)
+            ->postJson(route('remote.identify', ['remoteLink' => $this->link->token]), $values + [
+                'student_number' => $this->student->student_number,
+                'keyword' => 'Sakura',
+            ]);
     }
 
     /** @param  array<string, mixed>  $payload */
     private function checkin(array $payload): TestResponse
     {
-        return $this->withHeader('User-Agent', self::USER_AGENT)->postJson(route('remote.checkin', ['remoteLink' => $this->link->token]), $payload);
+        return $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])
+            ->withHeader('User-Agent', self::USER_AGENT)
+            ->postJson(route('remote.checkin', ['remoteLink' => $this->link->token]), $payload);
+    }
+
+    private function attendanceOf(Student $student): Attendance
+    {
+        return Attendance::query()->where('student_id', $student->id)->sole();
     }
 
     // 画面が送る値（使い捨ての値は、identify でもらった最新のもの）
     /** @return array<string, mixed> */
-    private function payload(Student $face, bool $withChallenge = true): array
+    private function payload(Student $face, ?string $deviceId = null, bool $withChallenge = true): array
     {
         $challenge = $withChallenge ? CheckinChallenge::query()->whereNull('request_id')->latest('id')->firstOrFail() : null;
 
@@ -309,6 +433,7 @@ class RemoteCheckinTest extends TestCase
             'request_id' => (string) Str::uuid(),
             'challenge_nonce' => $challenge?->nonce,
             'challenge_action' => $challenge?->action,
+            'device_id' => $deviceId ?? (string) Str::uuid(),
         ];
     }
 }

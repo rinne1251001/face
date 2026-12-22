@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
-use App\Http\Controllers\Controller;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Schedules\CalendarDayRequest;
 use App\Http\Requests\Admin\Schedules\ClassLessonsRequest;
 use App\Http\Requests\Admin\Schedules\LessonChangeRequest;
@@ -27,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Support\ValidatedInput;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -50,9 +51,9 @@ class ScheduleController extends Controller
         }
 
         $monday = Carbon::parse($request->query('date', today()->toDateString()))->startOfWeek(Carbon::MONDAY);
-        $month = $request->filled('month')
-            ? Carbon::createFromFormat('!Y-m', (string) $request->query('month'))
-            : Carbon::parse($request->query('date', today()->toDateString()))->startOfMonth();
+        // ?month= の形は ScheduleIndexRequest で確かめてある（読めなければ、?date= の月）
+        $month = ($request->filled('month') ? Carbon::createFromFormat('!Y-m', $request->string('month')->toString()) : null)
+            ?? Carbon::parse($request->query('date', today()->toDateString()))->startOfMonth();
 
         // 表示する週にかかる年度の授業だけを読む（3月末〜4月初めの週は2つの年度。先生のホームのカレンダーと同じ）
         //   academicYear … 授業の期間（前期・後期など）を調べるため
@@ -151,7 +152,7 @@ class ScheduleController extends Controller
         // 詳しい説明：その日の説明（祝日・休校・振替）と、変則授業の授業名・時限
         $details = array_filter([
             $calendar->dayNote($date),
-            ...$specials->map(fn (SpecialClass $special) => '変則授業：'.Subject::whereKey($special->subject_id)->value('name')
+            ...$specials->map(fn (SpecialClass $special) => '変則授業：'.self::textOf(Subject::whereKey($special->subject_id)->value('name'))
                 .'（'.($special->period_start === $special->period_end ? "{$special->period_start}限" : "{$special->period_start}〜{$special->period_end}限").'）')
                 ->values()->all(),
         ]);
@@ -189,48 +190,46 @@ class ScheduleController extends Controller
     //   入力のチェックは CalendarDayRequest（空の日付の欄は、チェックの前に除く）
     public function storeDay(CalendarDayRequest $request): RedirectResponse
     {
-        $data = $request->validated();
+        $input = $request->safe(); // チェックを通った値（integer()・string() で型をそろえて読む）
 
-        $dates = $this->selectedDates($data);
+        $dates = $this->selectedDates($input);
         foreach ($dates as $date) {
             $this->ensureDateEditable($date); // 読み取り専用の年度の日付は変更させない
         }
 
         // 振替（ほかの日の時間割で授業）は1日だけ。2日以上をまとめて登録できるのは休校だけ
-        if (isset($data['day_of_week']) && count($dates) > 1) {
+        if ($input->filled('day_of_week') && count($dates) > 1) {
             throw ValidationException::withMessages([
                 'day_of_week' => '2日以上を選んだときは「授業なし（休校）」だけ登録できます。振替は1日ずつ登録してください。',
             ]);
         }
-        $timetableDate = isset($data['day_of_week'])
-            ? $this->timetableDateOrFail($dates[0], (int) $data['day_of_week'], $data['week'] ?? null)
+        $timetableDate = $input->filled('day_of_week')
+            ? $this->timetableDateOrFail($dates[0], $input->integer('day_of_week'), self::stringOrNull($input, 'week'))
             : null; // 休校
+        $note = self::stringOrNull($input, 'note');
 
-        $days = DB::transaction(fn () => array_map(function (Carbon $date) use ($timetableDate, $data) {
+        $days = DB::transaction(fn () => array_map(function (Carbon $date) use ($timetableDate, $note) {
             // whereDate で探す（DB によって日付の保存のされ方が違っても、日付だけで比べられるように）
             $day = CalendarDay::whereDate('date', $date->toDateString())->first() ?? new CalendarDay(['date' => $date->toDateString()]);
             $day->fill([
                 'timetable_date' => $timetableDate?->toDateString(),
-                'note' => $data['note'] ?? null,
+                'note' => $note,
             ])->save();
 
             return $day;
         }, $dates));
 
         return redirect()->route('admin.schedules.index', ['date' => $dates[0]->toDateString()])
-            ->with('status', self::datesLabel($dates, $data['date_mode'] === 'range')."を「{$days[0]->label}」にしました。");
+            ->with('status', self::datesLabel($dates, $input->string('date_mode')->toString() === 'range')."を「{$days[0]->label}」にしました。");
     }
 
     // 選んだ日付（古い順。同じ日付は1つだけ）
-    /**
-     * @param  array<string, mixed>  $data
-     * @return non-empty-list<Carbon>
-     */
-    private function selectedDates(array $data): array
+    /** @return non-empty-list<Carbon> */
+    private function selectedDates(ValidatedInput $input): array
     {
-        if ($data['date_mode'] === 'range') {
-            $start = Carbon::parse((string) $data['start_date']);
-            $end = Carbon::parse((string) $data['end_date']);
+        if ($input->string('date_mode')->toString() === 'range') {
+            $start = Carbon::parse($input->string('start_date')->toString());
+            $end = Carbon::parse($input->string('end_date')->toString());
             if ($start->diffInDays($end) + 1 > CalendarDayRequest::MAX_DAYS) {
                 throw ValidationException::withMessages(['end_date' => '期間は、'.CalendarDayRequest::MAX_DAYS.'日までにしてください。']);
             }
@@ -242,8 +241,10 @@ class ScheduleController extends Controller
             return $dates;
         }
 
-        $dates = array_values(collect(is_array($data['dates']) ? $data['dates'] : [])
-            ->map(fn ($date) => Carbon::parse((string) $date))
+        $picked = $input->input('dates');
+        $dates = array_values(collect(is_array($picked) ? $picked : [])
+            ->filter(fn (mixed $date): bool => is_string($date) && $date !== '')
+            ->map(fn (string $date): Carbon => Carbon::parse($date))
             ->sortBy(fn (Carbon $date) => $date->toDateString())
             ->all());
         if ($dates === []) { // validate の required で止まるので、ふつうは起きない
@@ -303,8 +304,10 @@ class ScheduleController extends Controller
         if ($years->isEmpty()) {
             return ['years' => [], 'offDays' => []];
         }
-        $first = $years->min('start_date');
-        $last = $years->max('end_date');
+        $first = $years->firstOrFail()->start_date; // 年度は始まりの順に並べてある
+        $last = $years->reduce(
+            fn (?CarbonInterface $latest, AcademicYear $year): CarbonInterface => $latest === null || $year->end_date->gt($latest) ? $year->end_date : $latest,
+        ) ?? $years->firstOrFail()->end_date;
 
         // 祝日（ただし、登録で授業をすることにした祝日は除く）と、登録した休校の日
         $offDays = $calendar->holidaysBetween($first, $last);
@@ -341,24 +344,31 @@ class ScheduleController extends Controller
     //   入力のチェックは SpecialClassRequest
     public function storeSpecialClass(SpecialClassRequest $request): RedirectResponse
     {
-        $data = $request->validated();
+        $input = $request->safe(); // チェックを通った値（integer()・string() で型をそろえて読む）
+        $date = $input->string('date')->toString();
+        $subjectId = $input->integer('subject_id');
 
-        $this->ensureDateEditable($data['date']);
+        $this->ensureDateEditable($date);
 
         // 変則授業の日付は、その授業の年度の中だけ（ほかの年度の日に授業を入れないように）
-        $subject = Subject::with('academicYear')->findOrFail((int) $data['subject_id']); // int にしないと、配列のときは Collection が返る型になる
-        if (! Carbon::parse($data['date'])->between($subject->academicYear->start_date, $subject->academicYear->end_date)) {
+        $subject = Subject::with('academicYear')->findOrFail($subjectId);
+        $year = $subject->academicYear ?? abort(404); // 授業には年度がある（年度を消すと授業も消える）
+        if (! Carbon::parse($date)->between($year->start_date, $year->end_date)) {
             throw ValidationException::withMessages([
-                'date' => "日付は、この授業の年度（{$subject->academicYear->label}）の中から選んでください。",
+                'date' => "日付は、この授業の年度（{$year->label}）の中から選んでください。",
             ]);
         }
 
-        $special = SpecialClass::where('subject_id', $data['subject_id'])->whereDate('date', $data['date'])->first()
-            ?? new SpecialClass(['subject_id' => $data['subject_id'], 'date' => $data['date']]);
-        $special->fill($data)->save();
+        $special = SpecialClass::where('subject_id', $subjectId)->whereDate('date', $date)->first()
+            ?? new SpecialClass(['subject_id' => $subjectId, 'date' => $date]);
+        $special->fill([
+            'period_start' => $input->integer('period_start'),
+            'period_end' => $input->integer('period_end'),
+            'note' => self::stringOrNull($input, 'note'),
+        ])->save();
 
-        return redirect()->route('admin.schedules.index', ['date' => $data['date']])
-            ->with('status', "「{$special->subject->name}」の変則授業を{$special->date->format('n月j日')}に登録しました。");
+        return redirect()->route('admin.schedules.index', ['date' => $date])
+            ->with('status', "「{$subject->name}」の変則授業を{$special->date->format('n月j日')}に登録しました。");
     }
 
     public function destroySpecialClass(SpecialClass $specialClass): RedirectResponse
@@ -381,26 +391,27 @@ class ScheduleController extends Controller
     //   入力の形のチェックは LessonChangeRequest。その日の年度のクラス・授業か・その授業を受けるかなどは、ここで確かめる
     public function storeLessonChange(LessonChangeRequest $request): RedirectResponse
     {
-        $data = $request->validated();
+        $input = $request->safe(); // チェックを通った値（integer()・string() で型をそろえて読む）
 
-        $classId = (int) $data['school_class_id'];
-        $type = (string) $data['type'];
-        $date = Carbon::parse((string) $data['date']);
+        $classId = $input->integer('school_class_id');
+        $type = $input->string('type')->toString();
+        $date = Carbon::parse($input->string('date')->toString());
+        $toDate = self::stringOrNull($input, 'to_date');
 
-                $this->ensureDateEditable($date);
-        if (isset($data['to_date'])) {
-            $this->ensureDateEditable((string) $data['to_date']);
+        $this->ensureDateEditable($date);
+        if ($toDate !== null) {
+            $this->ensureDateEditable($toDate);
         }
 
         // クラスと授業は、その日の年度のものだけ（クラス・授業は年度ごとに別のものなので）
         $year = AcademicYear::containing($date);
-        if ($year === null || (int) SchoolClass::whereKey($classId)->value('academic_year_id') !== $year->id) {
+        if ($year === null || self::intOf(SchoolClass::whereKey($classId)->value('academic_year_id')) !== $year->id) {
             throw ValidationException::withMessages(['school_class_id' => 'クラスは、その日付の年度のクラスを選んでください。']);
         }
-        if (isset($data['to_date']) && AcademicYear::containing(Carbon::parse((string) $data['to_date']))?->id !== $year->id) {
+        if ($toDate !== null && AcademicYear::containing(Carbon::parse($toDate))?->id !== $year->id) {
             throw ValidationException::withMessages(['to_date' => "移動先・入れ替える相手の日付は、{$year->label}の中から選んでください。"]);
         }
-        if (isset($data['to_subject_id']) && (int) Subject::whereKey($data['to_subject_id'])->value('academic_year_id') !== $year->id) {
+        if ($input->filled('to_subject_id') && self::intOf(Subject::whereKey($input->integer('to_subject_id'))->value('academic_year_id')) !== $year->id) {
             throw ValidationException::withMessages(['to_subject_id' => "代わりにする授業は、{$year->label}の授業を選んでください。"]);
         }
 
@@ -408,21 +419,21 @@ class ScheduleController extends Controller
             'group_id' => (string) Str::uuid(),
             'type' => $type,
             'school_class_id' => $classId,
-            'note' => $data['note'] ?? null,
+            'note' => self::stringOrNull($input, 'note'),
         ];
 
         // 元の授業（このクラスが、その日・その時限に、本当にその授業を受けるか確かめる）
         // 時限が選ばれていれば、その時限だけを変更する（例：3〜5限の授業の4限だけ）
         [$subjectId, $start, $end] = $type === 'add'
-            ? [null, (int) $data['to_period_start'], (int) $data['to_period_end']]
+            ? [null, $input->integer('to_period_start'), $input->integer('to_period_end')]
             : $this->lessonOrFail(
-                $classId, $date, (string) $data['lesson'],
-                self::intOrNull($data, 'lesson_period_start'), self::intOrNull($data, 'lesson_period_end'), 'lesson',
+                $classId, $date, $input->string('lesson')->toString(),
+                self::intOrNull($input, 'lesson_period_start'), self::intOrNull($input, 'lesson_period_end'), 'lesson',
             );
         $slot = ['date' => $date->toDateString(), 'period_start' => $start, 'period_end' => $end];
 
         // 移動先の時限の数は、元の授業とそろえる（1時限の授業が3時限分に増えたりしないように）
-        if ($type === 'move' && (int) $data['to_period_end'] - (int) $data['to_period_start'] !== $end - $start) {
+        if ($type === 'move' && $input->integer('to_period_end') - $input->integer('to_period_start') !== $end - $start) {
             $count = $end - $start + 1;
             throw ValidationException::withMessages([
                 'to_period_end' => "移動先の時限の数を、元の授業（{$count}時限）とそろえてください。",
@@ -430,22 +441,22 @@ class ScheduleController extends Controller
         }
 
         $rows = match ($type) {
-            'change' => [$base + $slot + ['from_subject_id' => $subjectId, 'to_subject_id' => (int) $data['to_subject_id']]],
+            'change' => [$base + $slot + ['from_subject_id' => $subjectId, 'to_subject_id' => $input->integer('to_subject_id')]],
             'cancel' => [$base + $slot + ['from_subject_id' => $subjectId, 'to_subject_id' => null]],
-            'add' => [$base + $slot + ['from_subject_id' => null, 'to_subject_id' => (int) $data['to_subject_id']]],
+            'add' => [$base + $slot + ['from_subject_id' => null, 'to_subject_id' => $input->integer('to_subject_id')]],
             'move' => [
                 $base + $slot + ['from_subject_id' => $subjectId, 'to_subject_id' => null],
                 $base + [
-                    'date' => (string) $data['to_date'],
-                    'period_start' => (int) $data['to_period_start'],
-                    'period_end' => (int) $data['to_period_end'],
+                    'date' => (string) $toDate,
+                    'period_start' => $input->integer('to_period_start'),
+                    'period_end' => $input->integer('to_period_end'),
                     'from_subject_id' => null,
                     'to_subject_id' => $subjectId,
                 ],
             ],
             'swap' => $this->swapRows(
-                $base, $slot, (int) $subjectId, $start, $end, $classId, (string) $data['to_date'], (string) $data['to_lesson'],
-                self::intOrNull($data, 'to_lesson_period_start'), self::intOrNull($data, 'to_lesson_period_end'),
+                $base, $slot, (int) $subjectId, $start, $end, $classId, (string) $toDate, $input->string('to_lesson')->toString(),
+                self::intOrNull($input, 'to_lesson_period_start'), self::intOrNull($input, 'to_lesson_period_end'),
             ),
             default => [],
         };
@@ -541,10 +552,27 @@ class ScheduleController extends Controller
     }
 
     // 入力の値を int で取り出す（空なら null）
-    /** @param  array<string, mixed>  $data */
-    private static function intOrNull(array $data, string $key): ?int
+    private static function intOrNull(ValidatedInput $input, string $key): ?int
     {
-        return isset($data[$key]) && is_numeric($data[$key]) ? (int) $data[$key] : null;
+        return $input->filled($key) && is_numeric($input->input($key)) ? $input->integer($key) : null;
+    }
+
+    // 入力の値を文字で取り出す（空なら null）
+    private static function stringOrNull(ValidatedInput $input, string $key): ?string
+    {
+        return $input->filled($key) ? $input->string($key)->toString() : null;
+    }
+
+    // DB から1つだけ読んだ値（value()）を int にする（数字でなければ 0）
+    private static function intOf(mixed $value): int
+    {
+        return is_numeric($value) ? (int) $value : 0;
+    }
+
+    // DB から1つだけ読んだ値（value()）を文字にする（なければ空）
+    private static function textOf(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : '';
     }
 
     // あるクラスの、ある日の授業（続けて受ける時限は1つにまとめる。時限の順）
@@ -588,7 +616,7 @@ class ScheduleController extends Controller
     // 時限の一覧を、続いている時限ごとにまとめる（例：[1, 2, 4] → [[1, 2], [4, 4]]）
     /**
      * @param  list<int>  $periods  時限（小さい順）
-     * @return list<array{0: int, 1: int}>  [開始, 終了] の一覧
+     * @return list<array{0: int, 1: int}> [開始, 終了] の一覧
      */
     private static function ranges(array $periods): array
     {

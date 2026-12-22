@@ -110,7 +110,7 @@
                         <input type="hidden" name="date" value="{{ $date->toDateString() }}">
                         <span>
                             <strong>要確認の打刻が {{ $reviewCount }} 件あります。</strong>
-                            回線が切れていて、あとから届いた打刻です（表の「要確認」に、マウスを乗せると時刻が出ます）。
+                            回線が切れていて、あとから届いた打刻や、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
                             出欠が違っていれば、下の表で変えて「反映」してください。
                         </span>
                         @if ($lockReason === null)

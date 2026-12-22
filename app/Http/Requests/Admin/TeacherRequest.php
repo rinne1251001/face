@@ -44,7 +44,7 @@ class TeacherRequest extends FormRequest
             ],
             // 新規登録では必須。編集では空欄なら今のパスワードのまま
             // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
-            'password' => [$this->editing() !== null ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
+            'password' => [$this->editing() !== null ? 'nullable' : 'required', 'required_with:password_confirmation', 'string', 'min:8', 'max:100', 'confirmed'],
             'class_ids' => ['nullable', 'array'],             // 受け持ちクラスは0個でもよい
             // その年度のクラス・授業だけ
             'class_ids.*' => ['integer', 'distinct', Rule::exists('school_classes', 'id')->where('academic_year_id', $yearId)],
@@ -58,6 +58,7 @@ class TeacherRequest extends FormRequest
     {
         return [
             'login_id.regex' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください（空白や全角文字は使えません）。',
+            'password.required_with' => 'パスワードを変えるときは、パスワードと確認の2つとも入力してください。',
             'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
         ];
     }

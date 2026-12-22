@@ -84,10 +84,12 @@ class RemoteLink extends Model
         return hash_equals(self::normalizeKeyword($this->keyword), self::normalizeKeyword($input));
     }
 
-    // 生徒に知らせる URL（http://127.0.0.1:8000/remote/{token}）
+    // 生徒に知らせる URL（例：http://127.0.0.1:8000/remote/{token}）
+    //   ホスト名は .env の APP_URL（config('app.url')）から作る。先生がいま開いているホスト名は使わない
+    //   （先生が校内の IP アドレスなどで開いていると、家からは届かない URL を配ってしまうため）
     public function url(): string
     {
-        return route('remote.show', ['remoteLink' => $this->token]);
+        return rtrim(config()->string('app.url'), '/').route('remote.show', ['remoteLink' => $this->token], false);
     }
 
     // 受付時間（その日の opens_at 〜 closes_at。時刻は分で比べる。受付時間の中は、いつでも出席。CheckinWindow::between()）

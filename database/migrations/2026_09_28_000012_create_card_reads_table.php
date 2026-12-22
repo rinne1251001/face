@@ -22,7 +22,7 @@ return new class extends Migration
             $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
             $table->foreignId('recorded_by_teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
             // 端末が送る冪等キー（同じタッチの再送で行を増やさない）。管理者の「入校証の照合・登録」のタッチは null
-            //（null どうしは一意制約に引っかからない）
+            // （null どうしは一意制約に引っかからない）
             $table->uuid('request_id')->nullable()->unique();
             // 入校証のみの受付でのタッチか（このタッチで出席を記録する）。入校証＋顔認証・管理者のタッチは false
             //   同じ request_id の送り直しは、あとから受付の方法が変わっていても、最初のタッチと同じ方法で扱う（Camera\MatchController::card()）

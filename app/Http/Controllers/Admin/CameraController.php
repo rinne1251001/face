@@ -93,6 +93,7 @@ class CameraController extends Controller
     {
         // まだカメラがない教室だけ（1つの教室に1台）
         $rooms = Classroom::doesntHave('camera')->orderBy('name')->get();
+
         // 新しいカメラは、最初から「ログインできる」にチェックを入れておく
         return view('admin.cameras.form', ['camera' => new Camera(['can_login' => true]), 'rooms' => $rooms]);
     }
@@ -130,6 +131,7 @@ class CameraController extends Controller
             ->orWhere('id', $camera->classroom_id)
             ->orderBy('name')
             ->get();
+
         return view('admin.cameras.form', compact('camera', 'rooms'));
     }
 

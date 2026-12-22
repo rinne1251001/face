@@ -116,7 +116,7 @@ class StudentCardController extends Controller
     // 新規作成画面（持ち主に選べるのは、停止中でない生徒だけ。selectableStudents()）
     public function create(): View
     {
-        return view('admin.cards.form', ['card' => new StudentCard(), 'students' => $this->selectableStudents()]);
+        return view('admin.cards.form', ['card' => new StudentCard, 'students' => $this->selectableStudents()]);
     }
 
     // 新規作成保存処理

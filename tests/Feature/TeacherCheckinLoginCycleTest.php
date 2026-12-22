@@ -60,9 +60,13 @@ class TeacherCheckinLoginCycleTest extends TestCase
     use RefreshDatabase;
 
     private const CYCLES = 10;              // ログイン → 受付 → ログアウト を何回くり返すか
+
     private const ROUND_SECONDS = 61;       // ラウンドの間隔（秒）
+
     private const PERIOD = 1;               // 何限の受付か
+
     private const DIMENSION = 1024;         // 特徴量の次元数（faceres と同じ）
+
     private const PASSWORD = '12345678';    // TeacherFactory のパスワード
 
     // 大人数で一度に試すときの回数制限（1分あたり。.env.example の RATE_LIMIT_* の例と同じ）
@@ -74,8 +78,11 @@ class TeacherCheckinLoginCycleTest extends TestCase
     ];
 
     private Teacher $teacher;
+
     private Subject $subject;
+
     private Student $student;
+
     /** @var list<float> 登録した顔の特徴量（長さ1） */
     private array $face = [];
 
@@ -167,7 +174,7 @@ class TeacherCheckinLoginCycleTest extends TestCase
                     $response = $this->asBrowser($browser, fn () => $this->postJson(route('teacher.checkin.challenges', $this->subject)));
                     $list = $response->status() === 200 ? (array) ($response->json('challenges') ?? []) : [];
                     if ($list === []) {
-                        $failures[] = $this->describeFailure($round, $i, '使い捨ての値（'.count($browser['challenges'])."個まで）", $response);
+                        $failures[] = $this->describeFailure($round, $i, '使い捨ての値（'.count($browser['challenges']).'個まで）', $response);
                         break;
                     }
                     foreach ($list as $challenge) {

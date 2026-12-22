@@ -22,6 +22,7 @@ namespace App\Services\Face;
 final class FaceMemory
 {
     private const CANDIDATE_SLOTS = 8;
+
     private const VERSION_APCU_KEY = 'face_index_version';
 
     /** @var array<string, array<int, string>> 全校の平均ベクトル（いちばん新しい版の1つだけ） */

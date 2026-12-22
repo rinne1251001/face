@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Teacher;
 
-use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Concerns\CurrentTeacher;
+use App\Http\Controllers\Concerns\ShowsWeekCalendar;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;

@@ -12,9 +12,9 @@ use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DateQueryRequest;
 use App\Http\Requests\Teacher\ClassAttendanceRequest;
 use App\Http\Requests\Teacher\ReviewAttendanceRequest;
-use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\Enrollment;
@@ -22,7 +22,7 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\StudentLeave;
 use App\Models\Subject;
-use App\Services\CheckinWindow;
+use App\Services\LessonClosing;
 use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
 use Carbon\CarbonImmutable;
@@ -46,7 +46,7 @@ class ClassController extends Controller
 
     public function __construct(
         private readonly SubjectClassMap $classMap,
-        private readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる。UsesClock::now() が読む）
     ) {}
 
     public function index(Request $request): View
@@ -62,7 +62,7 @@ class ClassController extends Controller
         return view('teacher.classes.index', compact('classes'));
     }
 
-    public function show(DateQueryRequest $request, SchoolClass $schoolClass, SchoolCalendar $calendar): View
+    public function show(DateQueryRequest $request, SchoolClass $schoolClass, SchoolCalendar $calendar, LessonClosing $closing): View
     {
         // 受け持ちのクラスかは、ルートの ->can('view', 'schoolClass')（SchoolClassPolicy）で確かめ済み
         $teacher = $this->currentTeacher($request);
@@ -86,12 +86,14 @@ class ClassController extends Controller
         // 記録がない生徒を「欠席」と表示するコマ（「授業ID-時限」の一覧）
         //   受付が終わっていて、出欠の記録が（このクラス以外の生徒も含めて）1件以上あるコマ
         //   記録が1件もないコマは、受付をしていないとみなして「未記録」のまま（出席一覧・分析と同じ）
+        //   受付が終わったか：カメラ・先生の受付と、出席URL（あれば）の受付が、どちらも終わった（LessonClosing。その日の出席URLは1回で読む）
+        $closing->preload($subjects->map(fn (Subject $subject): int => $subject->id)->all(), $date, $date);
         $closedLessons = Attendance::query()
             ->where('date', $date->toDateString())
             ->whereIn('subject_id', $subjects->pluck('id'))
             ->distinct()
             ->get(['subject_id', 'period'])
-            ->filter(fn ($a) => CheckinWindow::for($date, (int) $a->period)->hasClosed($now))
+            ->filter(fn (Attendance $a): bool => $closing->hasClosed($a->subject_id, $date, $a->period, $now))
             ->map(fn ($a) => "{$a->subject_id}-{$a->period}")
             ->values()
             ->all();
@@ -123,7 +125,7 @@ class ClassController extends Controller
             // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
             'reviewCount' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->count(),
             // 自分の担当授業なら、列の見出しから授業の画面へ移動できるようにする
-            'mySubjectIds' => array_map('intval', $teacher->subjects()->pluck('subjects.id')->all()),
+            'mySubjectIds' => $teacher->subjects()->pluck('subjects.id')->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)->all(),
         ]);
     }
 
@@ -249,11 +251,11 @@ class ClassController extends Controller
         // （クラスの授業変更で、このクラスが受けない時限は出さない）
         $lessons = $subjects
             ->flatMap(fn ($subject) => collect($subject->periodsOn($date))
-            ->filter(fn ($period) => in_array($schoolClass->id, $subject->classIdsOn($date, $period), true))
-            ->map(fn ($period) => ['subject' => $subject, 'period' => $period]));
+                ->filter(fn ($period) => in_array($schoolClass->id, $subject->classIdsOn($date, $period), true))
+                ->map(fn ($period) => ['subject' => $subject, 'period' => $period]));
 
         // クラスの授業（授業の画面の「クラス」で、このクラスを選んだ授業）。それ以外は「選択授業」
-        $classSubjectIds = $schoolClass->subjects()->pluck('subjects.id')->map(fn ($id) => (int) $id)->all();
+        $classSubjectIds = $schoolClass->subjects()->pluck('subjects.id')->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)->all();
 
         // 表の列：時限の順。同じ時限の中は、クラスの授業（授業名の順）→ 選択授業（1列にまとめる）
         /** @var list<array{period: int, elective: bool, subjects: Collection<int, Subject>}> $columns */

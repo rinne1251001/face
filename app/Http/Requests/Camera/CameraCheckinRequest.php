@@ -63,7 +63,7 @@ class CameraCheckinRequest extends FormRequest
     {
         $camera = $this->user('camera');
         if (! $camera instanceof Camera) {
-            throw new AuthenticationException();
+            throw new AuthenticationException;
         }
 
         return $camera;

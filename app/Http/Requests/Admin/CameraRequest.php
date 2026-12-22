@@ -29,7 +29,7 @@ class CameraRequest extends FormRequest
             // ログインID：必須（編集画面にも今のIDが入っている）。半角の英数字・ハイフン・アンダーバーだけ。ほかのカメラと重ならない
             'login_id' => ['required', 'string', 'min:5', 'max:50', 'alpha_dash:ascii', Rule::unique('cameras', 'login_id')->ignore($camera)],
             // 確認欄（password_confirmation）と同じでなければ断る（打ち間違えたまま保存しないように）
-            'password' => [$camera !== null ? 'nullable' : 'required', 'string', 'min:8', 'max:100', 'confirmed'],
+            'password' => [$camera !== null ? 'nullable' : 'required', 'required_with:password_confirmation', 'string', 'min:8', 'max:100', 'confirmed'],
         ];
     }
 
@@ -37,6 +37,7 @@ class CameraRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'password.required_with' => 'パスワードを変えるときは、パスワードと確認の2つとも入力してください。',
             'password.confirmed' => 'パスワードと、確認のためのパスワードが一致しません。',
             'classroom_id.unique' => 'この教室には、もうカメラがあります。',
             'login_id.unique' => 'このログインIDは、ほかのカメラで使われています。',

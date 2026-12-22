@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Requests\Concerns\ReadsIds;
 use App\Models\AcademicYear;
 use App\Models\Department;
+use App\Models\Student;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -48,7 +49,7 @@ class StudentBulkRequest extends FormRequest
             'students.*.name' => ['required', 'string', 'max:100'],
             'students.*.furigana' => ['required', 'string', 'max:300', 'regex:/^[ァ-ヶー  ]+$/u'],
             // distinct:strict … 表の中での重複チェック（strict がないと "001" と "1" が同じ扱いになる）
-            'students.*.student_number' => ['required', 'string', 'max:20', 'distinct:strict,ignore_case', 'unique:students,student_number'],
+            'students.*.student_number' => ['required', 'string', 'max:'.Student::NUMBER_MAX, 'distinct:strict,ignore_case', 'unique:students,student_number'],
             // クラスは未定（空）でもよい。選ぶなら、この年度のクラスだけ
             'students.*.school_class_id' => ['nullable', 'integer', Rule::exists('school_classes', 'id')->where('academic_year_id', $year->id)],
             'subject_ids' => ['nullable', 'array'], // 受講する授業は空でも可
@@ -146,12 +147,35 @@ class StudentBulkRequest extends FormRequest
 
     /**
      * 登録する行（チェックを通った値。名前も学籍番号も空の行は除いてある）
+     *   クラス・出席番号は、未定なら null（空の文字は、ミドルウェアの ConvertEmptyStringsToNull で null になっている）
      *
-     * @return list<array<mixed>>
+     * @return list<array{name: string, furigana: string, student_number: string, school_class_id: int|null, attend_number: string|null}>
      */
     public function students(): array
     {
-        return array_values(array_filter((array) $this->safe()->input('students', []), 'is_array'));
+        $rows = [];
+        foreach ((array) $this->safe()->input('students', []) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $classId = $row['school_class_id'] ?? null;
+            $attendNumber = $row['attend_number'] ?? null;
+            $rows[] = [
+                'name' => self::text($row['name'] ?? null),
+                'furigana' => self::text($row['furigana'] ?? null),
+                'student_number' => self::text($row['student_number'] ?? null),
+                'school_class_id' => is_numeric($classId) ? (int) $classId : null,
+                'attend_number' => is_scalar($attendNumber) ? (string) $attendNumber : null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    // チェックを通った文字の値（文字でなければ空。上のルールで文字だと確かめてある）
+    private static function text(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : '';
     }
 
     /** @return list<int> 全員に付ける受講する授業（同じ授業は1つだけ） */

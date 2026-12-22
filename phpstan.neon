@@ -11,6 +11,10 @@ parameters:
         - routes/
     # いちばん厳しいレベル（null・mixed の扱いも確かめる）
     level: max
+    # 調べるときの PHP の版（本番・CI と同じ 8.5。.github/workflows/tests.yml の PHP_VERSION）
+    #   書かないと、PHPStan を動かしている PHP の版で調べるので、手元の PHP の版によって結果が変わる
+    #   （例：PHP 8.5 では ord() の戻り値の型が広く、8.4 では出ない chr() の指摘が出る）
+    phpVersion: 80500
     parseModelCastsMethod: true
     # baseline に入れた指摘が直ったら、エラーにして知らせる（baseline から消し忘れないように）
     reportUnmatchedIgnoredErrors: true

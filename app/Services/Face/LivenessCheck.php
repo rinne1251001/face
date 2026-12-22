@@ -11,6 +11,7 @@ namespace App\Services\Face;
 final readonly class LivenessCheck
 {
     private float $minReal;
+
     private float $minLive;
 
     // 引数を省くと config の値を使う（テストでは値を直接渡せる）

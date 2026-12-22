@@ -57,6 +57,8 @@
         ],
         "phpstan": "phpstan analyse --memory-limit=2G",
         "phpstan:baseline": "phpstan analyse --memory-limit=2G --generate-baseline phpstan-baseline.neon",
+        "pint": "pint",
+        "pint:test": "pint --test",
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"

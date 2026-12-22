@@ -3,15 +3,14 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Admin;
-use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
 use App\Http\Controllers\RemoteCheckinController;
+use App\Http\Controllers\Teacher;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use App\Http\Middleware\LimitCheckinTime;
 use App\Http\Middleware\RestrictAdminIps;
 use Illuminate\Support\Facades\Route;
-
 
 // 実験用ページは開発環境だけ
 if (app()->environment('local')) {
@@ -206,7 +205,6 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
     });
 });
 
-
 /*
 |--------------------------------------------------------------------------
 | カメラ（/camera/...）
@@ -244,7 +242,6 @@ Route::prefix('camera')->name('camera.')->group(function () {
         Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');
     });
 });
-
 
 /*
 |--------------------------------------------------------------------------

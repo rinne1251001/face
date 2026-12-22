@@ -47,7 +47,7 @@ class StudentRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:100'],
             'furigana' => ['required', 'string', 'max:300', 'regex:/^[ァ-ヶー  ]+$/u'],
-            'student_number' => ['required', 'string', 'max:20', Rule::unique('students')->ignore($this->editing())],
+            'student_number' => ['required', 'string', 'max:'.Student::NUMBER_MAX, Rule::unique('students')->ignore($this->editing())],
             'department_id' => ['required', 'integer', 'exists:departments,id'],
             'grade' => ['required', 'integer', "between:1,{$maxGrade}"],
             // クラスは未定でもよい。選ぶなら、この年度のクラスだけ

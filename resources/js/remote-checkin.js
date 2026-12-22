@@ -3,7 +3,8 @@
 // 流れ
 //   1. 画面を開いたら、学籍番号とキーワードの入力（dialog）を開く。顔認証の AI モデルは、そのあいだに読み込んでおく
 //   2. 送ると、サーバーが受付時間・学籍番号とキーワード・受講者か・記録済みかを確かめる（identify）
-//      合っていれば、使い捨ての値と、求める動作（顔を左右に向ける・うなずく）が1つ返る。名前はまだ返らない
+//      合っていれば、使い捨ての値と、求める動作（顔を左右に向ける・うなずく）が1つ返る（challenge_nonce・challenge_action）
+//      名前と出欠の種類は、まだ返らない（記録済みでも「記録済みです」だけ）
 //   3. カメラを起動して顔を撮り、求められた動作を確かめてから、顔の特徴量を送る（checkin）
 //      サーバーは、学籍番号の生徒の顔とだけ比べる。一致したら「出席」で記録して、名前を返す
 //   4. 一致しなかった・動作を確かめられなかったときは「カメラで照合」でやり直す（使い捨ての値は、学籍番号から取り直す）
@@ -11,6 +12,9 @@
 //
 // 教室のカメラ・先生の受付（face-checkin.js）と違って、端末に受付をためておく仕組みはない（その場で送れなければ、やり直してもらう）
 // 時刻もサーバーで決める（端末の時計は送らない）
+// 端末ID：このブラウザに持たせる乱数（localStorage）。顔認証と一緒に送る（device_id）
+//   サーバーは、同じ出席URLで同じ端末から何人も記録したら、先生の出席一覧に「要確認」を付ける（友達のスマホで代わりに記録する、を見つける）
+//   保存できないブラウザ（プライベートモードなど）では、画面を開いている間だけの値になる
 import {
     init, startCamera, warmupDetection, attachOverlay, analyze, averageEmbedding, sleep, MODEL_VERSION,
 } from './face-engine.js';
@@ -43,6 +47,8 @@ const FRAME_ATTEMPTS = 40;    // 条件のよいフレームを探す回数（�
 const FACE_TRIES = 3;         // 顔認証をやり直せる回数（これを超えたら、学籍番号から入れ直す）
 const REQUEST_TIMEOUT = 15000; // サーバーの返事を待つ時間（ミリ秒。自宅の回線でも待てるように、教室より長め）
 const SEND_ATTEMPTS = 2;      // 顔認証の送信が通信エラーになったとき、同じ request_id で送る回数（再送はサーバーが二重に記録しない）
+
+const DEVICE_KEY = 'rollin.remote-device-id'; // 端末ID を入れておく localStorage の名前
 
 const setStatus = (text) => { statusEl.textContent = text; };
 
@@ -109,6 +115,22 @@ function uuid() {
     b[8] = (b[8] & 0x3f) | 0x80;
     const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// このブラウザの端末ID（なければ作って保存する。保存できなければ、画面を開いている間だけの値）
+let fallbackDeviceId = null;
+function deviceId() {
+    try {
+        let id = localStorage.getItem(DEVICE_KEY);
+        if (!id) {
+            id = uuid();
+            localStorage.setItem(DEVICE_KEY, id);
+        }
+        return id;
+    } catch {
+        fallbackDeviceId ??= uuid();
+        return fallbackDeviceId;
+    }
 }
 
 // =====================================================================
@@ -216,7 +238,7 @@ async function identify(values, { silent = false } = {}) {
     const r = await post(root.dataset.identifyUrl, values);
     if (r.result === 'ready') {
         identity = values;
-        challenge = r.challenge ?? null;
+        challenge = r.challenge_nonce ? { nonce: r.challenge_nonce, action: r.challenge_action } : null;
         return true;
     }
 
@@ -231,11 +253,9 @@ async function identify(values, { silent = false } = {}) {
         openIdentify(r.message);
         return false;
     }
-    if (r.result === 'invalid') {
-        fieldErrors.keyword.textContent = r.message;
-    } else {
-        formErrorEl.textContent = r.message; // 受付時間外・受講者でない・授業がない など
-    }
+    // 学籍番号かキーワードが違う・受講者でない（invalid。どれかはサーバーが教えない）・受付時間外・授業がない・
+    // 顔写真が登録されていない（no_face）・混み合っている（busy）など
+    formErrorEl.textContent = r.message;
     return false;
 }
 
@@ -322,6 +342,7 @@ async function checkFace() {
             request_id: uuid(),
             challenge_nonce: challenge?.nonce ?? null,
             challenge_action: challenge?.action ?? null,
+            device_id: deviceId(),
         };
         const r = await sendCheckin(body);
         challenge = undefined; // 送ったら、使い捨ての値は使ったことになる

@@ -38,6 +38,16 @@
         color: var(--color-main);
         font-weight: bold;
     }
+    /* 要確認（同じ端末から何人も記録した）の印 */
+    .records .review-mark {
+        margin-left: 4px;
+        padding: 0 6px;
+        border-radius: 4px;
+        font-size: 0.8em;
+        font-weight: bold;
+        background-color: var(--color-accent);
+        color: var(--color-bg);
+    }
     /* ブラウザ（User-Agent）は長いので、1行に収めて、全体はカーソルを乗せると出す */
     .records .user-agent {
         max-width: 24em;
@@ -162,6 +172,7 @@
                                     <th>学籍番号</th>
                                     <th>名前</th>
                                     <th>出欠</th>
+                                    <th>端末</th>
                                     <th>IPアドレス</th>
                                     <th>ブラウザ</th>
                                 </tr>
@@ -172,12 +183,14 @@
                                         <td>{{ $record->checked_at?->format('H:i:s') ?? '—' }}</td>
                                         <td>{{ $record->student?->student_number }}</td>
                                         <td>{{ $record->student?->name }}</td>
-                                        <td>{{ $record->statusLabel() }}</td>
+                                        <td>{{ $record->statusLabel() }}@if ($record->needs_review) <span class="review-mark" title="{{ $record->reviewNote() }}">要確認</span>@endif</td>
+                                        {{-- 同じ端末から2人以上が記録していたら、端末ごとの印（A・B…）。ほかは空 --}}
+                                        <td>{{ isset($sharedDevices[$record->id]) ? '同じ端末 '.$sharedDevices[$record->id] : '' }}</td>
                                         <td>{{ $record->matchLog?->ip_address ?? '—' }}</td>
                                         <td><div class="user-agent" title="{{ $record->matchLog?->user_agent }}">{{ $record->matchLog?->user_agent ?? '—' }}</div></td>
                                     </tr>
                                 @empty
-                                    <tr><td colspan="6">まだ記録はありません。</td></tr>
+                                    <tr><td colspan="7">まだ記録はありません。</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

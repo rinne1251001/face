@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Checkin;
 
-// 受付の結果（画面に返す result の値）。先生の受付・教室のカメラの受付で、返事の result はすべてこの値のどれか
-//   face-checkin.js の RESULT_VIEW / RESULT_NOTICE / addLog() のキーと同じにする
+// 受付の結果（画面に返す result の値）。先生の受付・教室のカメラの受付・出席URLで、返事の result はすべてこの値のどれか
+//   face-checkin.js の RESULT_VIEW / RESULT_NOTICE / addLog() のキーと同じにする（出席URLだけの値は remote-checkin.js）
 enum CheckinResult: string
 {
     // 記録まで進んだとき
@@ -34,4 +34,9 @@ enum CheckinResult: string
     case Spoof = 'spoof';              // なりすまし対策で断った
     case Replay = 'replay';            // 前に送られた特徴量の使い回し
     case ChallengeFailed = 'challenge_failed'; // サーバーが発行した使い捨ての値・動作の確認が合わなかった
+    // 出席URL（RemoteCheckinController）だけで使う。画面は remote-checkin.js
+    case Invalid = 'invalid';          // 学籍番号かキーワードが違う、またはこの授業の受講者ではない（どれかは教えない）
+    case NoFace = 'no_face';           // 顔写真が登録されていない（顔認証に進めない）
+    case Restart = 'restart';          // 学籍番号とキーワードから、やり直してもらう（セッションが切れた など）
+    case Busy = 'busy';                // 使い捨ての値を出せない（まだ使っていない値が多すぎる）。少し待って、やり直してもらう
 }

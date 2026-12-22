@@ -27,6 +27,7 @@ use Illuminate\View\View;
 class DashboardController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
+
     // ?date=2026-11-24 で、その日を含む週のカレンダー（省略すると今週）
     //   ?date= の形は DateQueryRequest で確かめる
     public function index(DateQueryRequest $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View

@@ -24,7 +24,7 @@ final class SyncSubjectStudents
      *
      * @param  array<int, int>  $classIds  授業を受けるクラス
      * @param  array{ids: array<int, int>, rooms: list<array{student_id: int, day_of_week: int, classroom_id: int}>}|null  $students
-     *         rooms は、受講生・授業がある曜日・その曜日の教室の行に入っている教室だけにそろえたもの（呼ぶ側で確かめておく）
+     *                                                                                                                                rooms は、受講生・授業がある曜日・その曜日の教室の行に入っている教室だけにそろえたもの（呼ぶ側で確かめておく）
      * @return array{0: int, 1: int}
      */
     public function handle(Subject $subject, array $classIds, ?array $students): array

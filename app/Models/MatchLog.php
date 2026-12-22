@@ -32,6 +32,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int|null $remote_link_id 出席URLでの照合なら、その出席URL（先生の受付・教室のカメラ・照合テストなら null）
  * @property string|null $ip_address 送ってきた端末の IP アドレス（出席URLでの照合だけ。監査のため）
  * @property string|null $user_agent 送ってきた端末のブラウザ（User-Agent の先頭 255 文字。出席URLでの照合だけ）
+ * @property string|null $device_hash 送ってきた端末の目印（ブラウザが持つ端末ID を、出席URLごとに HMAC にしたもの。出席URLでの照合だけ）
  * @property string|null $fingerprint 送られた特徴量の HMAC（同じ request_id の再送が、最初の送信と同じ中身かを確かめる。MatchFace）
  * @property string|null $challenge_nonce その受付で使った使い捨ての値（再送の確認に使う。使わない設定なら null）
  * @property \Illuminate\Support\Carbon|null $created_at 照合した（最初の送信が届いた）時刻
@@ -43,10 +44,10 @@ class MatchLog extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'remote_link_id', 'ip_address', 'user_agent', 'request_id', 'fingerprint', 'challenge_nonce'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'remote_link_id', 'ip_address', 'user_agent', 'device_hash', 'request_id', 'fingerprint', 'challenge_nonce'];
 
-    // 特徴量の指紋は、画面や JSON に出さない（再送の確認にだけ使う）
-    protected $hidden = ['fingerprint'];
+    // 特徴量の指紋と端末の目印は、画面や JSON に出さない（再送の確認・同じ端末の検知にだけ使う）
+    protected $hidden = ['fingerprint', 'device_hash'];
 
     protected function casts(): array
     {
@@ -70,7 +71,7 @@ class MatchLog extends Model
         static::saving(static function (MatchLog $log): void {
             $first = $log->getAttribute('student_id');
             $second = $log->getAttribute('second_student_id');
-            $log->pair_key = self::pairKeyOf($first === null ? null : (int) $first, $second === null ? null : (int) $second);
+            $log->pair_key = self::pairKeyOf(is_numeric($first) ? (int) $first : null, is_numeric($second) ? (int) $second : null);
         });
     }
 

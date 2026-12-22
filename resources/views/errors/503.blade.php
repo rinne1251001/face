@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends('layouts.error')
 @section('title', '503')
 
 @section('content')

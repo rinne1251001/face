@@ -13,7 +13,7 @@ return new class extends Migration
             $table->id();
             $table->string('name', 100);
             $table->string('furigana', 300);
-            $table->string('student_number', 20)->unique();     //学籍番号
+            $table->string('student_number', 20)->unique();     // 学籍番号
             $table->boolean('is_active')->default(true); // false なら照合対象外
             // 照合の対象から外した日時（卒業・退学・停止。対象のあいだは null）
             // 顔写真と特徴量の保持期間を数える起点にする（FaceSample::prunable()。Student::booted() が自動で入れる）
