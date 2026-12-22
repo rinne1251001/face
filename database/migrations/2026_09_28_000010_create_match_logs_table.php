@@ -28,9 +28,10 @@ return new class extends Migration
             $table->boolean('replay')->default(false); // 前に送られた特徴量の使い回しとして断った照合（App\Services\Face\ReplayGuard）
             $table->boolean('accepted');
             $table->string('model_version', 50);
-            $table->foreignId('teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
+            // 先生の受付の画面なら、その先生（照合ログがある先生・カメラは削除できない）
+            $table->foreignId('teacher_id')->nullable()->constrained('teachers')->restrictOnDelete();
             // 教室のカメラの受付なら、そのカメラ（先生の受付・管理者の照合テストなら null）
-            $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
+            $table->foreignId('camera_id')->nullable()->constrained('cameras')->restrictOnDelete();
             // どの送信の結果か（App\Actions\Checkin\MatchFace）
             //   同じ request_id の再送として前の結果を返すのは、特徴量と使い捨ての値が最初の送信と同じときだけにする
             //   （古い request_id に別の特徴量を付けて送り直し、照合を飛ばして出席にするのを防ぐ）

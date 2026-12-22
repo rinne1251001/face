@@ -62,6 +62,19 @@ class Teacher extends Authenticatable
         return $this->belongsToMany(Subject::class);
     }
 
+    // この教師の名前が残っている記録があるか（あれば削除しない。だれが記録・変更したかが、わからなくなるため）
+    //   出欠の手動の登録・先生の受付での記録、出欠の変更の記録、照合ログ、入校証のタッチ、発行した出席URL
+    //   データベースでも、これらの表の外部キーを restrictOnDelete にしてあるので、画面を通らない削除も断られる
+    public function hasRecords(): bool
+    {
+        return Attendance::query()->where('teacher_id', $this->id)->exists()
+            || Attendance::query()->where('recorded_by_teacher_id', $this->id)->exists()
+            || AttendanceChange::query()->where('teacher_id', $this->id)->exists()
+            || MatchLog::query()->where('teacher_id', $this->id)->exists()
+            || CardRead::query()->where('recorded_by_teacher_id', $this->id)->exists()
+            || RemoteLink::query()->where('teacher_id', $this->id)->exists();
+    }
+
     // この授業を担当しているか（担当外の授業の出席を見たり変えたりできないようにする）
     public function teachesSubject(Subject $subject): bool
     {

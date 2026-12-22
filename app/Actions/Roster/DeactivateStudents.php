@@ -15,7 +15,7 @@ use Psr\Clock\ClockInterface;
  * 年度更新で卒業・退学した生徒を、照合の対象から外す（Admin\AcademicYearController）
  *   ・at()       … その場で外す（年度が終わったあとの年度更新）
  *   ・schedule() … 外す日を決めておく（年度が終わる前の年度更新。年度の最終日までは、これまでどおり受付できる）
- *   ・applyDue() … 決めておいた日になった生徒を外す（1日1回。RecordPruner）
+ *   ・applyDue() … 決めておいた日になった生徒を外す（1日1回。ApplyYearEnd）
  *
  * 外すとき（どちらも同じ）
  *   ・生徒を停止（is_active を false）にして、外した日時（deactivated_at）を入れる

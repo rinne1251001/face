@@ -48,7 +48,7 @@ class AttendanceChange extends Model
         ];
     }
 
-    // 変更した教師（教師を削除したときは null）
+    // 変更した教師（変更の記録がある教師は削除できない）
     /** @return BelongsTo<Teacher, $this> */
     public function teacher(): BelongsTo
     {

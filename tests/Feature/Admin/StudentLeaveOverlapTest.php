@@ -63,6 +63,28 @@ class StudentLeaveOverlapTest extends TestCase
         $this->assertTrue($this->student->refresh()->is_active);
     }
 
+    // 取り消しも、生徒の行をロックしてから確かめる（ロックを待つ間に取り消されていたら 404。照合の対象に戻すこともしない）
+    public function test_cancelling_twice_does_not_reactivate_the_student(): void
+    {
+        $this->post(route('admin.students.leaves.store', $this->student), ['type' => 'withdrawal', 'start_date' => self::TODAY])->assertSessionHasNoErrors();
+        $withdrawal = StudentLeave::query()->sole();
+        $this->whenStudentIsLocked(static fn () => StudentLeave::query()->delete());
+
+        $this->delete(route('admin.students.leaves.destroy', $withdrawal))->assertNotFound();
+        $this->assertFalse($this->student->refresh()->is_active);
+    }
+
+    public function test_cancelling_a_withdrawal_restores_the_student(): void
+    {
+        $this->post(route('admin.students.leaves.store', $this->student), ['type' => 'withdrawal', 'start_date' => self::TODAY])->assertSessionHasNoErrors();
+        $this->assertFalse($this->student->refresh()->is_active);
+
+        $this->delete(route('admin.students.leaves.destroy', StudentLeave::query()->sole()))->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertTrue($this->student->refresh()->is_active);
+        $this->assertNull($this->student->enrollments()->sole()->result);
+        $this->assertSame(0, StudentLeave::query()->count());
+    }
+
     private function leave(string $start, string $end): StudentLeave
     {
         return StudentLeave::query()->create(['student_id' => $this->student->id, 'type' => 'leave', 'start_date' => $start, 'end_date' => $end]);

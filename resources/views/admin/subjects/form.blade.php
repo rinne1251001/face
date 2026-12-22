@@ -542,6 +542,9 @@
                     </div>
                 </div>
             </fieldset>
+
+            {{-- 受講生が多くても、うしろの生徒が欠けたまま保存されないように（フォームのいちばん最後に置く） --}}
+            @include('admin.partials.form-end', ['tables' => ['schedules', 'student_ids', 'student_rooms']])
         </form>
     </div>
 </main>

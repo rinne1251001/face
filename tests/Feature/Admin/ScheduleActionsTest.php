@@ -12,6 +12,7 @@ use App\Models\Subject;
 use Database\Factories\SchoolClassFactory;
 use Database\Factories\SubjectFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\BuildsSchool;
 use Tests\TestCase;
 
@@ -119,6 +120,51 @@ class ScheduleActionsTest extends TestCase
         ])->assertSessionHasNoErrors();
         $added = ClassLessonChange::query()->where('type', 'add')->sole();
         $this->assertSame([null, $other->id, 5, 6], [$added->from_subject_id, $added->to_subject_id, $added->period_start, $added->period_end]);
+    }
+
+    // 同じ日・同じ授業が、探したあとにほかの画面から登録されたら、500 ではなく「もう登録されています」。まとめて登録する日は、1日も保存しない
+    public function test_simultaneous_registration_is_reported_as_already_registered(): void
+    {
+        $done = false;
+        CalendarDay::creating(static function (CalendarDay $day) use (&$done): void {
+            if (! $done && $day->date->toDateString() === '2026-12-25') {
+                $done = true;
+                DB::table('calendar_days')->insert(['date' => $day->date->toDateString().' 00:00:00', 'note' => '先に登録']);
+            }
+        });
+        $this->post(route('admin.schedules.days.store'), ['date_mode' => 'range', 'start_date' => '2026-12-24', 'end_date' => '2026-12-26'])
+            ->assertSessionHasErrors(['dates' => '選んだ日付の休校・振替は、もう登録されています（ほかの画面から、ほぼ同時に登録されました）。スケジュールで内容を確かめてから、変えるときはもう一度登録してください。']);
+        $this->assertNotContains('2026-12-24', $this->days());
+
+        $values = ['subject_id' => $this->japanese->id, 'date' => '2026-12-19', 'period_start' => 3, 'period_end' => 4];
+        SpecialClass::creating(function () use ($values): void {
+            DB::table('special_classes')->insert(['date' => $values['date'].' 00:00:00', 'note' => '先に登録'] + $values);
+        });
+        $this->post(route('admin.schedules.special-classes.store'), $values)->assertSessionHasErrors('date');
+        $this->assertSame(['先に登録'], SpecialClass::query()->pluck('note')->all());
+    }
+
+    // 移動・入れ替えの取り消し：2行目を消せなければ、1行目も残る
+    public function test_cancelling_a_move_is_all_or_nothing(): void
+    {
+        $this->post(route('admin.schedules.lesson-changes.store'), [
+            'school_class_id' => $this->class->id, 'type' => 'move', 'date' => '2026-12-16',
+            'lesson' => "{$this->math->id}:2:2", 'to_date' => '2026-12-18', 'to_period_start' => 4, 'to_period_end' => 4,
+        ])->assertSessionHasNoErrors();
+        [$first, $second] = ClassLessonChange::query()->orderBy('id')->get()->all();
+
+        $fail = true;
+        ClassLessonChange::deleting(static function (ClassLessonChange $change) use (&$fail, $second): void {
+            if ($fail && $change->is($second)) {
+                throw new \RuntimeException('途中で失敗');
+            }
+        });
+        $this->delete(route('admin.schedules.lesson-changes.destroy', $first->group_id))->assertStatus(500);
+        $this->assertSame(2, ClassLessonChange::query()->count());
+
+        $fail = false;
+        $this->delete(route('admin.schedules.lesson-changes.destroy', $first->group_id))->assertSessionHas('status');
+        $this->assertSame(0, ClassLessonChange::query()->count());
     }
 
     /** @return list<string> */

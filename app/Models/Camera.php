@@ -59,6 +59,15 @@ class Camera extends Authenticatable
         return $this->belongsTo(Classroom::class);
     }
 
+    // このカメラで受け付けた記録があるか（あれば削除しない。どのカメラで記録したかが、わからなくなるため）
+    //   出席の記録・照合ログ・入校証のタッチ。データベースでも、外部キーを restrictOnDelete にしてある
+    public function hasRecords(): bool
+    {
+        return Attendance::query()->where('camera_id', $this->id)->exists()
+            || MatchLog::query()->where('camera_id', $this->id)->exists()
+            || CardRead::query()->where('camera_id', $this->id)->exists();
+    }
+
     // 受付の方法
     public function checkinMode(): CheckinMode
     {

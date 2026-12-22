@@ -49,6 +49,7 @@ class AdminResourceRedirectTest extends TestCase
             'teacher_ids' => [$teacher->id],
             'days' => [self::WEDNESDAY],
             'schedules' => [self::WEDNESDAY => ['period_start' => 1, 'period_end' => 2]],
+            'form_end' => '1',
         ];
 
         $response = $this->post(route('admin.subjects.store'), $payload);

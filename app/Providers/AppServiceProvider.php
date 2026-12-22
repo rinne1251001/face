@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
-use App\Actions\Roster\DeactivateStudents;
-use App\Actions\Roster\EndTeacherLogins;
 use App\Http\Controllers\Camera\MatchController as CameraMatchController;
 use App\Http\Requests\Remote\RemoteIdentifyRequest;
 use App\Models\CardRead;
@@ -242,8 +240,6 @@ class AppServiceProvider extends ServiceProvider
             $app->make(MatchLogStats::class),
             $app->make(ClockInterface::class),
             config()->integer('school.retention.match_logs_days', 365),
-            $app->make(DeactivateStudents::class),
-            $app->make(EndTeacherLogins::class),
             $app->make(OrphanFaceImages::class),
             $app->make(ExpiredCache::class),
         ));

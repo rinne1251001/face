@@ -362,6 +362,9 @@
                     </div>
                 </div>
             </div>
+
+            {{-- クラス・授業が多くても、うしろの授業が欠けたまま登録されないように（フォームのいちばん最後に置く） --}}
+            @include('admin.partials.form-end', ['tables' => ['adjustments', 'teachers', 'classes', 'subjects']])
         </form>
 
         {{-- 個別調整の1行分のひな形（name は、行を追加するときにスクリプトが付ける） --}}

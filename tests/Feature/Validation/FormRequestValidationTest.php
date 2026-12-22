@@ -67,7 +67,7 @@ class FormRequestValidationTest extends TestCase
         $this->actingAsAdmin();
 
         $this->from('/admin/form')
-            ->post(route($route, $query), [])
+            ->post(route($route, $query), ['form_end' => '1']) // 項目の多いフォームの、最後の印（RequiresFormEnd）。ほかのフォームでは使わない
             ->assertRedirect('/admin/form')
             ->assertSessionHasErrors($keys);
     }
@@ -101,7 +101,7 @@ class FormRequestValidationTest extends TestCase
             ->assertSessionHasErrors(['idm' => 'この IDm の入校証は、既に登録されています。']);
 
         // 授業の期間は、その年度の中だけ
-        $this->post(route('admin.subjects.store', ['year' => 2026]), ['name' => '情報', 'grade' => 1, 'start_date' => '2026-03-31'])
+        $this->post(route('admin.subjects.store', ['year' => 2026]), ['name' => '情報', 'grade' => 1, 'start_date' => '2026-03-31', 'form_end' => '1'])
             ->assertSessionHasErrors(['start_date' => '開始日は、2026年度（2026/04/01～2027/03/31）の中から選んでください。']);
     }
 
@@ -141,6 +141,7 @@ class FormRequestValidationTest extends TestCase
                 $row('A001', '1'),
                 $row('A002', '1'),
             ],
+            'form_end' => '1',
         ])->assertSessionHasErrors(['students.1.attend_number' => '2行目の出席番号「1」が、1行目と同じクラスで重複しています。']);
     }
 
@@ -156,6 +157,7 @@ class FormRequestValidationTest extends TestCase
                 ['added' => '', 'copy' => '1', 'name' => '', 'grade' => 1], // 「追加」を押していない予備の行
                 ['added' => '1', 'copy' => '1', 'name' => '', 'grade' => 1],
             ],
+            'form_end' => '1',
         ])->assertSessionHasErrors(['classes.2.name' => '3行目のクラス名を入力してください（コピーしない行は、チェックを外してください）。'])
             ->assertSessionDoesntHaveErrors(['classes.1.name']);
     }

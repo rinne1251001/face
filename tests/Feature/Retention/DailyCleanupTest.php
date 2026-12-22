@@ -6,6 +6,7 @@ namespace Tests\Feature\Retention;
 
 use App\Models\FaceSample;
 use App\Services\Face\FaceImageStore;
+use App\Services\Retention\OrphanFaceImages;
 use App\Services\Retention\RecordPruner;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -86,6 +87,24 @@ class DailyCleanupTest extends TestCase
 
         Storage::disk('local')->assertExists([$kept, $recent, 'faces/README.md']);
         Storage::disk('local')->assertMissing($orphan);
+    }
+
+    // 時間切れなら、途中でやめて「終わっていない」と返す。次に呼ばれたときに、残りを消し終える
+    public function test_photo_cleanup_stops_at_the_deadline_and_continues_later(): void
+    {
+        $student = $this->studentOf();
+        $this->registerFace($student);
+        $images = app(FaceImageStore::class);
+        FaceSample::query()->sole()->update(['image_path' => $images->put($student->id, 'jpeg')]);
+        for ($i = 0; $i < 3; $i++) {
+            touch(Storage::disk('local')->path($images->put($student->id, 'jpeg')), now()->subDays(2)->getTimestamp());
+        }
+
+        $this->assertFalse(app(OrphanFaceImages::class)->prune(microtime(true) - 1));
+        $this->assertCount(4, $images->paths());
+
+        $this->assertTrue(app(OrphanFaceImages::class)->prune(microtime(true) + 60));
+        $this->assertCount(1, $images->paths());
     }
 
     // 写真の行が1つもないときは、消さない（つなぐデータベースを間違えたときに、写真を全部消してしまわないように）

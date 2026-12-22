@@ -32,13 +32,13 @@ return new class extends Migration
             $table->foreignId('match_log_id')->nullable()->constrained()->nullOnDelete();
             // 端末が送る冪等キー（同じ受付の再送を見分ける）。1回の受付で複数の授業を記録することがあるので一意にはしない
             $table->uuid('request_id')->nullable();
-            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete(); // 手動で登録・変更した先生
+            $table->foreignId('teacher_id')->nullable()->constrained()->restrictOnDelete(); // 手動で登録・変更した先生
             // どの端末で記録したか（監査のため。入校証のみの受付には照合ログがないので、ここに残す）
             //   camera_id              … 教室のカメラで記録した（先生の端末・手動の記録なら null）
             //   recorded_by_teacher_id … 先生の受付の画面で記録した（カメラ・手動の記録なら null）
-            //   カメラ・先生を削除しても、記録は残す（null に戻す）
-            $table->foreignId('camera_id')->nullable()->constrained('cameras')->nullOnDelete();
-            $table->foreignId('recorded_by_teacher_id')->nullable()->constrained('teachers')->nullOnDelete();
+            //   記録があるカメラ・先生は削除できない（だれが・どこで記録したかが、わからなくなるため）
+            $table->foreignId('camera_id')->nullable()->constrained('cameras')->restrictOnDelete();
+            $table->foreignId('recorded_by_teacher_id')->nullable()->constrained('teachers')->restrictOnDelete();
             $table->timestamps();
 
             // 二重登録の防止（クラス別の一覧のように「生徒」から探すときもこれが使われる）
@@ -67,7 +67,7 @@ return new class extends Migration
             $table->string('before_method', 20)->nullable(); // 変更前の記録の方法（顔認証だったものを手動で変えた、などがわかる）
             // 変えた記録を作った受付の request_id（顔認証・入校証の記録だけ）。その受付の送り直しは記録し直さない（RecordAttendance）
             $table->uuid('request_id')->nullable();
-            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
+            $table->foreignId('teacher_id')->nullable()->constrained()->restrictOnDelete(); // 変えた先生（変更の記録がある先生は削除できない）
             $table->timestamp('created_at')->useCurrent();
 
             // 「この授業・この日・この時限」の変更履歴と、「この生徒」の変更履歴を探す

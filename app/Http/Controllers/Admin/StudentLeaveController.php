@@ -31,6 +31,7 @@ use Psr\Clock\ClockInterface;
 //   入力の形のチェックは StudentLeaveRequest・StudentLeaveEndDateRequest。年度・期間の重なりなど、データベースを見て確かめることはここでする
 //   期間の重なりは、生徒の行をロックしてから確かめて、同じトランザクションで保存する
 //     （ロックしないと、同時に2つ登録したときに、どちらも「重なりなし」になって、重なった期間が両方とも入ってしまうため）
+//     取り消しも、同じロックをしてからする（同じ退学を2回取り消したり、取り消している間の登録と重なったりして、在籍の結果と照合の対象が食い違わないように）
 class StudentLeaveController extends Controller
 {
     use RedirectsToLeaveForm; // leaveEditUrl()・backToLeaveForm()
@@ -163,13 +164,18 @@ class StudentLeaveController extends Controller
     public function destroy(Request $request, StudentLeave $studentLeave): RedirectResponse
     {
         $student = $studentLeave->student()->firstOrFail(); // 休学・退学の記録には、必ず生徒がいる（外部キー）
-        $year = AcademicYear::containing($studentLeave->start_date);
-        if ($year !== null) {
-            $this->ensureEditable($year);
-        }
-        $withdrawal = $studentLeave->isWithdrawal();
+        $withdrawal = $studentLeave->isWithdrawal(); // 種類は、登録したあとで変わらない
 
-        DB::transaction(function () use ($studentLeave, $student, $year, $withdrawal): void {
+        // 生徒の行をロックしてから、いまの記録で確かめて、消す
+        DB::transaction(function () use ($studentLeave, $student, $withdrawal): void {
+            $this->lockStudent($student);
+            $student->refresh();
+            $studentLeave->refresh(); // ロックを待つ間に、ほかの管理者が取り消していたら 404
+            $year = AcademicYear::containing($studentLeave->start_date);
+            if ($year !== null) {
+                $this->ensureEditable($year);
+            }
+
             if ($withdrawal) {
                 if ($year !== null) {
                     $student->enrollments()

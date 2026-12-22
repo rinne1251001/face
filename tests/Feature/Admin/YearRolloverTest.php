@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature\Admin;
 
 use App\Enums\CheckinMode;
+use App\Jobs\PruneExpiredRecords;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Services\CameraUnlock;
 use App\Services\Face\FaceIndexVersion;
-use App\Services\Retention\RecordPruner;
 use Carbon\CarbonImmutable;
 use Database\Factories\ClassroomFactory;
 use Database\Factories\DepartmentFactory;
@@ -27,7 +27,7 @@ use Tests\TestCase;
 /**
  * 年度更新で、卒業・退学する生徒と、続けない教師を、いつ停止するか（Admin\AcademicYearController・DeactivateStudents・EndTeacherLogins）
  *   コピー元の年度の最終日までは停止しない（残りの授業を、これまでどおりできる）
- *     生徒 … 次の日に、1日1回の処理（RecordPruner）で停止する ／ 教師 … 次の日の 0 時から（1日1回の処理を待たずに）ログインできない
+ *     生徒 … 次の日に、1日1回の処理（roster:year-end）で停止する ／ 教師 … 次の日の 0 時から（1日1回の処理を待たずに）ログインできない
  *   もう終わった年度からの年度更新 … 登録するとすぐに停止する
  *
  * 2026年度（2026-04-01 〜 2027-03-31）。学科は2年制で、2年生は卒業、1年生は進級。個別調整で、3人目は退学
@@ -82,13 +82,13 @@ class YearRolloverTest extends TestCase
         $this->at('2027-03-31 08:45');
         $this->assertSame('recorded', $this->touchCard());
         $this->at('2027-03-31 23:59:59');
-        $this->assertTrue(app(RecordPruner::class)->run());
+        $this->yearEnd();
         $this->assertActive('2027-03-31');
 
         // 次の日に停止する。外した日時は、処理が動いた時刻ではなく、4月1日の 0 時
         $version = app(FaceIndexVersion::class)->current(fresh: true);
         $this->at('2027-04-01 03:10');
-        $this->assertTrue(app(RecordPruner::class)->run());
+        $this->yearEnd();
         $this->assertStopped('2027-04-01 00:00:00');
         $this->assertGreaterThan($version, app(FaceIndexVersion::class)->current(fresh: true)); // 照合の索引からも外れる
         $this->assertTrue($this->firstYear->refresh()->is_active);
@@ -100,12 +100,12 @@ class YearRolloverTest extends TestCase
         $this->at('2027-03-10 13:00');
         $this->rollOver();
         $this->at('2027-04-05 17:00');
-        app(RecordPruner::class)->run();
+        $this->yearEnd();
         $this->assertStopped('2027-04-01 00:00:00');
 
         $this->graduate->update(['is_active' => true]);
         $this->at('2027-04-06 17:00');
-        app(RecordPruner::class)->run();
+        $this->yearEnd();
         $this->assertSame([true, null, null], [$this->graduate->refresh()->is_active, $this->graduate->deactivated_at, $this->graduate->deactivates_on]);
     }
 
@@ -138,7 +138,7 @@ class YearRolloverTest extends TestCase
         $this->assertNotContains('leaving', $names(2027));
 
         $this->at('2027-03-31 23:59:59');
-        app(RecordPruner::class)->run();
+        $this->yearEnd();
         $this->teacherLogin()->assertRedirect(route('teacher.dashboard'));
         $this->get(route('teacher.dashboard'))->assertOk();
         $this->assertTrue($this->unlockCamera());
@@ -150,11 +150,11 @@ class YearRolloverTest extends TestCase
         $this->assertFalse($this->unlockCamera());
 
         // 1日1回の処理で「ログイン可」も外れる。管理者が戻したら、もう自動では変えない
-        app(RecordPruner::class)->run();
+        $this->yearEnd();
         $this->assertSame([false, null], [$this->leavingTeacher->refresh()->can_login, $this->leavingTeacher->login_ends_on]);
         $this->leavingTeacher->update(['can_login' => true]);
         $this->at('2027-04-02 17:00');
-        app(RecordPruner::class)->run();
+        $this->yearEnd();
         $this->assertTrue($this->leavingTeacher->refresh()->canLogin());
     }
 
@@ -184,6 +184,38 @@ class YearRolloverTest extends TestCase
         $this->assertSame(['2026-12-16 08:35:00', null], [$stopped->refresh()->deactivated_at?->format('Y-m-d H:i:s'), $stopped->deactivates_on]);
     }
 
+    // 古い記録の削除（records:prune）は、生徒・教師を停止しない。cron がない環境では、1日1回のジョブが両方をする
+    public function test_pruning_records_does_not_stop_anyone_but_the_daily_job_does(): void
+    {
+        $this->at('2027-03-10 13:00');
+        $this->rollOver();
+        $this->at('2027-04-01 17:00');
+
+        $this->artisan('records:prune')->assertSuccessful();
+        $this->assertTrue($this->graduate->refresh()->is_active);
+        $this->assertTrue($this->leavingTeacher->refresh()->can_login);
+
+        PruneExpiredRecords::dispatchSync();
+        $this->assertStopped('2027-04-01 00:00:00');
+        $this->assertFalse($this->leavingTeacher->refresh()->can_login);
+    }
+
+    public function test_year_end_command_reports_how_many_were_stopped(): void
+    {
+        $this->artisan('roster:year-end')->expectsOutputToContain('停止する生徒・教師はいません')->assertSuccessful();
+        $this->at('2027-03-10 13:00');
+        $this->rollOver();
+        $this->at('2027-04-01 03:00');
+        $this->artisan('roster:year-end')->expectsOutputToContain('生徒2人を停止し、教師1人をログインできない設定にしました')->assertSuccessful();
+        $this->artisan('roster:year-end')->expectsOutputToContain('停止する生徒・教師はいません')->assertSuccessful();
+    }
+
+    // 1日1回の処理（cron の roster:year-end と同じもの）
+    private function yearEnd(): void
+    {
+        $this->artisan('roster:year-end')->assertSuccessful();
+    }
+
     /**
      * 2027年度を登録する（3人目の生徒は退学、教師 leaving は続けない）
      *
@@ -195,6 +227,7 @@ class YearRolloverTest extends TestCase
             'year' => 2027, 'start_date' => '2027-04-01', 'end_date' => '2028-03-31',
             'adjustments' => [['student_id' => $this->withdrawn->id, 'action' => 'withdraw']],
             'teachers' => [$this->leavingTeacher->id => ['listed' => '1']], // 「コピー」のチェックは外れている
+            'form_end' => '1',
         ])->assertSessionHasNoErrors()->assertRedirect(route('admin.years.index', ['year' => 2027]));
     }
 

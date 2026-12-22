@@ -18,6 +18,7 @@ use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
 
@@ -152,7 +153,22 @@ class CameraController extends Controller
     // 削除処理
     public function destroy(Camera $camera): RedirectResponse
     {
-        $camera->delete();
+        // 受付の記録があるカメラは削除しない（どのカメラで記録したかが、わからなくなるため。Camera::hasRecords()）
+        //   使わなくなったカメラは「ログインできる」を外す。パソコンを取り替えたときは、同じカメラのパスワードを変えて使う
+        // 行をロックしてから調べて、同じトランザクションで消す
+        //   （記録を書く側は、外部キーの確認でこの行のロックを待つ。調べたあと・消す前に、新しい記録が入ることはない）
+        $deleted = DB::transaction(static function () use ($camera): bool {
+            Camera::query()->whereKey($camera->id)->lockForUpdate()->firstOrFail(['id']);
+            if ($camera->hasRecords()) {
+                return false;
+            }
+            $camera->delete();
+
+            return true;
+        });
+        if (! $deleted) {
+            return back()->with('error', 'このカメラには、受付の記録があるため削除できません。使わないようにするには、編集画面の「ログインできる」のチェックを外してください。');
+        }
 
         return redirect()->route('admin.cameras.index')->with('status', 'カメラを削除しました。');
     }

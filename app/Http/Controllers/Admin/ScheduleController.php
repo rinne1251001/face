@@ -22,6 +22,7 @@ use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
 use App\Services\WeekTimetable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -215,7 +216,8 @@ class ScheduleController extends Controller
             : null; // 休校
         $note = self::stringOrNull($input, 'note');
 
-        $days = DB::transaction(fn () => array_map(function (Carbon $date) use ($timetableDate, $note) {
+        // 同じ日付が、ここで探したあとにほかの画面から登録されると、保存が一意制約に当たる（1日も保存しないで断る）
+        $save = fn (): array => array_map(function (Carbon $date) use ($timetableDate, $note): CalendarDay {
             // whereDate で探す（DB によって日付の保存のされ方が違っても、日付だけで比べられるように）
             $day = CalendarDay::whereDate('date', $date->toDateString())->first() ?? new CalendarDay(['date' => $date->toDateString()]);
             $day->fill([
@@ -224,7 +226,12 @@ class ScheduleController extends Controller
             ])->save();
 
             return $day;
-        }, $dates));
+        }, $dates);
+        try {
+            $days = DB::transaction($save);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['dates' => '選んだ日付の休校・振替は、もう登録されています（ほかの画面から、ほぼ同時に登録されました）。スケジュールで内容を確かめてから、変えるときはもう一度登録してください。']);
+        }
 
         return redirect()->route('admin.schedules.index', ['date' => $dates[0]->toDateString()])
             ->with('status', self::datesLabel($dates, $input->string('date_mode')->toString() === 'range')."を「{$days[0]->label}」にしました。");
@@ -368,11 +375,15 @@ class ScheduleController extends Controller
 
         $special = SpecialClass::where('subject_id', $subjectId)->whereDate('date', $date)->first()
             ?? new SpecialClass(['subject_id' => $subjectId, 'date' => $date]);
-        $special->fill([
-            'period_start' => $input->integer('period_start'),
-            'period_end' => $input->integer('period_end'),
-            'note' => self::stringOrNull($input, 'note'),
-        ])->save();
+        try {
+            $special->fill([
+                'period_start' => $input->integer('period_start'),
+                'period_end' => $input->integer('period_end'),
+                'note' => self::stringOrNull($input, 'note'),
+            ])->save();
+        } catch (UniqueConstraintViolationException) { // 上で探したあとに、ほかの画面から同じ授業・同じ日付が登録された
+            throw ValidationException::withMessages(['date' => 'この授業の、この日の変則授業は、もう登録されています（ほかの画面から、ほぼ同時に登録されました）。スケジュールで内容を確かめてから、変えるときはもう一度登録してください。']);
+        }
 
         return redirect()->route('admin.schedules.index', ['date' => $date])
             ->with('status', "「{$subject->name}」の変則授業を{$special->date->format('n月j日')}に登録しました。");
@@ -483,9 +494,13 @@ class ScheduleController extends Controller
     // 授業変更を取り消す
     public function destroyLessonChange(string $group): RedirectResponse
     {
-        $changes = ClassLessonChange::where('group_id', $group)->get();
-        $changes->each(fn (ClassLessonChange $change) => $this->ensureDateEditable($change->date));
-        $changes->each->delete();
+        // 移動・入れ替えは2行で1組なので、まとめて消す（途中で失敗しても、片方だけが残らないように）
+        //   1行ずつ消すのは、時間割の版を上げるため（TimetableObserver。まとめて DELETE すると、イベントが出ない）
+        DB::transaction(function () use ($group): void {
+            $changes = ClassLessonChange::where('group_id', $group)->orderBy('id')->lockForUpdate()->get();
+            $changes->each(fn (ClassLessonChange $change) => $this->ensureDateEditable($change->date)); // 読み取り専用の年度の日付は取り消せない
+            $changes->each->delete();
+        });
 
         return back()->with('status', '授業変更を取り消しました。');
     }

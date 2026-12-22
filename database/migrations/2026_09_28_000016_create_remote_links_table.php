@@ -27,8 +27,8 @@ return new class extends Migration
             $table->time('closes_at');
             // 生徒が入れるキーワード（授業の中で先生が伝える。比べるときは、全角・半角と大文字・小文字をそろえる。RemoteLink::keywordMatches()）
             $table->string('keyword', 50);
-            // 発行した（最後に変えた）先生。先生を消しても、出席URLは残す
-            $table->foreignId('teacher_id')->nullable()->constrained()->nullOnDelete();
+            // 発行した（最後に変えた）先生。出席URLを発行した先生は削除できない
+            $table->foreignId('teacher_id')->nullable()->constrained()->restrictOnDelete();
             $table->timestamps();
 
             // 1コマに1本（同じ授業・日付・時限の出席URLは作れない）

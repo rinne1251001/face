@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 // クラス宣言
@@ -157,7 +158,25 @@ class StudentCardController extends Controller
     // 削除処理
     public function destroy(StudentCard $card): RedirectResponse
     {
-        $card->delete();
+        // タッチの記録がある入校証は削除しない（だれが・いつタッチしたかの記録を残すため）
+        //   データベースでも card_reads.student_card_id を restrictOnDelete にしてあるので、ここを通らない削除も断られる
+        //   なくした・使わなくなった入校証は「有効かどうか」を外す。タッチの記録は保持期間を過ぎると消えるので、そのあとなら削除できる
+        // 行をロックしてから調べて、同じトランザクションで消す
+        //   （記録を書く側は、外部キーの確認でこの行のロックを待つ。調べたあと・消す前に、新しい記録が入ることはない）
+        $deleted = DB::transaction(static function () use ($card): bool {
+            StudentCard::query()->whereKey($card->id)->lockForUpdate()->firstOrFail(['id']);
+            if ($card->reads()->exists()) {
+                return false;
+            }
+            $card->delete();
+
+            return true;
+        });
+        if (! $deleted) {
+            $days = config()->integer('school.retention.card_reads_days', 90);
+
+            return back()->with('error', "この入校証には、タッチの記録があるため削除できません。使わないようにするには、編集画面の「有効かどうか」のチェックを外してください（タッチの記録は{$days}日で消えるので、そのあとは削除できます）。");
+        }
 
         return redirect()->route('admin.cards.index')->with('status', '入校証を削除しました。');
     }

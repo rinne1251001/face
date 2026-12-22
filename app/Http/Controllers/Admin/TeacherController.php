@@ -217,10 +217,22 @@ class TeacherController extends Controller
 
     public function destroy(Teacher $teacher): RedirectResponse
     {
-        // 受け持ち・担当の設定は一緒に削除される。
-        // この教師が手動で登録した出席記録は残り、「登録した教師」だけが空になる
-        // （過去の受け持ちの記録も消えるので、退職した教師は削除せずに「ログインできる」を外すのがおすすめ）
-        $teacher->delete();
+        // 出欠・受付の記録がある教師は削除しない（だれが出欠を変えたかが、わからなくなるため。Teacher::hasRecords()）
+        //   退職した教師は「ログイン可」を外す。間違えて登録した教師（まだ一度も使っていない教師）だけを削除できる
+        // 行をロックしてから調べて、同じトランザクションで消す
+        //   （記録を書く側は、外部キーの確認でこの行のロックを待つ。調べたあと・消す前に、新しい記録が入ることはない）
+        $deleted = DB::transaction(static function () use ($teacher): bool {
+            Teacher::query()->whereKey($teacher->id)->lockForUpdate()->firstOrFail(['id']);
+            if ($teacher->hasRecords()) {
+                return false;
+            }
+            $teacher->delete(); // 受け持ち・担当の設定は、外部キー制約で一緒に削除される
+
+            return true;
+        });
+        if (! $deleted) {
+            return back()->with('error', "{$teacher->name} 先生には、出欠や受付の記録があるため削除できません。使わないようにするには、編集画面の「ログイン可」のチェックを外してください。");
+        }
 
         return redirect()->route('admin.teachers.index')->with('status', '削除しました。');
     }

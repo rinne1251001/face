@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Http\Requests\Concerns\RequiresFormEnd;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\Enrollment;
@@ -17,9 +18,12 @@ use Illuminate\Validation\Rule;
 //       行の番号（キー）は変えない。エラーの「◯行目」が画面の行と合うようにするため
 //     ・個別調整 … 生徒を選んでいない行は除く
 //     ・教師コピー … 画面に出ていた教師（listed）のうち、チェック（copy）を外した教師のID（teachers_off）
+//   クラスや授業が多い年度だと項目が1000個を超えることがあるので、最後まで届いていなければ、チェックする前に断る（RequiresFormEnd）
 //   コピー元の年度（いちばん新しい年度）と進級の対象は、コントローラーでも使うので from()・targets() で渡す
 class AcademicYearRequest extends FormRequest
 {
+    use RequiresFormEnd; // フォームの最後の印（form_end）がなければ、保存しない
+
     private ?AcademicYear $resolvedFrom = null;
 
     private bool $fromResolved = false;

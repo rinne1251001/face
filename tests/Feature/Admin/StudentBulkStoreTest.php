@@ -63,6 +63,7 @@ class StudentBulkStoreTest extends TestCase
             'students' => $rows,
             'subject_ids' => array_map(fn ($subject) => $subject->id, $subjects),
             'is_active' => '0',
+            'form_end' => '1',
         ])->assertSessionHasNoErrors()->assertRedirect(route('admin.students.index', ['year' => 2026]));
 
         $this->assertSame(120, Student::query()->count());

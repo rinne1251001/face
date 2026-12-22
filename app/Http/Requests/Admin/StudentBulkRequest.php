@@ -6,6 +6,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Requests\Concerns\ReadsIds;
+use App\Http\Requests\Concerns\RequiresFormEnd;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\Student;
@@ -16,10 +17,12 @@ use Illuminate\Validation\Validator;
 // 生徒の一括登録（Admin\StudentController::bulkStore）
 //   年度は ?year= の年度（なければ今年度。見つからなければ 404）。読み取り専用の年度なら、入力のチェックの前に 403
 //   名前も学籍番号も空の行は、チェックの前に取り除く（クラスだけ選ばれている行も無視する）
+//   200人まで入れられて、1人5項目なので1000個を超える。最後まで届いていなければ、チェックする前に断る（RequiresFormEnd）
 //   エラーの「◯行目」は、取り除いたあとの行の番号（以前と同じ）
 class StudentBulkRequest extends FormRequest
 {
     use ReadsIds; // validatedIds()
+    use RequiresFormEnd; // フォームの最後の印（form_end）がなければ、保存しない
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
 
     private ?AcademicYear $resolvedYear = null;

@@ -10,6 +10,10 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+// 年度が終わって、卒業・退学した生徒を停止し、続けない教師の「ログイン可」を外す（年度更新で決めておいた日になった人だけ。ApplyYearEnd）
+//   cron がない環境では、ふつうのリクエストをきっかけにした1日1回の処理（App\Jobs\PruneExpiredRecords）が、同じことをする
+Schedule::command('roster:year-end')->dailyAt('03:00')->withoutOverlapping();
+
 // 保持期間を過ぎた記録を消す（照合ログ・タッチの記録・顔写真・使い捨ての値・送られた特徴量。各モデルの prunable()）
 //   cron で schedule:run を動かせる環境だけで動く。動かせない環境では、ふつうのリクエストをきっかけに消す
 //   （config/school.php の retention.prune。ここで消し終えた日は、リクエストからは消さない）

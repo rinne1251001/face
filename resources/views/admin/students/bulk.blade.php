@@ -178,6 +178,9 @@
             </div>
 
             <button class="btn">まとめて保存</button>
+
+            {{-- 人数が多くても、うしろの項目（受講する授業・照合の対象）が欠けたまま保存されないように（フォームのいちばん最後に置く） --}}
+            @include('admin.partials.form-end', ['tables' => ['students', 'subject_ids']])
         </form>
     </div>
 </main>

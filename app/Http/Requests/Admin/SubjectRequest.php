@@ -6,6 +6,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Actions\Subjects\SubjectInput;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Requests\Concerns\RequiresFormEnd;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\Subject;
@@ -16,9 +17,11 @@ use Illuminate\Validation\Rule;
 // 授業の登録・編集（Admin\SubjectController の store・update）。編集のときは、ルートの {subject}
 //   年度 … 登録は ?year= の年度（なければ今年度。見つからなければ 404）、編集はその授業の年度
 //   読み取り専用の年度なら、入力のチェックの前に 403（以前のコントローラーと同じ順）
+//   受講生が多い授業だと項目が1000個を超えることがあるので、最後まで届いていなければ、チェックする前に断る（RequiresFormEnd）
 //   チェックを通った値は toInput() で、保存する形（SubjectInput）にそろえる
 class SubjectRequest extends FormRequest
 {
+    use RequiresFormEnd; // フォームの最後の印（form_end）がなければ、保存しない
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
 
     private ?AcademicYear $resolvedYear = null;
