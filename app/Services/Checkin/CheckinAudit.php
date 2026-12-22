@@ -10,9 +10,11 @@ use Psr\Log\LoggerInterface;
  * 受付の監査ログ（config/logging.php の checkin チャネル。storage/logs/checkin-日付.log）
  *   照合ログ（match_logs）に残らない「断った受付」を残す。偽の値を送り続けられていないかを、あとから調べるため
  *   残すもの：理由・端末（camera_id / teacher_id / remote_link_id）・request_id・接続元の IP・使い捨ての値の先頭8文字
+ *   教室のカメラ・先生の受付で断った受付（受付時間の外・受講者でない・一時停止中・期限切れ など）は refused() で、
+ *   かざした・写した時刻と届いた時刻も残す（端末の「記録されなかった受付」の一覧は、数日たつかログアウトすると消えるため）
  *   出席URL（App\Models\RemoteLink）で断った受付（キーワード・学籍番号の間違い、受講者でない、顔が一致しない など）は、
  *   remoteRejected() で、接続元の IP とブラウザも残す
- *   残さないもの：顔の特徴量・使い捨ての値の全体（値そのものは秘密ではないが、ログから使い回せないように）
+ *   残さないもの：顔の特徴量・入校証の IDm・生徒の名前（生徒は ID だけ）・使い捨ての値の全体（値そのものは秘密ではないが、ログから使い回せないように）
  */
 final readonly class CheckinAudit
 {
@@ -35,10 +37,57 @@ final readonly class CheckinAudit
     }
 
     /**
+     * 教室のカメラ・先生の受付で、出席を記録しないで断った（AnswersCheckin::answer()）
+     *
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
+     */
+    public function refused(CheckinResult $result, string $requestId, array $source, OccurredAt $occurred, ?int $studentId, ?string $ip): void
+    {
+        $this->logger->warning('checkin.refused', [
+            'result' => $result->value,
+            'request_id' => $requestId,
+            ...$source,
+            'student_id' => $studentId,
+            ...self::times($occurred),
+            'ip' => $ip,
+        ]);
+    }
+
+    /**
+     * 同じ request_id が、別の受付で使われていた（409。ResolveCardTouch・MatchFace）
+     *
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
+     */
+    public function requestIdConflict(string $requestId, array $source, OccurredAt $occurred, ?int $studentId): void
+    {
+        $this->logger->warning('checkin.request_id_conflict', [
+            'request_id' => $requestId,
+            ...$source,
+            'student_id' => $studentId,
+            ...self::times($occurred),
+        ]);
+    }
+
+    /**
+     * まだ使われていない値が多すぎて、使い捨ての値を発行できなかった（ChallengeIssuer::issue()）
+     *   続くようなら、返事が届いていない（回線・端末の保存の問題）か、値をためこもうとしている
+     *
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
+     */
+    public function challengeLimitReached(array $source, int $unused, ?string $ip): void
+    {
+        $this->logger->warning('checkin.challenge_limit_reached', [
+            ...$source,
+            'unused' => $unused,
+            'ip' => $ip,
+        ]);
+    }
+
+    /**
      * 出席URLで断った（RemoteCheckinController）
      *   学籍番号は、生徒がわかったとき（学籍番号とキーワードが合ったあと）だけ生徒の ID で残す。間違った学籍番号・キーワードそのものは残さない
      *
-     * @param  string  $reason  invalid（学籍番号かキーワードが違う）・closed・no_lesson・not_enrolled・restart、または顔認証の結果（mismatch・spoof・replay・challenge_failed）
+     * @param  string  $reason  invalid（学籍番号かキーワードが違う）・closed・no_lesson・not_enrolled・restart・busy、または顔認証の結果（mismatch・spoof・replay・challenge_failed）
      */
     public function remoteRejected(string $reason, int $remoteLinkId, ?int $studentId, ?string $ip, ?string $userAgent): void
     {
@@ -49,5 +98,20 @@ final readonly class CheckinAudit
             'ip' => $ip,
             'user_agent' => $userAgent,
         ]);
+    }
+
+    /**
+     * かざした・写した時刻と、サーバーに届いた時刻
+     *
+     * @return array{captured_at: string, client_captured_at: string|null, received_at: string, time_source: string}
+     */
+    private static function times(OccurredAt $occurred): array
+    {
+        return [
+            'captured_at' => $occurred->at->toIso8601String(),
+            'client_captured_at' => $occurred->clientCapturedAt?->toIso8601String(),
+            'received_at' => $occurred->receivedAt->toIso8601String(),
+            'time_source' => $occurred->source->value,
+        ];
     }
 }

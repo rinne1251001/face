@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\TimeSource;
 use App\Models\Concerns\ReadsClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
@@ -35,6 +37,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string|null $device_hash 送ってきた端末の目印（ブラウザが持つ端末ID を、出席URLごとに HMAC にしたもの。出席URLでの照合だけ）
  * @property string|null $fingerprint 送られた特徴量の HMAC（同じ request_id の再送が、最初の送信と同じ中身かを確かめる。MatchFace）
  * @property string|null $challenge_nonce その受付で使った使い捨ての値（再送の確認に使う。使わない設定なら null）
+ * @property CarbonImmutable|null $captured_at 顔を写した（入校証をかざした）時刻（あとから届いた送信でも、写した時刻。照合テストは null）
+ * @property TimeSource|null $time_source captured_at が、どの時刻か（端末の時刻・遅れて届いた端末の時刻・届いた時刻）
  * @property \Illuminate\Support\Carbon|null $created_at 照合した（最初の送信が届いた）時刻
  */
 class MatchLog extends Model
@@ -44,7 +48,7 @@ class MatchLog extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'remote_link_id', 'ip_address', 'user_agent', 'device_hash', 'request_id', 'fingerprint', 'challenge_nonce'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'remote_link_id', 'ip_address', 'user_agent', 'device_hash', 'request_id', 'fingerprint', 'challenge_nonce', 'captured_at', 'time_source'];
 
     // 特徴量の指紋と端末の目印は、画面や JSON に出さない（再送の確認・同じ端末の検知にだけ使う）
     protected $hidden = ['fingerprint', 'device_hash'];
@@ -62,6 +66,8 @@ class MatchLog extends Model
             'live_score' => 'float',
             'spoof' => 'boolean',
             'replay' => 'boolean',
+            'captured_at' => 'immutable_datetime',
+            'time_source' => TimeSource::class,
         ];
     }
 

@@ -21,16 +21,17 @@ const DB_VERSION = 1;
 const OUTBOX = 'outbox';         // 送っていない受付（キーは request_id。中身は暗号化）
 const CHALLENGES = 'challenges'; // まだ使っていない使い捨ての値（キーは nonce）
 const FAILED = 'failed';         // 記録されなかった受付（キーは request_id。中身は暗号化。特徴量は入れない）
-const KEYS = 'keys';             // 暗号化の鍵（取り出せない CryptoKey）
+const KEYS = 'keys';             // 暗号化の鍵（取り出せない CryptoKey）と、返事を待っている補充のキー（batch_id）
 const SEALED_STORES = [OUTBOX, FAILED];
 const KEY_ID = 'outbox';
+const BATCH_KEY_ID = 'challenge-batch';
 const DELETE_TIMEOUT = 1500;     // データベースを消すのを待つ時間（ミリ秒。ほかのタブが開いていると、消えるまで待たされる）
 
 let dbName = null;
 let timeZone = undefined;
 let dbPromise = null;
 let keyPromise = null;
-const memory = { [OUTBOX]: new Map(), [CHALLENGES]: new Map(), [FAILED]: new Map() }; // 保存できないとき
+const memory = { [OUTBOX]: new Map(), [CHALLENGES]: new Map(), [FAILED]: new Map(), [KEYS]: new Map() }; // 保存できないとき
 
 // だれの分かを決める（いちばん最初に1回だけ呼ぶ）
 //   owner    … 'teacher:5' ／ 'camera:3' など（画面の data-owner）
@@ -202,12 +203,36 @@ export const failed = {
 
 // =====================================================================
 // 使い捨ての値（{ nonce, action, expires_at }）。だれの分かごとのデータベースなので、ほかの人の値は使わない
+//   補充のキー（batch_id）… 返事が届くまで、同じキーで送り直す。サーバーは同じキーなら同じ値を返すので、
+//     返事だけが回線で失われても、だれも持っていない値がサーバーの枠（max_unused）を占めない
+//     ページを読み込み直しても続きから送れるように、値と同じデータベースに置く
 // =====================================================================
 export const challengeStore = {
-    addAll: async (list) => {
-        for (const c of list) {
-            await run(CHALLENGES, 'readwrite', (s) => s.put(c), (m) => { m.set(c.nonce, c); });
+    // 返事を待っている補充のキー（なければ作って保存する）
+    pendingBatch: async () => {
+        const saved = await run(KEYS, 'readonly', (s) => s.get(BATCH_KEY_ID), (m) => m.get(BATCH_KEY_ID));
+        if (saved?.batch_id) return saved.batch_id;
+        const row = { id: BATCH_KEY_ID, batch_id: crypto.randomUUID() };
+        await run(KEYS, 'readwrite', (s) => s.put(row), (m) => { m.set(BATCH_KEY_ID, row); });
+        return row.batch_id;
+    },
+    // 届いた値をためて、補充のキーを消す（次の補充は新しいキーになる）
+    //   1つのトランザクションでする：値だけがたまってキーが残ると、次の補充で同じ値がまた返ってきて、同じ値を2回使ってしまう
+    receive: async (list) => {
+        const db = await openDb();
+        if (!db) {
+            for (const c of list) memory[CHALLENGES].set(c.nonce, c);
+            memory[KEYS].delete(BATCH_KEY_ID);
+            return;
         }
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction([CHALLENGES, KEYS], 'readwrite');
+            for (const c of list) tx.objectStore(CHALLENGES).put(c);
+            tx.objectStore(KEYS).delete(BATCH_KEY_ID);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+        });
     },
     // 期限の切れていないものを1つ取り出す（取り出したものは消す。期限切れも、ここで消す）
     //   nowMs … サーバーの時計に合わせた今（ミリ秒）

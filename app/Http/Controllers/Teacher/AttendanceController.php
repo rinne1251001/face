@@ -9,6 +9,7 @@ use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Concerns\CurrentTeacher;
+use App\Http\Controllers\Concerns\ReportsManualChanges;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
@@ -37,6 +38,7 @@ use Psr\Clock\ClockInterface;
 class AttendanceController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
+    use ReportsManualChanges; // withChangeResult()（表から変えた結果を、先生に知らせる）
     use UsesAcademicYear; // ensureEditable()・ensureDateEditable()（読み取り専用の年度の出席は変更させない。担任のクラスの表と同じ）
     use UsesClock; // now()・day()
 
@@ -194,16 +196,19 @@ class AttendanceController extends Controller
                     subjectId: $subject->id,
                     period: $per,
                     status: AttendanceStatus::fromForm((string) $status),
+                    expected: $request->shownStatus($sid, $per),
                 );
             }
         }
 
         // 実際のロック・更新・監査ログ記録はアクションに委譲する
-        $count = $applyChanges->handle($changes, $teacher, $date);
+        // 画面を開いたあとで記録が変わっていたセルは反映されないので、先生に知らせる（withChangeResult()）
+        $result = $applyChanges->handle($changes, $teacher, $date);
 
-        return redirect()
-            ->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()])
-            ->with('status', $count > 0 ? "出欠を{$count}件変更しました。" : '変更はありませんでした。');
+        return $this->withChangeResult(
+            redirect()->route('teacher.subjects.attendance', ['subject' => $subject, 'date' => $date->toDateString()]),
+            $result,
+        );
     }
 
     // $date より前（$step = -1）か後（$step = 1）で、この授業がある、いちばん近い日（なければ null）

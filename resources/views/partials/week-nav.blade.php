@@ -13,7 +13,7 @@
     $hash = isset($anchor) ? "#{$anchor}" : '';
     // 週の表示：今週・先週・来週は名前で、それ以外は「○○の週」
     //   今週かは、コントローラーが決めた $isThisWeek。先週・来週は、今週の月曜日から1週ずれているかで決める
-    $thisMonday = $isThisWeek ? $monday : today()->startOfWeek(\Carbon\CarbonInterface::MONDAY);
+    $thisMonday = $isThisWeek ? $monday : \Carbon\CarbonImmutable::instance(app(\Psr\Clock\ClockInterface::class)->now())->startOfWeek(\Carbon\CarbonInterface::MONDAY);
     $weekLabel = match (true) {
         $isThisWeek => '今週',
         $monday->isSameDay($thisMonday->copy()->subWeek()) => '先週',

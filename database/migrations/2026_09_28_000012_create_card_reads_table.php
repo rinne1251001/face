@@ -27,7 +27,13 @@ return new class extends Migration
             // 入校証のみの受付でのタッチか（このタッチで出席を記録する）。入校証＋顔認証・管理者のタッチは false
             //   同じ request_id の送り直しは、あとから受付の方法が変わっていても、最初のタッチと同じ方法で扱う（Camera\MatchController::card()）
             $table->boolean('card_only')->default(false);
-            $table->timestamp('created_at')->useCurrent(); // タッチした時刻
+            // かざした時刻（あとから届いたタッチでも、実際に起きた時刻がわかるように）
+            //   captured_at … 判定に使った時刻（App\Services\Checkin\OccurredAt の at。出席の記録の checked_at と同じ）
+            //   time_source … captured_at が、どの時刻か（server / client / client_delayed。出席の記録の time_source と同じ）
+            //   管理者の「入校証の照合・登録」のタッチは、どちらも null
+            $table->timestamp('captured_at', 3)->nullable();
+            $table->string('time_source', 20)->nullable();
+            $table->timestamp('created_at')->useCurrent(); // サーバーに届いた時刻
             $table->index(['student_id', 'created_at']);  // 「この生徒がいつタッチしたか」を探しやすくする
             $table->index('created_at'); // 保持期間を過ぎた行を消すときに使う
         });

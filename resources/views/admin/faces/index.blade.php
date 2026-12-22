@@ -52,10 +52,12 @@
                     @include('admin.partials.year-switch', ['year' => $year])
                 </div>
 
-                {{-- 検索フォーム。GET で送るので、検索した状態の URL をブックマーク・共有できる --}}
-                <form class="search-container" method="GET" action="{{ route('admin.faces.index') }}" role="search">
+                {{-- 検索フォーム。名前・学籍番号などが URL（アクセスログ・ブラウザの履歴）に残らないように、POST で送る
+                     検索の文字はセッションに置き、一覧の URL にはキーだけを付ける（Admin\SearchController） --}}
+                <form class="search-container" method="POST" action="{{ route('admin.searches.store', 'faces') }}" role="search">
+                    @csrf
                     <div class="search-row">
-                        <input type="search" name="q" value="{{ $q }}" placeholder="名前・学籍番号で検索..." aria-label="生徒を検索">
+                        <input type="search" name="q" value="{{ $q }}" maxlength="{{ \App\Support\SearchTerms::MAX_LENGTH }}" placeholder="名前・学籍番号で検索..." aria-label="生徒を検索">
                         <button aria-label="検索"><span class="material-symbols-outlined">search</span></button>
                     </div>
                     <div class="filter-selects">

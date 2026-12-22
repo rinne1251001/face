@@ -38,6 +38,8 @@ use Psr\Clock\ClockInterface;
 //   ・1コマずつではなく「1人 × 1授業 × 月 × 曜日 × 時限」（今日の分は別）ごとに、状態ごとのコマ数を数える（AttendanceRecord）
 //     画面で使うのは、生徒・授業・月・曜日・時限ごとの出席率と、今日の出欠の数だけなので、これで足りる
 //   ・受講生のクラスは、モデルを読み込まずに SQL 1本で求める（記録がない生徒を欠席に数えるため）
+//   ・終わった月の集計は取っておき、次からは使う（AttendanceMonthStats）。画面を開くたびに読むのは、ふつう今月の記録だけ
+//     取ってある集計が使えない月（はじめて・前の月の出欠や受講生を変えた）があれば、いちばん古いその月から数え直す
 //
 // 判定に使う「いま」（今日まで・今日の分・受付が終わったコマか）は、この集計で1回だけ取って覚えておく（now()）
 //   授業ごとに集計しても、同じ画面の中では同じ時刻で数える（授業によって「今日」や「受付が終わったか」が食い違わないように）
@@ -73,6 +75,7 @@ class AttendanceStats
         private SchoolCalendar $calendar,
         private ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
         private LessonClosing $closing, // コマの受付が終わったか（出席URLの受付時間も見る）
+        private AttendanceMonthStats $monthStats, // 終わった月の集計（取っておいて、次から使う）
     ) {}
 
     // この集計で使う「いま」（最初に呼んだときに1回だけ時計から取り、あとは同じ時刻を返す）
@@ -159,24 +162,50 @@ class AttendanceStats
         [$from, $to] = $range; // 年度の初め 〜 今日（年度が終わっていれば、年度の終わりまで）
         $now = $this->now();
 
-        // 1年分の休校・振替・授業変更と、出席URLの受付時間をまとめて読む（コマごとに SQL を出さないため）
-        $this->calendar->preload($from, $to);
-        $this->closing->preload([$subject->id], $from, $to);
-        $subject->loadMissing('schedules');
-
         // 受講生と、そのクラス（この授業の年度の在籍）。classIdsOn() もこれを使う（受講生と在籍のモデルは読み込まない）
         $classOf = $this->studentClasses($subject);
         $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
         // 受講生の休学・退学の期間（1年分をまとめて読む。生徒ID => [[初日, 最終日], ...]）
         $away = StudentLeave::periodsFor(array_keys($classOf), $from, $to);
 
+        // 終わった月で、取ってある集計が使える分は、それを使う。使えない月があれば、いちばん古いその月の初めから数える
+        $closed = [];
+        for ($month = $from->startOfMonth(); $month->lte($to) && $month->format('Y-m') < $this->monthStats->openMonth(); $month = $month->addMonth()) {
+            $closed[] = $month->format('Y-m');
+        }
+        $signatures = $this->monthStats->signatures($classOf, $away, $closed);
+        $saved = $this->monthStats->load($subject->id, $signatures);
+        $records = [];
+        $lessonsByMonth = []; // 月 => 出欠を取ったコマの数
+        $recount = null; // 数え直す最初の月
+        foreach ($closed as $month) {
+            $rows = $saved[$month]['rows'] ?? null;
+            if ($rows === null) {
+                $recount = $month;
+                break;
+            }
+            $lessonsByMonth[$month] = $saved[$month]['lessons'];
+            foreach ($rows as [$studentId, $weekday, $period, $present, $late, $excused, $absent]) {
+                $records[] = new AttendanceRecord($studentId, $subject->id, null, $month, $weekday, $period, $present, $late, $excused, $absent);
+            }
+        }
+        $first = CarbonImmutable::parse(($recount ?? $this->monthStats->openMonth()).'-01', $from->getTimezone());
+        $from = $first->greaterThan($from) ? $first : $from;
+        if ($from->greaterThan($to)) {
+            return ['records' => self::recordsOf($records), 'lessons' => array_sum($lessonsByMonth)]; // 終わった年度で、全部取ってある
+        }
+
+        // 数える期間の、休校・振替・授業変更と、出席URLの受付時間をまとめて読む（コマごとに SQL を出さないため）
+        $this->calendar->preload($from, $to);
+        $this->closing->preload([$subject->id], $from, $to);
+        $subject->loadMissing('schedules');
+
         $today = $now->toDateString();
         /** @var array<string, array{student_id: int, date: string|null, month: string, weekday: int, period: int, present: int, late: int, excused: int, absent: int}> $tally */
         $tally = [];
-        $lessons = 0;
 
         // 1コマ分の記録（生徒ID => 状態）を数える。受付が終わったコマなら、記録がない受講生を欠席に数える
-        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessons, $subject, $classOf, $away, $today, $now): void {
+        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessonsByMonth, $subject, $classOf, $away, $today, $now): void {
             $date = Carbon::parse($day);
             $month = $date->format('Y-m');
             $weekday = $date->dayOfWeekIso;
@@ -202,7 +231,7 @@ class AttendanceStats
                 ];
                 $tally[$key][in_array($status, self::STATUSES, true) ? $status : 'absent']++;
             }
-            $lessons++;
+            $lessonsByMonth[$month] = ($lessonsByMonth[$month] ?? 0) + 1;
         };
 
         // 記録されている出欠を、コマ（日付・時限）の順に1行ずつ読む。記録が1件でもあるコマ ＝ 行われたコマ
@@ -236,8 +265,9 @@ class AttendanceStats
             $count($currentDay, $currentPeriod, $statuses);
         }
 
-        $records = [];
+        $byMonth = [];
         foreach ($tally as $row) {
+            $byMonth[$row['month']][] = [$row['student_id'], $row['weekday'], $row['period'], $row['present'], $row['late'], $row['excused'], $row['absent']];
             $records[] = new AttendanceRecord(
                 student_id: $row['student_id'],
                 subject_id: $subject->id,
@@ -252,7 +282,16 @@ class AttendanceStats
             );
         }
 
-        return ['records' => self::recordsOf($records), 'lessons' => $lessons];
+        // 数え直した、終わった月の集計を取っておく（保存に失敗しても、画面は出す。次に開いたときに数え直すだけ）
+        foreach ($closed as $month) {
+            if ($recount !== null && $month >= $recount && ! isset($saved[$month]['rows'])) {
+                rescue(fn () => $this->monthStats->save(
+                    $subject->id, $month, $signatures[$month], $saved[$month]['revision'] ?? null, $byMonth[$month] ?? [], $lessonsByMonth[$month] ?? 0,
+                ));
+            }
+        }
+
+        return ['records' => self::recordsOf($records), 'lessons' => array_sum($lessonsByMonth)];
     }
 
     // ---------- これまでの出席（授業の詳細の表） ----------

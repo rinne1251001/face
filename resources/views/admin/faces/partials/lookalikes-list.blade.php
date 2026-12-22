@@ -75,7 +75,7 @@
                         @endisset
                     </td>
                     <td>
-                        {{ $log->created_at->format('Y/n/j H:i') }}
+                        @include('admin.partials.captured-time', ['log' => $log, 'format' => 'Y/n/j H:i'])
                         {{-- だれの照合か（先生の受付・教室のカメラ・管理者の照合テスト） --}}
                         <br><span class="small">{{ $log->sourceLabel() }}</span>
                     </td>

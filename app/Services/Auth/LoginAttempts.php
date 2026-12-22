@@ -19,6 +19,9 @@ use Illuminate\Validation\ValidationException;
  *     上限を超えて試せてしまう。先に足せば、同時に送っても、上限を超えた分は断られる
  *     （足す処理が不可分な場所で数えること。config/cache.php の limiter。file では同時に足した分が消えることがある）
  *     合っていたら、両方とも数え直す（succeeded()）
+ *   数える順番：接続元（ログインID＋IP）を先に数え、そこで止まった試行は、ログインIDごとのほうには数えない
+ *     両方を必ず数えると、1つの接続元から max_per_id 回送り続けるだけで、ほかの場所の本人までログインできなくなる
+ *     （止まった試行はパスワードを確かめていないので、総当たりの回数に数えなくてよい）
  *   ルートの throttle:login（ログインID＋IP ごとの、1分あたりの回数）とは別に数える
  *   guard（teacher・admin・camera・kiosk）ごとに別々に数える（同じログインIDでも、教師と管理者の回数は混ざらない）
  *     teacher … 教師のログイン画面（Teacher\LoginController）
@@ -51,21 +54,19 @@ final readonly class LoginAttempts
     public function attempt(string $guard, string $loginId, string $ip, string $field = 'login_id'): void
     {
         $limit = $this->limit($guard);
-        $idKey = $this->idKey($guard, $loginId);
+
+        // 1. ログインID ＋ 接続元ごと（この接続元から試すときだけ止める）
+        //    止まったら、ここで終わる（ログインIDごとの回数は増やさない。ほかの場所の本人を締め出さないため）
+        //    止める時間は、最初の1回から decay_seconds 秒（止めている間の試行も数えるが、止める時間は延びない）
         $ipKey = $this->ipKey($guard, $loginId, $ip);
-
-        // 止める時間は、最初の1回から decay_seconds 秒（止めている間の試行も数えるが、止める時間は延びない）
-        $idHits = $this->limiter->increment($idKey, $limit['decay_seconds']);
-        $ipHits = $this->limiter->increment($ipKey, $limit['decay_seconds']);
-
-        // ログインIDごと（どこから試しても止める）
-        if ($idHits > $limit['max_per_id']) {
-            throw $this->lockedOutById($idKey, $field);
+        if ($this->limiter->increment($ipKey, $limit['decay_seconds']) > $limit['max']) {
+            throw $this->lockedOutByIp($ipKey, $field);
         }
 
-        // ログインID ＋ 接続元ごと（この接続元から試すときだけ止める）
-        if ($ipHits > $limit['max']) {
-            throw $this->lockedOutByIp($ipKey, $field);
+        // 2. ログインIDごと（どこから試しても止める。接続元を替えながら試し続けた分だけが、ここに数えられる）
+        $idKey = $this->idKey($guard, $loginId);
+        if ($this->limiter->increment($idKey, $limit['decay_seconds']) > $limit['max_per_id']) {
+            throw $this->lockedOutById($idKey, $field);
         }
     }
 

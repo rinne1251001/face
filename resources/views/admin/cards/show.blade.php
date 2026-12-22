@@ -1,12 +1,12 @@
 @extends('layouts.app')
-@section('title', $card->idm)
+@section('title', $card->idm ?? '入校証')
 @section('content')
 
     <main class="main">
         <div class="content-wrapper">
 
             <div class="page-header">
-                <h1>入校証（{{ $card->idm }}）</h1>
+                <h1>入校証（{{ $card->idm ?? '読み取れません' }}）</h1>
                 <div>
                     {{-- 入校証の画面なので、入校証の編集・削除・一覧へ（以前は教師の画面のリンクのままで、$teacher がなく 500 になっていた） --}}
                     <a class="btn" href="{{ route('admin.cards.edit', $card) }}">編集</a>
@@ -25,7 +25,7 @@
                 <table border="1">
                     <tr>
                         <th>IDm</th>
-                        <td>{{ $card->idm }}</td>
+                        <td>{{ $card->idm ?? '読み取れません' }}</td>
                     </tr>
                     <tr>
                         <th>生徒</th>

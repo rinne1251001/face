@@ -60,6 +60,7 @@ return new class extends Migration
             $table->date('date');
             $table->unsignedTinyInteger('period');
             // change … 出欠を変えた（ApplyManualChanges）／ review … 遅れて届いた打刻を確認済みにした（状態は変えていない。ConfirmReviews）
+            // conflict … 手動の出欠と食い違う打刻が、遅れて届いた（状態は変えていない。RecordAttendance）
             $table->string('action', 20)->default('change');
             $table->string('before_status', 20)->nullable(); // null = 変更前は記録がなかった
             $table->string('after_status', 20)->nullable();  // null = 未記録に戻した（記録を消した）
@@ -74,10 +75,30 @@ return new class extends Migration
             $table->index(['student_id', 'created_at']);
             $table->index('request_id'); // 送り直しが届いたときに、先生が変えた受付かを調べる（RecordAttendance）
         });
+
+        // 終わった月の、授業ごとの出欠の集計（App\Services\AttendanceMonthStats。分析の画面を開くたびに、年度の初めから数え直さないため）
+        //   数え直せる値なので、消えても困らない（次に分析の画面を開いたときに、作り直される）
+        //   revision       … その月の出欠を変えるたびに +1 する（ApplyManualChanges）
+        //   built_revision … 集計したときの revision（違っていれば、集計したあとで出欠が変わったので使わない。null はまだ集計していない）
+        //   signature      … 集計したときの、受講生・クラス・休学・時間割の印（違っていれば使わない）
+        //   lessons        … 出欠を取ったコマの数
+        //   payload        … 1人 × 曜日 × 時限ごとの、状態ごとのコマ数（JSON）
+        Schema::create('attendance_month_stats', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('subject_id')->constrained()->cascadeOnDelete();
+            $table->char('month', 7); // 例：2026-10
+            $table->unsignedInteger('revision')->default(0);
+            $table->unsignedInteger('built_revision')->nullable();
+            $table->char('signature', 64)->nullable();
+            $table->unsignedInteger('lessons')->default(0);
+            $table->mediumText('payload')->nullable();
+            $table->unique(['subject_id', 'month']);
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('attendance_month_stats');
         Schema::dropIfExists('attendance_changes');
         Schema::dropIfExists('attendances');
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Actions\Checkin\RecordAttendance;
 use App\Http\Controllers\Camera\MatchController as CameraMatchController;
 use App\Http\Requests\Remote\RemoteIdentifyRequest;
 use App\Models\CardRead;
@@ -11,6 +12,7 @@ use App\Models\CheckinChallenge;
 use App\Models\CheckinEmbedding;
 use App\Models\FaceSample;
 use App\Models\MatchLog;
+use App\Models\RemoteLink;
 use App\Services\Auth\LoginAttempts;
 use App\Services\CameraUnlock;
 use App\Services\Checkin\ChallengeIssuer;
@@ -28,6 +30,7 @@ use App\Services\Face\FaceIndex;
 use App\Services\Face\FaceIndexVersion;
 use App\Services\Face\FaceLookalikes;
 use App\Services\Face\FaceMemory;
+use App\Services\Face\MatchLogStats;
 use App\Services\Face\ReplayGuard;
 use App\Services\LessonRoster;
 use App\Services\Retention\RecordPruner;
@@ -209,7 +212,7 @@ class AppServiceProvider extends ServiceProvider
             $app->make(LockedCache::class),
             $app->make(ClassroomLessons::class),
             $app->make(TimetableVersion::class),
-            config()->integer('school.cache.room_lessons_ttl_seconds', 60),
+            config()->integer('school.cache.room_lessons_ttl_seconds', 86400),
         ));
         $this->app->bind(SubjectLessonCache::class, fn (Application $app): SubjectLessonCache => new SubjectLessonCache(
             $app->make(LockedCache::class),
@@ -227,11 +230,26 @@ class AppServiceProvider extends ServiceProvider
             config()->integer('school.cache.roster_ttl_seconds', 60),
         ));
 
+        // 出席の記録（入校証だけの記録を「要確認」にするか。config/school.php の checkin.card_only_needs_review）
+        $this->app->bind(RecordAttendance::class, fn (): RecordAttendance => new RecordAttendance(
+            config()->boolean('school.checkin.card_only_needs_review', true),
+        ));
+
         // 保持期間を過ぎた記録を消す（config/school.php の retention）
         //   消す対象：prunable() を持つモデル（使い捨ての値・送られた特徴量を先に、顔写真は最後。顔写真は照合の版を上げるため）
-        $this->app->bind(RecordPruner::class, fn (): RecordPruner => new RecordPruner(
+        $this->app->bind(RecordPruner::class, fn (Application $app): RecordPruner => new RecordPruner(
             [CheckinChallenge::class, CheckinEmbedding::class, CardRead::class, MatchLog::class, FaceSample::class],
             max(1, config()->integer('school.retention.prune.chunk', 500)),
+            $app->make(MatchLogStats::class),
+            $app->make(ClockInterface::class),
+            config()->integer('school.retention.match_logs_days', 365),
+        ));
+
+        // 照合ログの日ごとの集計（しきい値は config/face.php。変えると、最初から集計し直す）
+        $this->app->bind(MatchLogStats::class, fn (Application $app): MatchLogStats => new MatchLogStats(
+            $app->make(ClockInterface::class),
+            config()->float('face.threshold'),
+            config()->float('face.margin'),
         ));
         $this->app->bind(RecordPruning::class, function (Application $app): RecordPruning {
             /** @var array{0: int, 1: int} $lottery */
@@ -285,10 +303,15 @@ class AppServiceProvider extends ServiceProvider
         // 1分あたりの回数は config/school.php の rate_limits
         // 回数を超えたときの 429 には Retry-After（何秒後に送ればよいか）が付く。端末（face-checkin.js）はそれに合わせて送り直す
 
-        // ログイン：「ログインID ＋ パソコン（IP）」ごと（管理者・教師・カメラで共通）
+        // ログイン：「ログインID ＋ パソコン（IP）」ごとと、パソコン（IP）ごと（管理者・教師・カメラで共通）
+        //   IP ごとの枠：ログインIDを替えながら送られても止める（ログインIDごとの枠だけだと、IDを替えれば何回でも送れて、
+        //   そのたびにパスワードのハッシュの計算（bcrypt）でワーカーがふさがる。よくあるパスワード1つを、大勢のIDで試すこともできる）
+        //   始業前は、大勢の先生と教室のカメラが、学校の同じ IP からログインするので、大きめにする
         //   これとは別に、パスワードの間違いを、ログインID＋接続元ごと・ログインIDごとにも数える（App\Services\Auth\LoginAttempts）
-        RateLimiter::for('login', fn (Request $request) => Limit::perMinute(self::perMinute('login'))
-            ->by(mb_strtolower($request->string('login_id')->toString()).'|'.$request->ip()));
+        RateLimiter::for('login', fn (Request $request): array => [
+            Limit::perMinute(self::perMinute('login'))->by('login:'.mb_strtolower($request->string('login_id')->toString()).'|'.$request->ip()),
+            Limit::perMinute(self::perMinute('login_ip'))->by('login-ip:'.$request->ip()),
+        ]);
 
         // パスワード変更：教師ごと（今のパスワードを総当たりで試されないように）
         RateLimiter::for('password', fn (Request $request) => Limit::perMinute(self::perMinute('password'))
@@ -323,24 +346,40 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('card-match', fn (Request $request) => Limit::perMinute(self::perMinute('card_match'))
             ->by('admin:'.self::userKey('admin')));
 
-        // 出席URLの学籍番号とキーワード（だれでも送れる）：学籍番号＋接続元ごとと、接続元ごと
+        // 出席URLの学籍番号とキーワード（だれでも送れる）：学籍番号＋接続元ごと・ブラウザ（セッション）ごと・出席URL＋接続元ごと
+        //   教室では、生徒みんなが学校の同じ接続元（IP）から送る。接続元だけで数えると、同じ時間に出席URLを使うほかの授業の分まで
+        //   同じ枠で数えて、関係のない授業の受付まで止まるので、出席URLごとに分けて数える
+        //   ブラウザごとの枠：1台の端末が、授業全体の枠を使い切らないようにする（セッションを作り直しても、出席URLの枠は残る）
+        //     先に、すべての枠を確かめてから数える（ThrottleRequests）ので、ブラウザごとの枠で止まった分は、授業の枠には数えない
         //   学籍番号だけでは数えない（ほかの人が、その学籍番号で間違いを送り続けて、本人を締め出せてしまうため）
         //   キーワードは出席URLに1つで、生徒ごとの秘密ではないので、学籍番号ごとに数えても総当たりは防げない。
-        //   総当たりを止めるのは接続元ごとの枠。生徒ごとの本人確認は、そのあとの顔認証（接続元ごとの throttle:remote-checkin）
+        //   総当たりを止めるのは、出席URL＋接続元ごとの枠。生徒ごとの本人確認は、そのあとの顔認証（throttle:remote-checkin）
+        //   出席URLだけ（接続元なし）では数えない（URL を知っている人が外から送り続けて、教室の全員を締め出せてしまうため）
         //   学籍番号は、入れられたとおりではなく、全角・半角と大文字・小文字をそろえて数える（書き方を変えて枠を増やされないように）
         RateLimiter::for('remote-identify', fn (Request $request): array => [
             Limit::perMinute(self::perMinute('remote_identify'))
                 ->by('remote-identify:'.mb_strtolower(RemoteIdentifyRequest::normalizeNumber($request->string('student_number')->toString())).'|'.$request->ip()),
-            Limit::perMinute(self::perMinute('remote_identify_ip'))->by('remote-identify-ip:'.$request->ip()),
+            Limit::perMinute(self::perMinute('remote_identify_session'))->by('remote-identify-session:'.$request->session()->getId()),
+            Limit::perMinute(self::perMinute('remote_identify_link'))->by('remote-identify-link:'.self::remoteLinkKey($request).'|'.$request->ip()),
         ]);
 
-        // 出席URLの顔認証：接続元ごと
-        RateLimiter::for('remote-checkin', fn (Request $request) => Limit::perMinute(self::perMinute('remote_checkin'))
-            ->by('remote-checkin:'.$request->ip()));
+        // 出席URLの顔認証：ブラウザ（セッション）ごと・出席URL＋接続元ごと（分け方の理由は、上の remote-identify と同じ）
+        RateLimiter::for('remote-checkin', fn (Request $request): array => [
+            Limit::perMinute(self::perMinute('remote_checkin_session'))->by('remote-checkin-session:'.$request->session()->getId()),
+            Limit::perMinute(self::perMinute('remote_checkin_link'))->by('remote-checkin-link:'.self::remoteLinkKey($request).'|'.$request->ip()),
+        ]);
 
         // CSP の違反の知らせ（だれでも送れる）：接続元ごと（ログをあふれさせないように）
         RateLimiter::for('csp-report', fn (Request $request) => Limit::perMinute(self::perMinute('csp_report'))
             ->by('csp-report:'.$request->ip()));
+    }
+
+    // どの出席URLか（回数制限のキー）。回数制限はモデルを読み込む前に動くので、ふつうは URL の文字列（token）のまま
+    private static function remoteLinkKey(Request $request): string
+    {
+        $link = $request->route('remoteLink');
+
+        return $link instanceof RemoteLink ? $link->token : (is_string($link) ? $link : '');
     }
 
     // 回数を数える単位にする、ログイン中の利用者の ID（ログインしていなければ空。ルートの auth で、ふつうはログイン済み）

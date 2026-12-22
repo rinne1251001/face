@@ -15,6 +15,10 @@ Artisan::command('inspire', function () {
 //   （config/school.php の retention.prune。ここで消し終えた日は、リクエストからは消さない）
 Schedule::command('records:prune')->dailyAt('03:10')->withoutOverlapping();
 
+// 照合ログを、日ごとに集計する（昨日の分。顔写真の一覧の成功率・そっくり一覧の件数。MatchLogStats）
+//   cron がない環境でも、古い記録を消すときと、一覧を開いたときに進む
+Schedule::command('match-logs:aggregate')->dailyAt('00:30')->withoutOverlapping();
+
 // 顔が似ている生徒どうしの紐づけを、必要なときだけ計算し直す（照合の索引の版が変わっていて、まだ計算していないとき）
 //   受付の通信のあとでは、授業の時間帯は計算せず、それ以外の時間も変わった生徒の分しか計算しない
 //   （FaceLookalikes::refreshAfterCheckin()）。授業の時間帯に写真を変えたときや、キャッシュを消した直後などに

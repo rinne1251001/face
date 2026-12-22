@@ -14,6 +14,8 @@
 // 回線が不安定なとき（checkin-outbox.js）
 //   ・出席を記録する送信（顔認証・入校証のみ）は、送る前に端末（IndexedDB）に保存し、届くまで間隔を延ばしながら送り直す
 //     送り直しても同じ request_id・同じ captured_at なので、サーバーで二重に記録されない。画面には「未送信 n 件」を出す
+//     送るたびに sent_at（送った時刻。captured_at と同じ時計）を付ける。端末の時計がずれていても、
+//     かざしてから何分たまっていたかをサーバーが正しく数えられる（たまりすぎた受付は、いまの時限に記録されず expired が返る）
 //   ・返事がない・408・429・5xx は送り直す。それ以外の返事（入力の誤りなど）は送り直さない
 //     429・503 に Retry-After（何秒後に送ればよいか）が付いていれば、それより早くは送り直さない
 //   ・サーバーは、かざした・写した時刻（captured_at）から届くまでの遅れで、ためておいた受付の送り直しかを見分け、
@@ -96,6 +98,7 @@ const RESULT_VIEW = {
     // 受講者でないときは、名前は返ってこない（入校証の持ち主や、照合で選ばれた別人の名前を出さないため）
     not_enrolled: { ok: false, label: (s, r) => r.hint ?? '受講者ではありません' },
     closed: { ok: false, label: () => '受付時間外' },
+    expired: { ok: false, label: () => '時間がたちすぎました' },
     unknown: { ok: false, label: () => '該当者なし' },
     spoof: { ok: false, label: () => '本人を確認できません' },
     replay: { ok: false, label: () => '本人を確認できません' },
@@ -116,6 +119,7 @@ const RESULT_NOTICE = {
     unknown_card: () => ({ title: '登録されていない入校証です', sub: '管理者に登録を依頼してください', tone: 'ng' }),
     card_inactive: () => ({ title: 'この入校証は使えません', sub: '先生に確認してください', tone: 'ng' }),
     closed: () => ({ title: '受付時間外です' }),
+    expired: () => ({ title: '記録しませんでした', sub: '届くまでに時間がたちすぎました。先生に伝えてください', tone: 'ng' }),
     spoof: () => ({ title: '本人を確認できません', sub: '写真や画面ではなく、本人がカメラの前に立ってください', tone: 'ng' }),
     replay: () => ({ title: '本人を確認できません', sub: 'カメラの正面に立って、もう一度お願いします', tone: 'ng' }),
     challenge_failed: (r) => ({ title: 'もう一度お願いします', sub: r.message, tone: 'ng' }),
@@ -262,25 +266,35 @@ const toSample = (frames) => ({
 // =====================================================================
 
 // 残りが CHALLENGE_LOW より少なければ、CHALLENGE_POOL 個になるまでサーバーにもらい足す
-//   回線が切れているときは何もしない（次の機会にもらう）。サーバーが 0 個しか返さない（使っていない値が多すぎる）ときもやめる
+//   回線が切れているときは何もしない（次の機会にもらう）
+//   返事が届くまでは同じ batch_id で送り直す（サーバーは同じ値を返す。checkin-outbox.js の challengeStore）
+//   サーバーが、使っていない値が多すぎて発行できない（reason）と返してきたら、理由を refillProblem に入れて、画面に出す
+//   同じ端末で受付の画面を2つ開いていても、同じ値を2つの画面で取り合わないように、もらい足しは1つずつにする
 let refilling = null;
 let refillFailedAt = 0; // もらえなかった時刻（しばらくは、受付の場で待ってまでもらおうとしない）
+let refillProblem = null; // 発行できなかった理由（サーバーの文。もらえたら null に戻す）
 const REFILL_RETRY = 30000;
+const exclusively = (name, task) => (navigator.locks ? navigator.locks.request(name, task) : task());
 function refillChallenges() {
     if (!challengeEnabled || refilling) return refilling;
-    refilling = (async () => {
+    refilling = exclusively(`face-checkin-refill:${root.dataset.owner}`, async () => {
         try {
             let usable = await challengeStore.usableCount(serverNowMs(), CHALLENGE_MARGIN);
             if (usable >= CHALLENGE_LOW) return;
             for (let round = 0; round < CHALLENGE_REFILL_ROUNDS && usable < CHALLENGE_POOL; round++) {
-                const r = await post(root.dataset.challengesUrl, {});
+                const r = await post(root.dataset.challengesUrl, { batch_id: await challengeStore.pendingBatch() });
                 if (r.enabled === false) {
                     challengeEnabled = false; // サーバーの設定で使っていない
                     return;
                 }
                 const list = r.challenges ?? [];
-                if (list.length === 0) return;
-                await challengeStore.addAll(list);
+                await challengeStore.receive(list);
+                refillProblem = r.reason ? (r.message ?? '確認用の値をもらえませんでした。') : null;
+                if (list.length === 0) {
+                    refillFailedAt = Date.now();
+                    if (refillProblem) setStatus(refillProblem);
+                    return;
+                }
                 usable += list.length;
             }
         } catch (e) {
@@ -289,9 +303,12 @@ function refillChallenges() {
         } finally {
             refilling = null;
         }
-    })();
+    });
     return refilling;
 }
+
+// 手元に使い捨ての値がないときに出す文（サーバーの上限に届いているのか、通信を待っているのか）
+const noChallengeReason = () => refillProblem ?? '確認用の値がありません。通信がつながるのを待っています。';
 
 // 顔認証1回分の値を取り出す
 //   返すもの：{ nonce, action }（使わない設定なら { nonce: null }）。手元になく、もらえもしないときは null
@@ -334,7 +351,7 @@ async function captureFace(name) {
 
     const challenge = await takeChallenge();
     if (!challenge) {
-        return { error: '確認用の値がありません。通信がつながるのを待っています。' };
+        return { error: noChallengeReason() };
     }
     if (challenge.nonce && !(await performAction(challenge.action, name))) {
         return { error: '顔の動きを確認できませんでした。案内のとおりに、ゆっくり動かしてください。' };
@@ -423,6 +440,7 @@ async function postWithRetry(url, body, { queue = false } = {}) {
         url,
         body,
         created_at: Date.now(),
+        lead: Math.max(0, serverNowMs() - capturedMs(body)), // かざしてから、ここまでにかかった時間（顔を撮る時間など。sentAtOf() で使う）
         day: dayOf(capturedMs(body)),
         attempts: 0,
         next_at: Date.now() + INLINE_WINDOW,
@@ -432,7 +450,7 @@ async function postWithRetry(url, body, { queue = false } = {}) {
     let lastError = null;
     for (let attempt = 0; attempt < INLINE_ATTEMPTS; attempt++) {
         try {
-            const r = await post(url, { ...body, request_id: item.request_id });
+            const r = await post(url, payloadOf(item));
             if (queue) await removeItem(item.request_id);
             return r;
         } catch (e) {
@@ -468,6 +486,15 @@ const capturedMs = (body) => {
     const ms = Date.parse(body.captured_at ?? '');
     return Number.isNaN(ms) ? serverNowMs() : ms;
 };
+
+// 送る中身（送るたびに、いまの送った時刻を付ける）
+const payloadOf = (item) => ({ ...item.body, request_id: item.request_id, sent_at: sentAtOf(item) });
+
+// 送った時刻を、captured_at と同じ時計で表したもの
+//   captured_at に、かざしてから送るまでにたった時間（端末の時計どうしの差）を足す
+//   いまのサーバーの時刻（serverNowIso()）は使わない：保存したあとで時計のずれ（serverOffsetMs）を測り直していると、
+//   captured_at と違う時計になり、たまっていた時間が正しく出ない
+const sentAtOf = (item) => new Date(capturedMs(item.body) + (item.lead ?? 0) + Math.max(0, Date.now() - item.created_at)).toISOString();
 
 async function saveItem(item) {
     try {
@@ -540,7 +567,7 @@ async function flushOutbox() {
             }
             if (item.next_at > Date.now()) break;
             try {
-                const r = await post(item.url, { ...item.body, request_id: item.request_id });
+                const r = await post(item.url, payloadOf(item));
                 if (!DELIVERED.includes(r.result)) await keepFailed(item, r.result, r.message);
                 await outbox.remove(item.request_id);
                 reportDelayed(r);
@@ -582,7 +609,7 @@ const FAILED_LABELS = {
     challenge_failed: '確認の値が合いませんでした',
     unknown_card: '登録されていない（または使えない）入校証でした',
     card_inactive: '使えない入校証でした',
-    expired: '送れないまま日付が変わりました',
+    expired: '届くまでに時間がたちすぎたため、記録されませんでした',
     error: '送信できませんでした',
 };
 
@@ -847,8 +874,8 @@ async function faceRound() {
     // 使い捨ての値と、求めた動作（顔を写し終えたあとに確かめる）
     const challenge = await takeChallenge();
     if (!challenge) {
-        setStatus('確認用の値がありません。通信がつながるのを待っています。');
-        showLabel('通信を待っています', false, RESULT_HOLD);
+        setStatus(noChallengeReason());
+        showLabel(refillProblem ? '顔認証を使えません' : '通信を待っています', false, RESULT_HOLD);
         await watch(RESULT_HOLD);
         return;
     }

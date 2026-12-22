@@ -26,7 +26,7 @@ class LoginAttemptsTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
-        config(['school.rate_limits.login' => 1000]); // 確かめたいのは LoginAttempts の数え方（throttle:login ではない）
+        config(['school.rate_limits.login' => 1000, 'school.rate_limits.login_ip' => 1000]); // 確かめたいのは LoginAttempts の数え方（throttle:login ではない）
         Admin::query()->create(['login_id' => 'admin_test', 'password' => 'password123']);
     }
 
@@ -43,6 +43,17 @@ class LoginAttemptsTest extends TestCase
         $this->assertGuest('admin');
 
         // ほかの接続元（学内のパソコン）からは、ログインできる
+        $this->login('192.168.1.20', 'password123')->assertRedirect(route('admin.students.index'));
+        $this->assertAuthenticated('admin');
+    }
+
+    // 1か所から、止まったあとも送り続けて合計60回（max_per_id の50回より多い）になっても、ほかの接続元の本人はログインできる
+    public function test_attempts_blocked_by_address_do_not_count_toward_the_login_id(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            $this->login('203.0.113.10', 'wrong-password')->assertSessionHasErrors('login_id');
+        }
+
         $this->login('192.168.1.20', 'password123')->assertRedirect(route('admin.students.index'));
         $this->assertAuthenticated('admin');
     }
@@ -91,6 +102,20 @@ class LoginAttemptsTest extends TestCase
         } catch (ValidationException $e) {
             $this->assertSame(['login_id' => ['パスワードの間違いが続いたため、この接続元からは、このログインIDを30分ほど使えません。']], $e->errors());
         }
+    }
+
+    // ログインIDを替えながら送っても、同じ接続元からは throttle:login で止まる（ほかの接続元は止まらない）
+    public function test_login_is_limited_per_address_across_login_ids(): void
+    {
+        config(['school.rate_limits.login_ip' => 3]);
+        $attempt = fn (string $ip, string $id): TestResponse => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->post('/admin/login', ['login_id' => $id, 'password' => 'password123']);
+
+        foreach (['a', 'b', 'c'] as $id) {
+            $attempt('203.0.113.10', $id)->assertRedirect();
+        }
+        $attempt('203.0.113.10', 'd')->assertTooManyRequests();
+        $attempt('192.168.1.20', 'd')->assertRedirect();
     }
 
     private function login(string $ip, string $password): TestResponse

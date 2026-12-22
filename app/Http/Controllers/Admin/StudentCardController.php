@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Admin;  // 例：Admin/FaceMatchController.phpな
 
 // 必要なクラスや機能をインポートする
 use App\Http\Controllers\Concerns\FiltersByEnrollment;
+use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -24,6 +25,7 @@ use Illuminate\View\View;
 class StudentCardController extends Controller
 {
     use FiltersByEnrollment; // enrollmentFilters() など（学科・学年・クラスでの絞り込み）
+    use ReadsSearchTerm; // searchTerm()（検索の文字は URL に出さない）
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()
 
@@ -42,9 +44,9 @@ class StudentCardController extends Controller
         }
         $year = $this->yearOrFail($request);
 
-        // 検索の文字（文字以外が送られてきたときは絞り込まない）
-        $input = $request->query('q');
-        $q = is_string($input) ? trim($input) : '';
+        // 検索の文字（URL には出さない。ReadsSearchTerm）
+        $q = $this->searchTerm($request, 'cards');
+        $idm = preg_match(StudentCard::IDM_PATTERN, (string) StudentCard::normalizeIdm($q)) === 1 ? StudentCard::normalizeIdm($q) : null;
         $filters = $this->enrollmentFilters($request); // 学科・学年・クラス
         // 生徒：'none' なら持ち主のいない入校証だけ。数字ならその生徒の入校証。どちらでもなければ 0（すべて）
         $studentId = $request->query('student_id') === 'none' ? 'none' : $request->integer('student_id');
@@ -56,13 +58,13 @@ class StudentCardController extends Controller
 
         $query = StudentCard::query()
             ->with('student') // 生徒の名前も一緒に読み込む（1枚ごとに SQL が増えないように）
-            // キーワード：持ち主の名前・フリガナ・学籍番号、IDm（IDm は大文字で保存しているので、大文字にして探す）
+            // キーワード：持ち主の名前・フリガナ・学籍番号、IDm（IDm は暗号化して保存しているので、16桁すべてを入れたときだけ探せる）
             ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w
                 ->whereHas('student', fn ($s) => $s
                     ->whereRaw(Like::sql('name'), [Like::contains($q)])
                     ->orWhereRaw(Like::sql('furigana'), [Like::contains($q)])
                     ->orWhereRaw(Like::sql('student_number'), [Like::contains($q)]))
-                ->orWhereRaw(Like::sql('idm'), [Like::contains(mb_strtoupper($q))])))
+                ->when($idm !== null, fn ($w) => $w->orWhere(fn ($w) => $w->forIdm((string) $idm)))))
             // 年度：持ち主がその年度に在籍している入校証だけ（?year= がなければ今年度。卒業生の入校証は、その年度を選ぶと見える）
             //   持ち主のいない入校証は、どの年度にも出す（年度に関係なく、だれかに紐づけるのを待っているため）
             //   学科・学年・クラスを選んでいたら、持ち主の、その年度の在籍で絞り込む（持ち主のいない入校証は出さない）
@@ -77,12 +79,11 @@ class StudentCardController extends Controller
         [$sort, $direction] = $this->applySort($query, $request, [
             // 生徒の名前は別のテーブルにあるので、サブクエリで取り出す（持ち主がいない入校証は、昇順で先頭）
             'student' => Student::select('furigana')->whereColumn('students.id', 'student_cards.student_id'),
-            'idm' => 'idm',
             'active' => 'is_active',
         ], 'student');
 
         $cards = $query
-            ->orderBy('idm') // 同じ値どうしは IDm の順
+            ->orderBy('id') // 同じ値どうしは登録した順
             ->paginate(config('app.per_page'))
             ->withQueryString(); // ページ送り・並び替えのリンクにも、検索・絞り込みの条件を付ける
 

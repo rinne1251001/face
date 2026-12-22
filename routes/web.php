@@ -39,6 +39,9 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
         Route::redirect('/', '/admin/students');
         Route::post('logout', [Admin\LoginController::class, 'logout'])->name('logout');
 
+        // 個人情報で検索する一覧（生徒・入校証・顔写真・そっくり・照合ログ）の検索フォーム。検索の文字は URL に出さない
+        Route::post('searches/{list}', [Admin\SearchController::class, 'store'])->name('searches.store')->whereIn('list', array_keys(Admin\SearchController::LISTS));
+
         // 生徒
         Route::get('students/bulk', [Admin\StudentController::class, 'bulkCreate'])->name('students.bulk.create');
         Route::post('students/bulk', [Admin\StudentController::class, 'bulkStore'])->name('students.bulk.store');
@@ -249,8 +252,8 @@ Route::prefix('camera')->name('camera.')->group(function () {
 |--------------------------------------------------------------------------
 | 生徒が自分の端末（在宅・教室）で出席を記録する画面。ログインはいらない（どの授業のどのコマかは、URL の乱数 token で決まる）
 | ルート名はすべて remote. で始まる。流れは RemoteCheckinController を参照
-| 回数制限：学籍番号とキーワードは、学籍番号ごと・接続元ごと（throttle:remote-identify）。顔認証は接続元ごと（throttle:remote-checkin）
-|   教室では、生徒みんなが学校の同じ接続元（IP）から送ることがあるので、接続元ごとの枠は大きめ（config/school.php の rate_limits）
+| 回数制限：学籍番号とキーワードは、学籍番号ごと・ブラウザごと・出席URLごと（throttle:remote-identify）。顔認証はブラウザごと・出席URLごと（throttle:remote-checkin）
+|   教室では、生徒みんなが学校の同じ接続元（IP）から送るので、接続元だけでは数えない（ほかの授業の受付まで止まるため。config/school.php の rate_limits）
 */
 Route::prefix('remote/{remoteLink:token}')
     ->name('remote.')

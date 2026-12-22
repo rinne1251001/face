@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\DB;
  *     （ログアウトするとブラウザにためた値は消えるが、サーバーでは期限まで「まだ使われていない値」に数えられるため、
  *       先生ごとに数えると、ログアウトとログインを繰り返すうちに上限に届いて、値をもらえなくなる）
  *     同じ端末の補充が同時に来ても上限を超えないように、端末（カメラ・先生）の行をロックしてから数えて発行する
+ *   ・補充は冪等：端末は、返事が届くまで同じ batch_id で送り直す。同じ batch_id の値がもうあれば、新しく発行せずに同じ値を返す
+ *     （返事だけが回線で失われると、だれも持っていない値が期限まで「まだ使われていない値」に数えられ、
+ *       くり返すうちに上限に届いて、顔認証の受付が止まってしまうため）
  *   ・ログアウトしたら、そのログインに出した、まだ使われていない値を失効させる（revokeLogin()）
  *     ほかの端末・ほかのログインに出した値はそのまま使える（教室のタブレットの受付を止めない）
  *   ・発行したカメラ（または先生・出席URL）だけが使える。顔を撮った時刻が、発行から ttl_seconds 秒のうちでなければ断る
@@ -78,33 +81,43 @@ final readonly class ChallengeIssuer
     /**
      * まとめて発行する
      *   まだ使われていない値は、このログイン（$loginKey）に出した分だけを数える
+     *   上限（max_unused）に届いていて1つも発行できなければ、limitReached が true（呼ぶ側が、返事と監査ログに理由を出す）
      *
      * @param  array{camera_id: int}|array{teacher_id: int}|array{remote_link_id: int}  $owner
      * @param  string  $loginKey  このログインの目印（loginKey()）
      * @param  int|null  $limit  発行する数の上限（省くと batch 個。出席URLは1回の受付に1つ）
-     * @return list<array{nonce: string, action: string, expires_at: string}>
+     * @param  string|null  $batchId  この補充のキー（端末が作る UUID。送り直しでも同じ値）。出席URLは1つずつなので使わない（null）
      */
-    public function issue(array $owner, string $loginKey, CarbonImmutable $now, ?int $limit = null): array
+    public function issue(array $owner, string $loginKey, CarbonImmutable $now, ?int $limit = null, ?string $batchId = null): ChallengeBatch
     {
         if (! $this->enabled()) {
-            return [];
+            return new ChallengeBatch([]);
         }
 
         // 数えてから発行するまでの間に、同じ端末のほかの補充が発行しないように、端末の行をロックする
         //   （ロックするのはその端末の1行だけ。ログインの確認などの読み取りは待たされない）
-        return DB::transaction(function () use ($owner, $loginKey, $now, $limit): array {
+        return DB::transaction(function () use ($owner, $loginKey, $now, $limit, $batchId): ChallengeBatch {
             $this->lockOwner($owner);
 
             // このログインに出した、まだ使われていない（期限も切れていない）値が多すぎるときは、発行する数を減らす（0 個のこともある）
             //   索引 checkin_challenges_camera_unused_index・checkin_challenges_teacher_unused_index・checkin_challenges_remote_unused_index で数える
-            $unused = $this->ownedBy(CheckinChallenge::query(), $owner)
+            $waiting = fn (): Builder => $this->ownedBy(CheckinChallenge::query(), $owner)
                 ->where('login_key', $loginKey)
                 ->whereNull('request_id')
-                ->where('expires_at', '>', $now)
-                ->count();
+                ->where('expires_at', '>', $now);
+            $unused = $waiting()->count();
+
+            // 同じ補充の送り直し（返事が端末に届かなかった）：前と同じ値を返す。まだ使われていない値は増えない
+            if ($batchId !== null) {
+                $issued = $waiting()->where('batch_id', $batchId)->orderBy('id')->get();
+                if ($issued->isNotEmpty()) {
+                    return new ChallengeBatch(array_values($issued->map(self::present(...))->all()), $unused);
+                }
+            }
+
             $count = min($limit ?? $this->batch, max(0, $this->maxUnused - $unused));
             if ($count === 0) {
-                return [];
+                return new ChallengeBatch([], $unused, limitReached: true);
             }
 
             $expiresAt = $now->addSeconds($this->ttlSeconds);
@@ -117,18 +130,29 @@ final readonly class ChallengeIssuer
                     'teacher_id' => $owner['teacher_id'] ?? null,
                     'remote_link_id' => $owner['remote_link_id'] ?? null,
                     'login_key' => $loginKey,
+                    'batch_id' => $batchId,
                     'issued_at' => $now,
                     'expires_at' => $expiresAt,
                 ];
             }
             CheckinChallenge::query()->insert($rows);
 
-            return array_map(static fn (array $row): array => [
+            return new ChallengeBatch(array_map(static fn (array $row): array => [
                 'nonce' => $row['nonce'],
                 'action' => $row['action'],
                 'expires_at' => $expiresAt->toIso8601ZuluString('millisecond'),
-            ], $rows);
+            ], $rows), $unused + $count);
         });
+    }
+
+    /** @return array{nonce: string, action: string, expires_at: string} 端末に返す形 */
+    private static function present(CheckinChallenge $challenge): array
+    {
+        return [
+            'nonce' => $challenge->nonce,
+            'action' => $challenge->action,
+            'expires_at' => $challenge->expires_at->toIso8601ZuluString('millisecond'),
+        ];
     }
 
     /**

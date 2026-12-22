@@ -9,6 +9,7 @@ use App\Actions\Attendance\ConfirmReviews;
 use App\Actions\Attendance\ManualChange;
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Concerns\CurrentTeacher;
+use App\Http\Controllers\Concerns\ReportsManualChanges;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
@@ -41,6 +42,7 @@ use Psr\Clock\ClockInterface;
 class ClassController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
+    use ReportsManualChanges; // withChangeResult()（表から変えた結果を、先生に知らせる）
     use UsesAcademicYear; // ensureEditable() / ensureDateEditable()（読み取り専用の年度は変更させない）
     use UsesClock; // now()・day()
 
@@ -196,17 +198,20 @@ class ClassController extends Controller
                         subjectId: (int) $subjectId,
                         period: (int) $period,
                         status: AttendanceStatus::fromForm((string) $status),
+                        expected: $request->shownStatus((int) $studentId, (int) $subjectId, (int) $period),
                     );
                 }
             }
         }
 
         // 今の記録と違うものだけを書き換える（担当教師の画面と同じ ApplyManualChanges。ロック・再試行・変更の記録もそこでする）
-        $count = $applyChanges->handle($changes, $teacher, $date);
+        // 画面を開いたあとで記録が変わっていたセルは反映されないので、先生に知らせる（withChangeResult()）
+        $result = $applyChanges->handle($changes, $teacher, $date);
 
-        return redirect()
-            ->route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->toDateString()])
-            ->with('status', $count > 0 ? "出欠を{$count}件変更しました。" : '変更はありませんでした。');
+        return $this->withChangeResult(
+            redirect()->route('teacher.classes.show', ['schoolClass' => $schoolClass, 'date' => $date->toDateString()]),
+            $result,
+        );
     }
 
     // 表の行・授業・列（画面の表示と、変更してよいセルの確認の両方で使う）

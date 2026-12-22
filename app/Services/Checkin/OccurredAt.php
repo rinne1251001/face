@@ -15,6 +15,7 @@ use Carbon\CarbonImmutable;
 //   clientCapturedAt … 端末が送ってきた時刻そのもの（使わなかったときも、監査のために残す。送られてこなければ null）
 //   needsReview      … 先生の確認が必要か（回線が切れていて、あとから届いた打刻など。attendances.needs_review に入る）
 //                      授業ごとの境目の打刻も確認が必要にする（needsReviewFor()）
+//   expired          … 届いたのが遅すぎて、記録しない打刻か（max_delayed_seconds を超えた・別の日。at は監査ログに残すための時刻）
 final readonly class OccurredAt
 {
     public function __construct(
@@ -23,7 +24,17 @@ final readonly class OccurredAt
         public CarbonImmutable $receivedAt,
         public ?CarbonImmutable $clientCapturedAt = null,
         public bool $needsReview = false,
+        public bool $expired = false,
     ) {}
+
+    /**
+     * 届いたのが遅すぎて、記録しない打刻（CheckinTime::resolve()）
+     *   within() はいつも null を返すので、届いた時刻の時限に記録されることはない
+     */
+    public static function expired(CarbonImmutable $at, CarbonImmutable $receivedAt, CarbonImmutable $clientCapturedAt): self
+    {
+        return new self($at, TimeSource::ClientDelayed, $receivedAt, $clientCapturedAt, needsReview: true, expired: true);
+    }
 
     // 端末の時刻を採用したか（ふつうの送信・遅れて届いた送信のどちらも）
     public function fromClient(): bool
@@ -34,38 +45,42 @@ final readonly class OccurredAt
     /**
      * 端末にためてから送った受付か
      *   ・判定に端末の時刻を使う受付（fromClient()。CheckinTime::resolve() で Client・ClientDelayed になったもの）で、
-     *   ・かざした・写した時刻（端末の時刻）から、サーバーに届くまでに $inlineSeconds 秒より長くかかったもの
+     *   ・かざした・写した時刻から、サーバーに届くまでに $inlineSeconds 秒より長くかかったもの
      *   教室のカメラの一時停止の判定（Camera\MatchController）と、受付の回数制限の枠（QueuedCheckin）で使う
-     *   端末の時刻が送られてこなかった受付と、届いた時刻で判定する受付（前の日・max_delayed_seconds より前・先の時刻）は、
+     *   端末の時刻が送られてこなかった受付と、届いた時刻で判定する受付（端末の時計がずれている）、期限切れの受付（前の日・max_delayed_seconds より前）は、
      *   ためてから送ったとはみなさない
      *     → ためておいた受付として一時停止をすり抜けたり、送り直しの枠を使ったりするには、その時刻で出席・遅刻を判定され、
      *       max_client_lag_seconds を超える遅れなら要確認の印も付く（遅れたふりをするだけでは済まない）
+     *   かかった時間は、判定に使う時刻（at）から数える。ためておいた受付では at がかざした時刻なので、端末の時計のずれに左右されない
      *   CheckinTime::resolve() の結果で調べる（within() で届いた時刻に決め直したあとのものは、届いた時刻で判定するので false）
      *   ※ この「遅れ」も端末の申告なので、完全には防げない。
      *     端末の署名（送る中身への署名をサーバーで確かめる）を入れるときに、captured_at も署名の対象にする
      */
     public function wasQueued(int $inlineSeconds): bool
     {
-        return $this->fromClient()
-            && $this->clientCapturedAt !== null
-            && $this->receivedAt->getTimestamp() - $this->clientCapturedAt->getTimestamp() > $inlineSeconds;
+        return ! $this->expired
+            && $this->fromClient()
+            && $this->receivedAt->getTimestamp() - $this->at->getTimestamp() > $inlineSeconds;
     }
 
     /**
      * 受付時間の内か外かで、使う時刻を決め直す
-     *   この時刻（端末の時刻）で受付時間の外でも、サーバーに届いた時刻なら内のときは、届いた時刻を使う
-     *   （closed を返すのは、端末の時刻でもサーバーに届いた時刻でも受付時間の外のときだけにする）
-     *   端末の時刻をやめて届いた時刻に替えたときは、遅れて届いた送信なら確認が必要のままにする
-     *   どちらでも受付時間の外なら null（closed）
+     *   その場の送信（Client。遅れは max_client_lag_seconds まで）なら、端末の時刻で受付時間の外でも、
+     *   サーバーに届いた時刻なら内のときは、届いた時刻を使う（受付が始まる直前にかざして、始まってから届いた など）
+     *   ためておいた送信（ClientDelayed）では替えない（かざした時刻と届いた時刻が何時間も違い、別の時限の打刻になってしまうため）
+     *   受付時間の外・期限切れなら null（closed・expired）
      *
      * @param  callable(CarbonImmutable): bool  $isOpen  その時刻に、受付時間の授業があるか
      */
     public function within(callable $isOpen): ?self
     {
+        if ($this->expired) {
+            return null;
+        }
         if ($isOpen($this->at)) {
             return $this;
         }
-        if ($this->source !== TimeSource::Server && $isOpen($this->receivedAt)) {
+        if ($this->source === TimeSource::Client && $isOpen($this->receivedAt)) {
             return new self($this->receivedAt, TimeSource::Server, $this->receivedAt, $this->clientCapturedAt, $this->needsReview);
         }
 

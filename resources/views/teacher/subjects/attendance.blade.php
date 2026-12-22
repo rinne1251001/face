@@ -183,7 +183,7 @@
                     <input type="hidden" name="date" value="{{ $date->toDateString() }}">
                     <span>
                         <strong>要確認の打刻が {{ $reviewCount }} 件あります。</strong>
-                        回線が切れていて、あとから届いた打刻や、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
+                        あとから届いた打刻、手動の記録と食い違う打刻、入校証だけの打刻、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
                         出欠が違っていれば、下の表で変えて「反映」してください。
                     </span>
                     @if ($lockReason === null)
@@ -244,6 +244,7 @@
                                             {{-- status は AttendanceStatus（enum）なので、選択肢と比べるときは ->value（文字列）にする --}}
                                             @php($current = AttendanceStatus::formValueOf($attendance?->status))
                                             @php($selected = old("statuses.{$student->id}.{$period}", $current))
+                                            @php($shown["{$student->id}-{$period}"] = $current)
                                             {{-- title … マウスを乗せると、記録方法（顔認証・手動とその先生）と時刻が出る --}}
                                             @php($recorded = $attendance ? $attendance->methodLabel().($attendance->method === \App\Enums\AttendanceMethod::Manual && $attendance->teacher ? "（{$attendance->teacher->name}）" : '').' '.$attendance->updated_at->format('n/j H:i') : null)
                                             <select name="statuses[{{ $student->id }}][{{ $period }}]"
@@ -271,6 +272,9 @@
                         @endforelse
                     </table>
                 </div>
+
+                {{-- 画面に出している、変える前の出欠（全セル分）。画面を開いたあとで記録が変わったセルを、気づかずに上書きしないため --}}
+                <input type="hidden" name="before" autocomplete="off" value="{{ json_encode($shown ?? []) }}">
 
                 @if ($errors->any())
                     <ul class="error">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>

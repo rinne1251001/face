@@ -171,7 +171,7 @@ class TeacherCheckinLoginCycleTest extends TestCase
                     continue;
                 }
                 while (count($browser['challenges']) < $pool) {
-                    $response = $this->asBrowser($browser, fn () => $this->postJson(route('teacher.checkin.challenges', $this->subject)));
+                    $response = $this->asBrowser($browser, fn () => $this->postJson(route('teacher.checkin.challenges', $this->subject), ['batch_id' => (string) Str::uuid()]));
                     $list = $response->status() === 200 ? (array) ($response->json('challenges') ?? []) : [];
                     if ($list === []) {
                         $failures[] = $this->describeFailure($round, $i, '使い捨ての値（'.count($browser['challenges']).'個まで）', $response);

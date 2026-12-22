@@ -12,6 +12,7 @@ enum CheckinResult: string
     case Recorded = 'recorded';        // 今回の受付で記録した（同じ request_id の再送も含む）
     case Already = 'already';          // 先に別の受付や手動で記録済みだった
     case Closed = 'closed';            // どの授業も受付時間の外だった（端末の時刻でも、サーバーに届いた時刻でも）
+    case Expired = 'expired';          // 届いたのが遅すぎた（max_delayed_seconds を超えた・別の日の打刻）。いまの時限には記録しない
     case Revised = 'revised';          // この受付の記録を、先生が手動で変えた・消していた（端末にたまっていた送り直し。記録し直さない）
 
     // 入校証をかざしたあと、顔認証へ進む
@@ -39,4 +40,15 @@ enum CheckinResult: string
     case NoFace = 'no_face';           // 顔写真が登録されていない（顔認証に進めない）
     case Restart = 'restart';          // 学籍番号とキーワードから、やり直してもらう（セッションが切れた など）
     case Busy = 'busy';                // 使い捨ての値を出せない（まだ使っていない値が多すぎる）。少し待って、やり直してもらう
+
+    // 教室のカメラ・先生の受付で、出席を記録しないで断った結果か（受付の監査ログに残す。CheckinAudit::refused()）
+    //   顔認証で断った結果（mismatch・unknown・spoof・replay）は照合ログに、challenge_failed は別の監査ログに残るので、ここには入れない
+    public function isRefused(): bool
+    {
+        return match ($this) {
+            self::Closed, self::Expired, self::Revised, self::Paused, self::ModeChanged,
+            self::UnknownCard, self::CardInactive, self::NotEnrolled => true,
+            default => false,
+        };
+    }
 }

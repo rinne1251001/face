@@ -6,12 +6,15 @@ namespace Tests\Feature\Admin;
 
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
+use App\Enums\TimeSource;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
 use App\Models\Subject;
+use App\Services\Checkin\OccurredAt;
+use Carbon\CarbonImmutable;
 use Database\Factories\ClassroomFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -61,6 +64,18 @@ class MatchCardReadsTest extends TestCase
         $this->assertSame(1, substr_count($list, '記録あり'));
     }
 
+    // 遅れて届いたタッチは、かざした時刻と、届いた時刻の両方を出す
+    public function test_delayed_touch_shows_captured_and_received_times(): void
+    {
+        $occurred = new OccurredAt(CarbonImmutable::parse(self::TODAY.' 08:31:20'), TimeSource::ClientDelayed, CarbonImmutable::now());
+        CardRead::recordTouch($this->card, $this->student->id, (string) Str::uuid(), ['camera_id' => $this->camera->id], $occurred, cardOnly: true);
+
+        $list = $this->list();
+
+        $this->assertStringContainsString('2026/12/16 08:31:20', $list);
+        $this->assertStringContainsString('届いた時刻 2026/12/16 08:35:00', $list);
+    }
+
     // 授業で絞り込むと、その授業の出席を記録したタッチだけを出す
     public function test_subject_filter_matches_touches_by_request_id(): void
     {
@@ -76,7 +91,9 @@ class MatchCardReadsTest extends TestCase
 
     private function touch(): CardRead
     {
-        return CardRead::recordTouch($this->card, $this->student->id, (string) Str::uuid(), ['camera_id' => $this->camera->id], cardOnly: true);
+        $occurred = new OccurredAt(CarbonImmutable::now(), TimeSource::Client, CarbonImmutable::now());
+
+        return CardRead::recordTouch($this->card, $this->student->id, (string) Str::uuid(), ['camera_id' => $this->camera->id], $occurred, cardOnly: true);
     }
 
     private function cardAttendance(?string $requestId): void

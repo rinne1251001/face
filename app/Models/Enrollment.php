@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Observers\RosterObserver;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // 在籍（1人の生徒 × 1つの年度 で1件）
 // その年度の学科・学年・クラス・出席番号を持つ。クラスと出席番号は、決まるまで null のまま
 // 学科は年度ごと（転科した生徒は、転科した年度から別の学科になる。前の年度の学科は残る）
+#[ObservedBy([RosterObserver::class])]
 class Enrollment extends Model
 {
     // 出席番号を数値に変換する SQL（並べ替えに使う。例：orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER)）

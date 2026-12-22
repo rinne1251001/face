@@ -139,8 +139,9 @@ class LessonRosterTest extends TestCase
         $this->assertFalse($page->viewData('away')->contains('id', $this->notEnrolled->id));
         $this->put(route('teacher.subjects.attendance.update', $this->subject), [
             'date' => self::TODAY,
+            'before' => json_encode(["{$this->notEnrolled->id}-2" => 'none']),
             'statuses' => [$this->notEnrolled->id => [2 => 'present']],
-        ])->assertSessionHasErrors('statuses');
+        ])->assertSessionHasErrors(['statuses' => 'この日の表にない生徒・時限が含まれていたため、反映しませんでした。表が変わっています。確認してから、もう一度反映してください。']);
 
         // 授業の詳細・一覧・分析の受講生徒数（在籍している4人。休学中の生徒は受講生には数える）
         $this->get(route('teacher.subjects.show', $this->subject))->assertOk()->assertViewHas('studentsCount', 4);
@@ -161,8 +162,9 @@ class LessonRosterTest extends TestCase
         // 1T2 の生徒の 1限（授業変更で受けない）は変えられない
         $this->put(route('teacher.subjects.attendance.update', $this->subject), [
             'date' => self::TODAY,
+            'before' => json_encode(["{$this->inB->id}-1" => 'none']),
             'statuses' => [$this->inB->id => [1 => 'present']],
-        ])->assertSessionHasErrors('statuses');
+        ])->assertSessionHasErrors(['statuses' => 'この日の表にない生徒・時限が含まれていたため、反映しませんでした。表が変わっています。確認してから、もう一度反映してください。']);
     }
 
     // このクラスは、この時限に別の授業をする（今日だけ）

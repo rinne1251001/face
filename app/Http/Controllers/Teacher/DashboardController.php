@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Teacher;
 
 use App\Enums\AttendanceStatus;
 use App\Http\Controllers\Concerns\CurrentTeacher;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DateQueryRequest;
 use App\Models\AcademicYear;
@@ -20,6 +21,7 @@ use App\Services\WeekTimetable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 教師のホーム：担当授業と受け持ちクラスの週のカレンダー・今日の授業・担当授業・受け持ちクラスの一覧
 //   朝にすべての先生が開く画面なので、受講生と在籍のモデル（students.enrollments）は読み込まない。
@@ -27,13 +29,18 @@ use Illuminate\View\View;
 class DashboardController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // ?date=2026-11-24 で、その日を含む週のカレンダー（省略すると今週）
     //   ?date= の形は DateQueryRequest で確かめる
     public function index(DateQueryRequest $request, SchoolCalendar $calendar, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
     {
         $teacher = $this->currentTeacher($request);
-        $today = today();
+        $today = $this->calendarToday();
 
         $yearId = AcademicYear::currentOrNewest()?->id; // 担当授業・受け持ちクラスは今年度の分だけ出す
 

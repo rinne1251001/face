@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Admin;
 use App\Actions\Roster\SyncClassSubjects;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SchoolClassRequest;
 use App\Http\Requests\DateQueryRequest;
@@ -28,6 +29,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // クラスの一覧・追加・編集・削除（管理者のみ）
 // クラスは年度ごとに別のもの。一覧と追加は ?year=2026 の年度（なければ今年度）、編集はそのクラスの年度で行う
@@ -38,8 +40,12 @@ class SchoolClassController extends Controller
 {
     use SortsList;        // 並び替えの共通処理（$this->applySort() が使えるようになる）
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
 
-    public function __construct(private readonly SyncClassSubjects $syncSubjects) {}
+    public function __construct(
+        private readonly SyncClassSubjects $syncSubjects,
+        protected readonly ClockInterface $clock, // いまの時刻（カレンダーの「今週」。テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // 生徒数の絞り込みの選択肢（URL の ?students= に使うキー => [画面の文字, 最小, 最大]）
     // 最大が null のものは「〜人以上」。選択肢を増やしたいときは、ここに1行足すだけ
@@ -187,7 +193,7 @@ class SchoolClassController extends Controller
             ->map(fn ($group) => ['name' => $group->first()->department->name, 'count' => $group->count()]);
 
         // 1週間のカレンダーの週（月曜日）
-        $today = today();
+        $today = $this->calendarToday();
         $date = match (true) {
             $request->filled('date') => Carbon::parse((string) $request->query('date')),
             $today->between($year->start_date, $year->end_date) => $today,

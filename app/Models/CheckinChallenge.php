@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $teacher_id
  * @property int|null $remote_link_id 出席URLで発行した値（その出席URLでしか使えない）
  * @property string|null $login_key 発行したログインの目印（ChallengeIssuer::loginKey()。まだ使われていない値を、ログインごとに数える・失効させる）
+ * @property string|null $batch_id どの補充で発行したか（端末が作る冪等キー。出席URLの分は null）
  * @property CarbonImmutable $issued_at
  * @property CarbonImmutable $expires_at
  * @property string|null $request_id 使った受付（null ならまだ使っていない）
@@ -32,7 +33,7 @@ class CheckinChallenge extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'remote_link_id', 'login_key', 'issued_at', 'expires_at', 'request_id', 'used_at'];
+    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'remote_link_id', 'login_key', 'batch_id', 'issued_at', 'expires_at', 'request_id', 'used_at'];
 
     /** @return array<string, string> */
     protected function casts(): array

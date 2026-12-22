@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\AcademicYearRequest;
 use App\Models\AcademicYear;
@@ -20,6 +21,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 年度の一覧と、年度更新（管理者のみ）
 // 年度更新：新しい年度を作り、在校生の進級と、教師の引き継ぎ、クラス・授業の名前のコピーをまとめて行う
@@ -29,6 +31,12 @@ use Illuminate\View\View;
 //   ・クラスと授業は、名前と学年だけを新しい行としてコピーする（教室・担任・時間割・期間はあとで登録する）
 class AcademicYearController extends Controller
 {
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+    ) {}
+
     // 年度の画面（?year=2026 で表示する年度を選ぶ。指定がなければ今年度）
     public function index(Request $request): View
     {
@@ -52,7 +60,7 @@ class AcademicYearController extends Controller
         return view('admin.years.create', [
             'from' => $from,
             // 新年度の初期値：コピー元の次の年度。最初の年度なら、今日を含む年度
-            'newYear' => $from ? $from->year + 1 : AcademicYear::yearOf(today()),
+            'newYear' => $from ? $from->year + 1 : AcademicYear::yearOf($this->now()),
             'maxGrade' => Department::maxYears(),
             // クラスコピーの「ホームルームの教室」の選択肢（階 → 教室名の順。クラスの画面と同じ）
             'classrooms' => Classroom::query()->orderBy('floor')->orderBy('name')->get(),
@@ -93,7 +101,7 @@ class AcademicYearController extends Controller
             $results = [];  // 年度末の結果 => 在籍IDの一覧（コピー元の年度の在籍に書き込む）
             $next = [];     // 新しい年度の在籍
             $leaving = [];  // 卒業・退学する生徒のID（照合の対象から外す）
-            $now = now();
+            $now = $this->now();
 
             foreach ($targets as $enrollment) {
                 $adjustment = $adjustments->get($enrollment->student_id);
@@ -170,7 +178,7 @@ class AcademicYearController extends Controller
         // 今年度・これからの年度は、もともと編集できる（ここで許可すると、年度が終わっても読み取り専用にならなくなる）
         abort_unless($academicYear->isPast(), 404);
 
-        $academicYear->forceFill(['unlocked_at' => now()])->save();
+        $academicYear->forceFill(['unlocked_at' => $this->now()])->save();
 
         return redirect()
             ->route('admin.years.index', ['year' => $academicYear->year])

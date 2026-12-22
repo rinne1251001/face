@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\Roster\SyncStudentSubjects;
+use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\ResolvesStudentYear;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StudentBulkRequest;
 use App\Http\Requests\Admin\StudentRequest;
@@ -24,9 +26,9 @@ use App\Services\Face\FaceIndexVersion;
 use App\Services\Face\FaceQuality;
 use App\Services\LessonPlaces;
 use App\Services\SubjectClassMap;
+use App\Services\TimetableVersion;
 use App\Services\WeekTimetable;
 use App\Support\Like;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -44,8 +46,10 @@ use Psr\Clock\ClockInterface;
 // 受講する授業と、授業ごとの教室の保存は SyncStudentSubjects（App\Actions\Roster）
 class StudentController extends Controller
 {
+    use ReadsSearchTerm; // searchTerm()（検索の文字は URL に出さない）
     use ResolvesStudentYear; // yearOfStudent()・enrollmentOrFail()（生徒の保存の入力チェックと同じ決め方）
     use SortsList, UsesAcademicYear;
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
 
     // 顔写真での絞り込み（URL の ?faces= の値 => 選択肢の名前）
     //   good・fair・poor は登録品質（顔写真の一覧と同じ判定。FaceQuality::of()）
@@ -63,7 +67,7 @@ class StudentController extends Controller
     public function __construct(
         private FaceQuality $faceQuality,
         private SyncStudentSubjects $syncSubjects, // 受講する授業と、授業ごとの教室（この年度の分だけ入れ替える）
-        private ClockInterface $clock,             // いまの時刻（一覧の「今日」・一括登録の作成日時。テストでは固定した時計を結びつけられる）
+        protected readonly ClockInterface $clock,  // いまの時刻（一覧の「今日」・一括登録の作成日時。テストでは固定した時計を結びつけられる）
     ) {}
 
     // 一覧：選んだ年度に在籍している生徒だけを出す（卒業生は、過去の年度を選ぶと見える）
@@ -76,8 +80,7 @@ class StudentController extends Controller
 
         $year = $this->yearOrFail($request);
 
-        $input = $request->query('q');
-        $q = is_string($input) ? trim($input) : '';
+        $q = $this->searchTerm($request, 'students');
         // 学科・学年：選んでいなければ 0（すべて）。URL をいじって数字以外が送られてきたときも 0
         $departmentId = $request->integer('department_id');
         $maxGrade = Department::maxYears();
@@ -93,7 +96,7 @@ class StudentController extends Controller
             $faces = '';
         }
 
-        $today = CarbonImmutable::instance($this->clock->now())->startOfDay(); // このリクエストの「今日」は1回だけ取る（ClockInterface）
+        $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る（ClockInterface）
 
         $query = Student::query()
             // その年度の在籍（クラス・出席番号）も一緒に読み込む。ビューでは $student->enrollmentFor($year) で使う
@@ -280,7 +283,7 @@ class StudentController extends Controller
         $year = $enrollment->academicYear ?? abort(404); // 在籍には年度がある（年度を消すと在籍も消える）
 
         // 表示する週（月曜日）。指定がなければ、年度の途中なら今週、年度の外なら年度の最初の週
-        $today = today();
+        $today = $this->calendarToday();
         $date = match (true) {
             $request->filled('date') => Carbon::parse((string) $request->query('date')),
             $today->between($year->start_date, $year->end_date) => $today,
@@ -332,7 +335,7 @@ class StudentController extends Controller
     // 一斉追加の保存（1人でもエラーがあれば、誰も登録しない）
     // 学科と学年は全員共通。クラスと出席番号は、行ごとに入れても空（未定）のままでもよい
     //   入力のチェック（行ごとの出席番号・表の中の重複も）と年度（読み取り専用なら 403）は StudentBulkRequest
-    public function bulkStore(StudentBulkRequest $request, FaceIndexVersion $faceVersion): RedirectResponse
+    public function bulkStore(StudentBulkRequest $request, FaceIndexVersion $faceVersion, TimetableVersion $timetable): RedirectResponse
     {
         $year = $request->year();
         $rows = $request->students();
@@ -340,7 +343,7 @@ class StudentController extends Controller
         $grade = $request->integer('grade');
         $subjectIds = $request->subjectIds();
         $isActive = $request->boolean('is_active');
-        $now = CarbonImmutable::instance($this->clock->now());
+        $now = $this->now();
 
         // 1行ずつ create() すると、200人で約600回の SQL を1つのトランザクションの中で流すことになる
         // （その間、生徒・在籍の表の行をロックし続ける）。まとめて INSERT して、SQL を数回にする
@@ -349,7 +352,8 @@ class StudentController extends Controller
         //     ・created_at・updated_at（Eloquent が入れていた）
         //     ・照合の対象から外す生徒の deactivated_at（Student::booted() が入れていた）
         //     ・照合の索引の版を上げる（FaceIndexObserver::created() がしていた。1回の登録で1回だけ）
-        DB::transaction(function () use ($year, $rows, $departmentId, $grade, $subjectIds, $isActive, $now, $faceVersion): void {
+        //     ・名簿の版を上げる（RosterObserver::saved() がしていた。1回の登録で1回だけ）
+        DB::transaction(function () use ($year, $rows, $departmentId, $grade, $subjectIds, $isActive, $now, $faceVersion, $timetable): void {
             foreach (array_chunk($rows, self::BULK_CHUNK) as $chunk) {
                 Student::query()->insert(array_map(static fn (array $row): array => [
                     'name' => $row['name'],
@@ -397,6 +401,7 @@ class StudentController extends Controller
             }
 
             $faceVersion->bump();
+            $timetable->bumpRoster();
         });
 
         $count = count($rows);

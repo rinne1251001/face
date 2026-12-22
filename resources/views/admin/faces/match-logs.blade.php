@@ -6,7 +6,7 @@
         <td>{{ $log->margin === null ? '-' : number_format($log->margin, 3) }}</td>
         <td>{{ $log->real_score === null ? '-' : number_format($log->real_score, 2) }}</td>
         <td>{{ $log->live_score === null ? '-' : number_format($log->live_score, 2) }}</td>
-        <td>{{ $log->created_at->format('m/d H:i:s') }}</td>
+        <td>@include('admin.partials.captured-time', ['log' => $log, 'format' => 'm/d H:i:s'])</td>
     </tr>
 @empty
     <tr><td colspan="7">まだ照合ログがありません。</td></tr>

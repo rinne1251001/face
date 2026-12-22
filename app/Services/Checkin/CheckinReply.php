@@ -29,6 +29,13 @@ final readonly class CheckinReply
         return new self($result, $message, $student !== null ? CheckinResponse::student($student) : null);
     }
 
+    // 届くのが遅すぎた打刻（教室のカメラ・先生の受付で同じ文。生徒はまだ調べていないので、名前は入らない）
+    //   最初の送信は記録できていて、返事だけが失われていたこともあるので、「この送信では」と言う
+    public static function expired(): self
+    {
+        return self::of(CheckinResult::Expired, '届くまでに時間がたちすぎたため、この送信では記録しませんでした。出席一覧で確かめてください。');
+    }
+
     /** @param  array<string, scalar|null>  $extra */
     public function with(array $extra): self
     {

@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\RedirectsToLeaveForm;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StudentLeaveEndDateRequest;
 use App\Http\Requests\Admin\StudentLeaveRequest;
@@ -17,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Psr\Clock\ClockInterface;
 
 // 年度の途中の休学・退学の登録・休学の最終日の変更・取り消し（生徒の編集画面の下の「休学・退学」）
 //   期間中の生徒は、授業を受けるはずの生徒に入れない（欠席に数えない・受付しない・出席一覧に出さない。StudentLeave）
@@ -31,6 +33,11 @@ class StudentLeaveController extends Controller
 {
     use RedirectsToLeaveForm; // leaveEditUrl()・backToLeaveForm()
     use UsesAcademicYear;
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // 入力のチェック（エラーは生徒の編集画面の「休学・退学」の欄に戻す）は StudentLeaveRequest
     public function store(StudentLeaveRequest $request, Student $student): RedirectResponse
@@ -53,7 +60,7 @@ class StudentLeaveController extends Controller
 
         if ($withdrawal) {
             // 先の日付の退学は登録しない（その日になるまでは受付できる生徒なので、照合の対象から外せない）
-            if ($start->isAfter(today())) {
+            if ($start->isAfter($this->now()->startOfDay())) {
                 return $this->backToLeaveForm($request, $student, ['start_date' => '退学日は、今日か、今日より前の日にしてください（先の日付の退学は、その日になってから登録してください）。']);
             }
             // 年度更新で結果（進級・卒業など）が決まった在籍は、書き換えない

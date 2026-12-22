@@ -4,16 +4,20 @@ declare(strict_types=1);
 
 namespace App\Services\Retention;
 
+use App\Services\Face\MatchLogStats;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Events\ModelsPruned;
+use Psr\Clock\ClockInterface;
 
 /**
  * 保持期間を過ぎた記録を消す（各モデルの prunable() が「消してよい行」を決める）
  *   php artisan model:prune と同じことを、時間を区切ってできるようにしたもの
  *   ・MassPrunable（照合ログ・タッチの記録・使い捨ての値・送られた特徴量）… chunk 行ずつ DELETE する
  *   ・Prunable（顔写真）… 1行ずつ prune() する（画像のファイルも消え、照合の版も上がる）
+ *   照合ログの日ごとの集計（MatchLogStats）も、ここで進めて、照合ログと同じ保持期間で消す（cron がない環境でも、1日1回は進むように）
  *   時間（$budgetSeconds 秒）を使い切ったら、そこでやめる。残りは次に呼ばれたときに続ける
  */
 final readonly class RecordPruner
@@ -24,6 +28,9 @@ final readonly class RecordPruner
     public function __construct(
         private array $models,
         private int $chunk,
+        private MatchLogStats $matchLogStats,
+        private ClockInterface $clock,
+        private int $matchLogDays, // 照合ログを残す日数（config/school.php の retention.match_logs_days）
     ) {}
 
     /**
@@ -33,6 +40,13 @@ final readonly class RecordPruner
     public function run(?float $budgetSeconds = null): bool
     {
         $deadline = $budgetSeconds === null ? null : microtime(true) + $budgetSeconds;
+
+        // 照合ログの集計を昨日の分まで進め、保持期間を過ぎた日の集計を消す
+        $today = CarbonImmutable::instance($this->clock->now())->startOfDay();
+        $this->matchLogStats->pruneBefore($today->subDays($this->matchLogDays));
+        if (! $this->matchLogStats->refresh(budgetSeconds: $budgetSeconds)) {
+            return false;
+        }
 
         foreach ($this->models as $class) {
             $traits = class_uses_recursive($class);

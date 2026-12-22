@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Models\StudentCard;
 use App\Services\Face\FaceDataEncrypter;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceIndexVersion;
@@ -13,8 +14,9 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * 保存済みの生体データを、今の鍵（FACE_DATA_KEY）で暗号化し直す（FaceDataEncrypter）
+ * 保存済みの生体データと入校証の IDm を、今の鍵（FACE_DATA_KEY）で暗号化し直す（FaceDataEncrypter）
  *   対象：顔写真の特徴量（face_samples.embedding）・受付で送られた特徴量（checkin_embeddings.embedding）・顔写真のファイル
+ *         入校証の IDm（student_cards の idm_encrypted と、検索用の idm_hash）
  *   前の鍵（FACE_PREVIOUS_DATA_KEYS、APP_KEY から移るときは APP_KEY）で暗号化したものだけを書き直す（今の鍵のものは飛ばす）
  *   途中で止まっても、もう一度動かせば残りを続ける（何回動かしてもよい）
  *   最後に、照合の索引の版を上げ、そっくりさんの紐づけを計算し直す（キャッシュの控えも、今の鍵で暗号化し直すため）
@@ -30,7 +32,7 @@ final class ReencryptFaceData extends Command
 {
     protected $signature = 'faces:reencrypt {--dry-run : 書き直さずに、件数だけ数える}';
 
-    protected $description = '保存済みの顔の特徴量と顔写真を、今の鍵（FACE_DATA_KEY）で暗号化し直す';
+    protected $description = '保存済みの顔の特徴量・顔写真・入校証の IDm を、今の鍵（FACE_DATA_KEY）で暗号化し直す';
 
     private const CHUNK = 200;
 
@@ -45,6 +47,10 @@ final class ReencryptFaceData extends Command
             $broken += $unreadable;
             $this->info("{$table}.embedding：{$verb} {$done} 件（読めなかったもの {$unreadable} 件）");
         }
+
+        [$done, $unreadable] = $this->reencryptCards($encrypter, $dryRun);
+        $broken += $unreadable;
+        $this->info("入校証の IDm：{$verb} {$done} 件（読めなかったもの {$unreadable} 件）");
 
         [$done, $unreadable] = $this->reencryptImages($images, $dryRun);
         $broken += $unreadable;
@@ -95,6 +101,42 @@ final class ReencryptFaceData extends Command
                 }
                 if (! $dryRun) {
                     DB::table($table)->where('id', $row->id)->update(['embedding' => $reencrypted]);
+                }
+                $done++;
+            });
+
+        return [$done, $unreadable];
+    }
+
+    /**
+     * 入校証の IDm を、今の鍵で暗号化し直し、検索用の値も今の鍵で作り直す
+     *
+     * @return array{0: int, 1: int} [書き直した（書き直す）件数, 読めなかった件数]
+     */
+    private function reencryptCards(FaceDataEncrypter $encrypter, bool $dryRun): array
+    {
+        $done = 0;
+        $unreadable = 0;
+
+        DB::table('student_cards')
+            ->select(['id', 'idm_encrypted'])
+            ->lazyById(self::CHUNK)
+            ->each(function (object $row) use ($encrypter, $dryRun, &$done, &$unreadable): void {
+                try {
+                    $reencrypted = $encrypter->reencryptString(is_string($row->idm_encrypted) ? $row->idm_encrypted : '');
+                } catch (DecryptException) {
+                    $unreadable++;
+
+                    return;
+                }
+                if ($reencrypted === null) {
+                    return; // 今の鍵で暗号化済み（検索用の値も、同じときに作っている）
+                }
+                if (! $dryRun) {
+                    DB::table('student_cards')->where('id', $row->id)->update([
+                        'idm_encrypted' => $reencrypted,
+                        'idm_hash' => StudentCard::hashOf($encrypter->decryptString($reencrypted), $encrypter),
+                    ]);
                 }
                 $done++;
             });

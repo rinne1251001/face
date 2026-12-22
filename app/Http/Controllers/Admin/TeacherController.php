@@ -27,6 +27,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 教師の一覧・追加・編集・削除と、受け持ちクラス・担当授業の設定（管理者のみ）
 // 教師そのもの（名前・ログインID・ログインできるか）は年度に関係ない
@@ -36,6 +37,10 @@ class TeacherController extends Controller
     use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
     use SortsList; // applySort()
     use UsesAcademicYear; // findYear()（年度がまだ1つもなくても、教師は登録できるようにする）
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（カレンダーの「今週」。テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // 一覧（検索・担当学年・受け持ちクラス・担当授業での絞り込み・並び替え）
     //   受け持ちクラス・担当授業は、選んでいる年度の分だけで表示・絞り込み・並び替えをする

@@ -121,9 +121,10 @@ final readonly class FaceLookalikes
      *
      * @param  bool  $allowFullRebuild  全員分の計算までしてよいか。受付の通信のあとからは false にする
      *                                  （false で全員分が必要なときは、requestFullRebuild() にまわして、ここでは計算しない）
+     * @param  int|null  $lockSeconds  作り直しのロックを残す秒数の上限（省くと、このクラスの設定。時間の上限があるジョブは、その秒数を渡す）
      * @return bool 計算し直したら true
      */
-    public function refreshIfStale(bool $allowFullRebuild = true): bool
+    public function refreshIfStale(bool $allowFullRebuild = true, ?int $lockSeconds = null): bool
     {
         // ふだんは、数秒だけ置いておいた版で比べる（授業の一覧の読み直しのたびに DB に聞かない）
         if ($this->builtVersion() === $this->version->current()) {
@@ -156,7 +157,7 @@ final readonly class FaceLookalikes
             $this->remember($current, $centroids);
 
             return true;
-        }) ?? false;
+        }, $lockSeconds) ?? false;
     }
 
     /**
@@ -357,14 +358,14 @@ final readonly class FaceLookalikes
      * @param  callable(): T  $callback
      * @return T|null ロックを取れなかったら null
      */
-    private function withLock(callable $callback): mixed
+    private function withLock(callable $callback, ?int $lockSeconds = null): mixed
     {
         $store = $this->cache->getStore();
         if (! $store instanceof LockProvider) {
             return $callback();
         }
 
-        $lock = $store->lock("face_lookalikes:{$this->modelVersion}:build", $this->lockSeconds);
+        $lock = $store->lock("face_lookalikes:{$this->modelVersion}:build", $lockSeconds ?? $this->lockSeconds);
         if (! $lock->get()) {
             return null;
         }

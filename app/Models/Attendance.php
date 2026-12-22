@@ -118,6 +118,8 @@ class Attendance extends Model
 
     // 「要確認」の理由（出席一覧・担任の表の「要確認」の印に、マウスを乗せると出る文）
     //   出席URLの記録 … 同じ端末から、ほかの生徒の出席も記録された（RemoteCheckinController::flagSharedDevice()）
+    //   手動の記録    … 食い違う打刻が、あとから届いた（RecordAttendance::flagConflict()。どんな打刻かは attendance_changes の conflict）
+    //   入校証だけの記録 … 顔を確かめていない（遅れて届いた打刻でなければ。config/school.php の checkin.card_only_needs_review）
     //   それ以外      … 回線が切れていて、あとから届いた打刻（端末の時刻で判定した境目の打刻も含む。OccurredAt::needsReviewFor()）
     public function reviewNote(): string
     {
@@ -125,7 +127,15 @@ class Attendance extends Model
             return '出席URLで、同じ端末からほかの生徒の出席も記録されています。本人が記録したか確かめてください。';
         }
 
+        if ($this->method === AttendanceMethod::Card && $this->time_source !== TimeSource::ClientDelayed) {
+            return '入校証だけで記録した打刻です（顔は確かめていません）。本人が出席しているか確かめてください。';
+        }
+
         $captured = $this->client_captured_at?->format('H:i:s') ?? '不明';
+        if ($this->method === AttendanceMethod::Manual) {
+            return "手動で付けた出欠と食い違う打刻が、あとから届きました（かざした・写した時刻 {$captured}）。出欠が合っているか確かめてください。";
+        }
+
         $received = $this->created_at?->format('H:i:s') ?? '不明';
 
         return "回線が切れていて、あとから届いた打刻です（かざした・写した時刻 {$captured} ／ 届いた時刻 {$received}）。出欠が合っているか確かめてください。";

@@ -63,6 +63,9 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                // つなぐときに待つ秒数の上限（既定は 30 秒。データベースが応答しないと、受付のワーカーが全部ふさがってしまう）
+                //   つないだあとの SQL の実行時間の上限ではない（そちらは PHP-FPM の request_terminate_timeout で切る。docs/operations.md）
+                PDO::ATTR_TIMEOUT => max(1, (int) env('DB_CONNECT_TIMEOUT', 3)),
                 // 行ロックを待つ秒数の上限（既定の 50 秒は、受付の端末が待つ 8 秒より長すぎる）
                 //   超えたら例外になり、App\Exceptions\ServerBusy が 503 + Retry-After にする（端末は少し待って送り直す）
                 Mysql::ATTR_INIT_COMMAND => 'SET SESSION innodb_lock_wait_timeout = '.max(1, (int) env('DB_LOCK_WAIT_TIMEOUT', 5)),
@@ -88,6 +91,9 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                // つなぐときに待つ秒数の上限（既定は 30 秒。データベースが応答しないと、受付のワーカーが全部ふさがってしまう）
+                //   つないだあとの SQL の実行時間の上限ではない（そちらは PHP-FPM の request_terminate_timeout で切る。docs/operations.md）
+                PDO::ATTR_TIMEOUT => max(1, (int) env('DB_CONNECT_TIMEOUT', 3)),
                 // 行ロックを待つ秒数の上限（既定の 50 秒は、受付の端末が待つ 8 秒より長すぎる）
                 //   超えたら例外になり、App\Exceptions\ServerBusy が 503 + Retry-After にする（端末は少し待って送り直す）
                 Mysql::ATTR_INIT_COMMAND => 'SET SESSION innodb_lock_wait_timeout = '.max(1, (int) env('DB_LOCK_WAIT_TIMEOUT', 5)),

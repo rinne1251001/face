@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace App\Actions\Checkin;
 
 use App\Enums\AttendanceMethod;
+use App\Enums\AttendanceStatus;
+use App\Enums\TimeSource;
 use App\Models\Attendance;
 use App\Models\AttendanceChange;
 use App\Models\Student;
 use App\Services\Checkin\CheckinOutcome;
 use App\Services\Checkin\LessonSlot;
 use App\Services\Checkin\OccurredAt;
+use Illuminate\Support\Facades\DB;
 
 // 出席か遅刻を記録する（記録済みの授業は上書きしない）
 //
@@ -22,6 +25,10 @@ use App\Services\Checkin\OccurredAt;
 //   端末の時刻で判定した境目の打刻にも、確認が必要の印を付ける（OccurredAt::needsReviewFor()）
 // どの端末で記録したか（教室のカメラ camera_id ／ 先生の受付の画面 recorded_by_teacher_id ／ 出席URL remote_link_id）も残す（監査のため）
 //
+// 先生が手動で付けた出欠と食い違う打刻が、遅れて届いたとき（端末にためておいた受付。TimeSource::ClientDelayed）は、
+//   出欠は変えずに「要確認」の印を付け、attendance_changes に食い違いとして残す（flagConflict()）
+//   例：回線が切れていて「欠席」にした生徒の、朝かざした打刻が、あとから届いた。黙って捨てると、先生は気づけない
+//
 // 先生が手動で変えた・消した記録の送り直しは、記録し直さない（attendance_changes に、その受付の request_id が残っている）
 //   1回目の送信はサーバーに届いて記録されたが、返事が端末に届かずに端末にたまり、そのあいだに先生が誤認識に気づいて
 //   記録を消した、というときに、端末の送り直しで記録が戻らないようにする（返事は revised）
@@ -30,8 +37,13 @@ use App\Services\Checkin\OccurredAt;
 //   取り消すのは「この受付が作ったまま」の行だけ。作った直後に先生が表から変えた行（ApplyManualChanges は
 //   method を manual に、teacher_id を先生にする。request_id はそのまま残る）は、先生が決めた出欠なので消さない
 //   先生の変更は、その受付の生徒の分だけを見る（request_id は端末が作る値なので、ほかの生徒の変更と混ぜない）
+//
+// 入校証だけの記録（AttendanceMethod::Card）は、いつも「要確認」にする（config/school.php の checkin.card_only_needs_review）
+//   IDm は読み取れば複製できるので、入校証がかざされたことは、本人がいたことの証明にならない。先生が見て確かめる
 final class RecordAttendance
 {
+    public function __construct(private readonly bool $reviewCardOnly = true) {}
+
     /**
      * @param  list<LessonSlot>  $slots  受付時間の中だと確かめた授業
      * @param  AttendanceMethod  $method  記録の方法（Face / CardFace / Card / Url。手動の Manual は ApplyManualChanges が使う）
@@ -81,7 +93,8 @@ final class RecordAttendance
                     'method' => $method,
                     'match_log_id' => $matchLogId,
                     'request_id' => $requestId,
-                ] + $device + $occurred->toAttendanceAttributes($slot->window),
+                ] + $device + ($this->reviewCardOnly && $method === AttendanceMethod::Card ? ['needs_review' => true] : [])
+                    + $occurred->toAttendanceAttributes($slot->window),
             );
 
             // 同じ request_id の再送は「今回記録した」と同じ返事にする
@@ -90,6 +103,9 @@ final class RecordAttendance
                 $attendance->request_id === $requestId => 'recorded',
                 default => 'existing',
             };
+            if ($kind === 'existing' && $occurred->source === TimeSource::ClientDelayed) {
+                $attendance = $this->flagConflict($attendance, $status, $occurred, $requestId);
+            }
             $rows[] = ['key' => $key, 'kind' => $kind, 'slot' => $slot, 'attendance' => $attendance];
         }
 
@@ -128,6 +144,51 @@ final class RecordAttendance
         }
 
         return new CheckinOutcome($student, $recorded, $existing, $revised);
+    }
+
+    /**
+     * 先生が手動で付けた出欠と、遅れて届いた打刻が食い違うときに、「要確認」の印と、食い違いの記録を付ける
+     *   出欠・記録の方法・先生は変えない（どちらが正しいかは、先生が決める）
+     *   同じ受付の送り直しでは、もう一度は付けない（先生が確認済みにしたあとで届いても、印を戻さない）
+     */
+    private function flagConflict(Attendance $attendance, AttendanceStatus $punched, OccurredAt $occurred, string $requestId): Attendance
+    {
+        if ($attendance->method !== AttendanceMethod::Manual || $attendance->status === $punched) {
+            return $attendance;
+        }
+
+        return DB::transaction(function () use ($attendance, $punched, $occurred, $requestId): Attendance {
+            // ロックしてから読み直す（読んでからここまでの間に、先生が変えた・消したことがある）
+            $current = Attendance::query()->whereKey($attendance->id)->lockForUpdate()->first();
+            if ($current === null || $current->method !== AttendanceMethod::Manual || $current->status === $punched) {
+                return $current ?? $attendance;
+            }
+
+            $keys = [
+                'student_id' => $current->student_id,
+                'subject_id' => $current->subject_id,
+                'date' => $current->date,
+                'period' => $current->period,
+                'action' => AttendanceChange::ACTION_CONFLICT,
+                'request_id' => $requestId,
+            ];
+            if (AttendanceChange::query()->where($keys)->exists()) {
+                return $current; // 同じ受付の送り直し
+            }
+
+            AttendanceChange::query()->create($keys + [
+                'before_status' => $current->status->value,
+                'after_status' => $punched->value,
+                'before_method' => $current->method->value,
+            ]);
+            $current->update([
+                'needs_review' => true,
+                // 「要確認」の理由に、かざした・写した時刻を出す（手動の前に顔認証の記録があったときは、その時刻のまま）
+                'client_captured_at' => $current->client_captured_at ?? $occurred->at,
+            ]);
+
+            return $current;
+        });
     }
 
     /**

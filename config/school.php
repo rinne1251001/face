@@ -28,7 +28,9 @@ return [
         //   max_client_lead_seconds … 端末の時刻が、サーバーに届いた時刻より何秒先までなら信じるか（端末の時計が少し進んでいる分）
         //   max_delayed_seconds     … max_client_lag_seconds を超えて届いた送信（回線が切れていて、端末にためておいた分）を、
         //                             何秒前の分まで受け付けるか。受け付けた記録は time_source=client_delayed・needs_review=true になる
-        //                             （同じ日の分だけ。日付をまたいだ送信は、サーバーに届いた時刻で判定する）
+        //                             （同じ日の分だけ。これより古い送信・日付をまたいだ送信は expired で断り、受付の監査ログに残す。
+        //                               届いた時刻の打刻とみなすと、朝かざした生徒が、午後の時限に出席したことになってしまうため）
+        //   かざしてから届くまでの時間は、端末の captured_at と sent_at（送った時刻）の差で数える（端末の時計がずれていても正しく出る）
         //                             同じ request_id の顔認証の再送を受け付ける期間にも使う（最初の送信から。App\Actions\Checkin\MatchFace）
         //   端末の時刻（max_client_lag_seconds 以内）で判定して、サーバーに届いた時刻で判定すると出席・遅刻が変わる境目の打刻は、
         //   needs_review=true にする（App\Services\Checkin\OccurredAt::needsReviewFor()）
@@ -38,7 +40,7 @@ return [
 
         // 端末にためておいた受付（回線が切れていた間の分）とみなす遅れ（秒）
         //   かざした・写した時刻（端末の時刻）から、これより長くたって届いた受付は、教室のカメラが一時停止中でも断らない
-        //   ただし、その時刻で出席・遅刻を判定する受付だけ（前の日・max_delayed_seconds より前の時刻は、届いた時刻で判定するので断る）
+        //   ただし、その時刻で出席・遅刻を判定する受付だけ（前の日・max_delayed_seconds より前の打刻は、一時停止に関係なく expired で断る）
         //   受付の回数制限でも、この受付を送り直しの枠で数える（rate_limits の *_queued）
         //   （かざした・写した時点では受付中だった。授業の終わりに一時停止したあとで、まとめて届くことがある）
         //   face-checkin.js の INLINE_WINDOW（受付の場で送り直している時間。20秒）より長くする
@@ -48,7 +50,7 @@ return [
         //   端末は 8 秒で待つのをやめて送り直す（face-checkin.js の REQUEST_TIMEOUT）。それより長くサーバーが計算し続けると、
         //   送り直しが積み重なって、PHP-FPM のワーカーを使い切る。超えたら 503 + Retry-After（App\Exceptions\ServerBusy）
         //   PHP のこの上限は、PHP 自身の計算の時間（顔の照合など）だけを数える。データベースの待ちは DB_LOCK_WAIT_TIMEOUT
-        //   （config/database.php）で切る。待ち時間も含めた上限は、PHP-FPM の request_terminate_timeout（サーバーの設定）で決める
+        //   （config/database.php）で切る。待ち時間も含めた上限は、PHP-FPM の request_terminate_timeout（必ず設定する。docs/operations.md）で決める
         'time_limit_seconds' => (int) env('CHECKIN_TIME_LIMIT', 10),
 
         // 受付ごとにサーバーが発行する使い捨ての値（App\Services\Checkin\ChallengeIssuer）
@@ -70,6 +72,10 @@ return [
             'retention_days' => 7, // 使い終わった・期限切れの値を残す日数（1日1回消す。retention.prune）
         ],
 
+        // 入校証だけの受付で記録した出席を、いつも「要確認」（needs_review）にするか
+        //   入校証の番号（IDm）は読み取れば複製できるので、入校証がかざされただけでは、本人がいたかはわからない
+        'card_only_needs_review' => (bool) env('CHECKIN_CARD_ONLY_NEEDS_REVIEW', true),
+
         // 遅れて届いた打刻（needs_review）を、ダッシュボードに何日前の分まで出すか
         'review_days' => 7,
 
@@ -80,7 +86,7 @@ return [
 
     // キャッシュ（App\Support\LockedCache を使う。作り直すのは1つのリクエストだけ）
     'cache' => [
-        'room_lessons_ttl_seconds' => 60,    // 教室ごとの「その日の授業」（ClassroomLessonCache）
+        'room_lessons_ttl_seconds' => 24 * 3600, // 教室ごとの「その日の授業」（ClassroomLessonCache。全校の分を1日に1回作る。時間割・生徒のクラス・受講する授業を変えたら、すぐに作り直す）
         'subject_lessons_ttl_seconds' => 60, // 授業ごとの「その日の時限とクラス」（SubjectLessonCache）
         'roster_ttl_seconds' => 60,          // 授業ごとの「その日の受講生とクラス」（LessonRoster。受講生の追加・休学の登録は、この秒数で反映）
         'build_lock_seconds' => 10,          // 作り直しのロックを持っていられる秒数
@@ -146,6 +152,7 @@ return [
     //   回数は cache.limiter の場所で数える（config/cache.php。file では同時に届いた分を数え漏らす）
     'rate_limits' => [
         'login' => (int) env('RATE_LIMIT_LOGIN', 5),                                  // ログイン：ログインID ＋ パソコン（IP）ごと（管理者・教師・カメラで共通）
+        'login_ip' => (int) env('RATE_LIMIT_LOGIN_IP', 60),                           // ログイン：パソコン（IP）ごと（ログインIDを替えながら試されないように。始業前に、学校の同じ IP から大勢がログインするので大きめ）
         'password' => (int) env('RATE_LIMIT_PASSWORD', 5),                            // パスワード変更：教師ごと
         'checkin' => (int) env('RATE_LIMIT_CHECKIN', 120),                            // 先生の受付：教師ごと
         'checkin_queued' => (int) env('RATE_LIMIT_CHECKIN_QUEUED', 120),              // 先生の受付の、端末にためておいた分の送り直し：教師ごと
@@ -157,10 +164,13 @@ return [
         'face_match' => (int) env('RATE_LIMIT_FACE_MATCH', 60),                       // 照合テスト：管理者ごと
         'card_match' => (int) env('RATE_LIMIT_CARD_MATCH', 120),                      // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
         'csp_report' => (int) env('RATE_LIMIT_CSP_REPORT', 30),                       // CSP の違反の知らせ（POST /csp-report。だれでも送れる）：接続元ごと
-        // 出席URL（/remote/{token}。だれでも送れる）。教室では生徒みんなが学校の同じ接続元から送ることがあるので、接続元ごとの枠は大きめ
+        // 出席URL（/remote/{token}。だれでも送れる）。教室では生徒みんなが学校の同じ接続元から送ることがあるので、
+        //   接続元の枠は出席URLごとに分け（ほかの授業の受付と混ざらない）、1つの授業の人数に合わせて大きめにする
         'remote_identify' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY', 10),             // 学籍番号とキーワード：学籍番号＋接続元ごと（ほかの接続元からは、本人を締め出せない）
-        'remote_identify_ip' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_IP', 200),      // 学籍番号とキーワード：接続元ごと（学籍番号を替えながら試されないように）
-        'remote_checkin' => (int) env('RATE_LIMIT_REMOTE_CHECKIN', 200),              // 顔認証：接続元ごと
+        'remote_identify_session' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_SESSION', 20), // 学籍番号とキーワード：ブラウザ（セッション）ごと
+        'remote_identify_link' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_LINK', 200),  // 学籍番号とキーワード：出席URL＋接続元ごと（学籍番号やキーワードを替えながら試されないように）
+        'remote_checkin_session' => (int) env('RATE_LIMIT_REMOTE_CHECKIN_SESSION', 20), // 顔認証：ブラウザ（セッション）ごと
+        'remote_checkin_link' => (int) env('RATE_LIMIT_REMOTE_CHECKIN_LINK', 200),    // 顔認証：出席URL＋接続元ごと
     ],
 
     // パスワードの間違い（App\Services\Auth\LoginAttempts）。どちらかを超えたら、decay_seconds 秒たつまで受け付けない

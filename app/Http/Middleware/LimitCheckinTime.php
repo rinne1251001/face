@@ -17,7 +17,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * PHP の set_time_limit() が数えるのは、PHP 自身の計算の時間だけ（データベースの待ちは数えない）
  *   データベースのロック待ちは config/database.php の DB_LOCK_WAIT_TIMEOUT で切る
- *   待ち時間も含めた全体の上限は、PHP-FPM の request_terminate_timeout（サーバーの設定）で決める
+ *   待ち時間も含めた全体の上限は、PHP-FPM の request_terminate_timeout（必ず設定する。docs/operations.md）で決める
  *
  * 返事を作ったら、もとの上限に戻す（返事のあとの処理 defer() や、同じプロセスで続くテストを、この上限で止めないように）
  */

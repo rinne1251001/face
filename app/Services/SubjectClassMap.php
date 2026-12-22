@@ -49,6 +49,35 @@ final class SubjectClassMap
     }
 
     /**
+     * クラス未定の受講生（授業の年度に在籍していて、クラスが決まっていない生徒）がいる授業
+     *   授業の年度に在籍していない受講生は、受付の対象にしない（LessonRoster）ので、数えない
+     *
+     * @param  array<array-key, int>  $subjectIds
+     * @return array<int, true> 授業ID => true（いない授業は入れない）
+     */
+    public function withUnassigned(array $subjectIds): array
+    {
+        $found = [];
+        foreach (array_chunk(array_values(array_unique($subjectIds)), 1000) as $chunk) {
+            foreach (DB::table('student_subject')
+                ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
+                ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
+                    ->on('enrollments.student_id', '=', 'student_subject.student_id')
+                    ->on('enrollments.academic_year_id', '=', 'subjects.academic_year_id'))
+                ->whereIn('student_subject.subject_id', $chunk)
+                ->whereNull('enrollments.school_class_id')
+                ->distinct()
+                ->pluck('student_subject.subject_id') as $id) {
+                if (is_numeric($id)) {
+                    $found[(int) $id] = true;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * これらのクラスの生徒が受講している授業（授業ID）。生徒のクラスは、その授業の年度の在籍で決まる
      *
      * @param  array<array-key, int>  $classIds  キーは問わない（中で重複を除いて並べ直す）

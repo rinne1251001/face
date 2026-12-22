@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @stack('styles')
-    <style>
+    <style nonce="{{ Vite::cspNonce() }}">
         @media (max-width: 767px) {
             .pc-header {
                 display: grid;

@@ -57,7 +57,7 @@ class FaceScreensFiltersTest extends TestCase
         $names = fn (array $query): array => $this->get(route('admin.faces.index', $query))->assertOk()
             ->viewData('students')->pluck('name')->all();
 
-        $this->assertSame(['登録 太郎'], $names(['q' => '太郎']));
+        $this->assertSame(['登録 太郎'], $names(['search' => $this->searchKey('faces', '太郎')]));
         $this->assertContains('未登録 花子', $names(['quality' => 'none']));
         $this->assertNotContains('登録 太郎', $names(['quality' => 'none']));
         $this->assertSame(['登録 太郎'], $names(['quality' => 'few'])); // 写真が1枚だけ
@@ -83,8 +83,8 @@ class FaceScreensFiltersTest extends TestCase
         $this->assertSame([$high], $ids([]));
         $this->assertCount(1, $ids(['similarity' => 'low']));
         $this->assertCount(2, $ids(['similarity' => 'all']));
-        $this->assertSame([$high], $ids(['q' => '太郎']));
-        $this->assertSame([], $ids(['q' => '該当なし']));
+        $this->assertSame([$high], $ids(['search' => $this->searchKey('lookalikes', '太郎')]));
+        $this->assertSame([], $ids(['search' => $this->searchKey('lookalikes', '該当なし')]));
         $this->assertSame([$high], $ids(['student_id' => $this->registered->id]));
         $this->assertSame([$high], $ids(['count' => '1']));
         $this->assertSame([], $ids(['count' => '2-4']));
@@ -111,6 +111,16 @@ class FaceScreensFiltersTest extends TestCase
         $this->assertCount(5, $photos);
         $this->assertSame([config('face.model_version')], $photos->pluck('model_version')->unique()->values()->all());
         $this->assertNotContains(null, $photos->pluck('image_path')->all());
+    }
+
+    // 検索フォームを送って、一覧の URL に付くキーを受け取る
+    private function searchKey(string $list, string $term): string
+    {
+        $location = (string) $this->post(route('admin.searches.store', $list), ['q' => $term])->assertStatus(303)->headers->get('Location');
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('search', $query);
+
+        return (string) $query['search'];
     }
 
     // 小さな JPEG の data URL（写真の中身は確かめない。JPEG として読めればよい）

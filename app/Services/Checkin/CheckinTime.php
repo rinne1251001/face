@@ -9,12 +9,15 @@ use Carbon\CarbonImmutable;
 use Psr\Clock\ClockInterface;
 
 // 打刻が起きた時刻を決める（config/school.php の checkin。値は AppServiceProvider が渡す）
-//   端末の captured_at と、サーバーに届いた時刻の差（lag）で決める
-//     -max_client_lead_seconds 〜 max_client_lag_seconds … 端末の時刻（Client）
-//     max_client_lag_seconds 〜 max_delayed_seconds で、同じ日 … 端末の時刻（ClientDelayed・先生の確認が必要）
-//                                                              回線が切れていて、端末にためておいた送信があとから届いたとき
-//     それ以外（端末の時計が先に進みすぎ・古すぎる・日付が違う）  … サーバーに届いた時刻（Server）
-//   送られてこなかったときも、届いた時刻（Server）
+//   かざしてから届くまでの時間（age）は、端末の captured_at と sent_at（送った時刻。同じ時計）の差で数える
+//     同じ時計どうしの差なので、端末の時計がずれていても正しく出る。sent_at が送られてこなければ、届いた時刻との差（lag）で数える
+//     age が max_client_lag_seconds まで … その場の送信。lag が -max_client_lead_seconds 〜 max_client_lag_seconds なら端末の時刻（Client）、
+//                                           それ以外（端末の時計がずれている）なら、サーバーに届いた時刻（Server）
+//     age が max_delayed_seconds までで、同じ日 … 端末にためておいた送信。端末の時刻（ClientDelayed・先生の確認が必要）
+//                                                 端末の時計がずれているときは、届いた時刻から age だけ戻した時刻
+//     それより古い・日付が違う … 期限切れ（OccurredAt::expired()）。記録しない
+//       届いた時刻の打刻とみなすと、朝かざした生徒が、午後に届いた時刻の時限に「いた」ことになってしまうため
+//   captured_at が送られてこなかったときは、届いた時刻（Server）
 //   端末の時刻を使わなかったときも、送られてきた値は clientCapturedAt に残す（監査のため）
 //   端末の時刻（Client）で判定して、届いた時刻なら出席・遅刻が変わる境目の打刻は、記録するときに確認が必要の印を付ける
 //   （OccurredAt::needsReviewFor()。端末の時刻は端末の申告なので、境目の操作を先生が見られるように）
@@ -52,7 +55,11 @@ final readonly class CheckinTime
         return $this->maxDelayedSeconds;
     }
 
-    public function resolve(?string $capturedAt, CarbonImmutable $receivedAt): OccurredAt
+    /**
+     * @param  string|null  $capturedAt  かざした・写した時刻（CLIENT_FORMAT。端末の時計）
+     * @param  string|null  $sentAt  送った時刻（CLIENT_FORMAT。captured_at と同じ時計。送られてこなければ null）
+     */
+    public function resolve(?string $capturedAt, CarbonImmutable $receivedAt, ?string $sentAt = null): OccurredAt
     {
         if ($capturedAt === null) {
             return new OccurredAt($receivedAt, TimeSource::Server, $receivedAt);
@@ -60,23 +67,27 @@ final readonly class CheckinTime
 
         $client = CarbonImmutable::parse($capturedAt)->setTimezone($receivedAt->getTimezone());
         $lag = $receivedAt->getTimestamp() - $client->getTimestamp(); // 正の値：端末の時刻のほうが前
+        $age = $sentAt === null ? $lag : max(0, CarbonImmutable::parse($sentAt)->getTimestamp() - $client->getTimestamp());
 
-        // 端末の時計が進みすぎている（起きていないはずの時刻）
-        if ($lag < -$this->maxLeadSeconds) {
-            return new OccurredAt($receivedAt, TimeSource::Server, $receivedAt, $client);
-        }
+        // その場の送信（送り直しを含む）
+        if ($age <= $this->maxLagSeconds) {
+            // 端末の時計がずれている（先に進みすぎ・遅れすぎ）：起きたばかりの打刻なので、届いた時刻を使う
+            if ($lag < -$this->maxLeadSeconds || $lag > $this->maxLagSeconds) {
+                return new OccurredAt($receivedAt, TimeSource::Server, $receivedAt, $client);
+            }
 
-        // ふつうの送信（送り直しを含む）。端末の時計が少し進んでいても、届いた時刻より後にはしない
-        //   届いた時刻で判定すると出席・遅刻が変わるときは、記録するときに確認が必要の印を付ける（OccurredAt::needsReviewFor()）
-        if ($lag <= $this->maxLagSeconds) {
+            // 端末の時計が少し進んでいても、届いた時刻より後にはしない
+            //   届いた時刻で判定すると出席・遅刻が変わるときは、記録するときに確認が必要の印を付ける（OccurredAt::needsReviewFor()）
             return new OccurredAt($client->lessThan($receivedAt) ? $client : $receivedAt, TimeSource::Client, $receivedAt, $client);
         }
 
-        // 回線が切れていて、あとから届いた送信（同じ日の分だけ）
-        if ($lag <= $this->maxDelayedSeconds && $client->isSameDay($receivedAt)) {
-            return new OccurredAt($client, TimeSource::ClientDelayed, $receivedAt, $client, needsReview: true);
+        // 端末にためておいて、あとから届いた送信。端末の時計が合っていれば端末の時刻、ずれていれば届いた時刻から age だけ戻した時刻
+        $at = abs($lag - $age) <= $this->maxLagSeconds ? $client : $receivedAt->subSeconds($age);
+        if ($age <= $this->maxDelayedSeconds && $at->isSameDay($receivedAt)) {
+            return new OccurredAt($at, TimeSource::ClientDelayed, $receivedAt, $client, needsReview: true);
         }
 
-        return new OccurredAt($receivedAt, TimeSource::Server, $receivedAt, $client);
+        // 古すぎる・別の日：いまの打刻として扱わない（どの時限にも記録しない）
+        return OccurredAt::expired($at, $receivedAt, $client);
     }
 }

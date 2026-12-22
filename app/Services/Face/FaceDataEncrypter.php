@@ -10,8 +10,9 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * 生体データ専用の暗号化（config/face.php の encryption）
+ * 生体データと入校証の番号（IDm）専用の暗号化（config/face.php の encryption）
  *   顔の特徴量（face_samples・checkin_embeddings）・顔写真のファイル・照合の索引と、そっくりさんの紐づけの控え（キャッシュ）に使う
+ *   入校証の IDm（student_cards）にも使う。検索は hmac()（鍵を替えている間は hmacs()）でする（App\Models\StudentCard）
  *   セッション・クッキーの APP_KEY とは別の鍵（FACE_DATA_KEY）にする。APP_KEY が漏れても、生体データは読めない
  *   FACE_DATA_KEY が空のときは、これまでどおり APP_KEY を使う（開発環境・移行する前）
  *
@@ -29,6 +30,7 @@ use RuntimeException;
  * hmac() … 鍵から作る HMAC（顔写真のフォルダ名・特徴量の指紋）
  *   これまでと同じ値になるように、設定に書いた鍵の文字列（base64:…）をそのまま HMAC の鍵にする
  *   （FACE_DATA_KEY が空なら APP_KEY の文字列。以前 FaceImageStore・ReplayGuard が APP_KEY から作っていた値と同じ）
+ * hmacs() … 今の鍵と前の鍵の、それぞれの HMAC（保存してある HMAC で探すとき。前の鍵で入れた行も、入れ直すまで見つかるように）
  */
 final class FaceDataEncrypter extends Encrypter
 {
@@ -36,12 +38,14 @@ final class FaceDataEncrypter extends Encrypter
      * @param  string  $key  今の鍵（base64 を戻したバイト列）
      * @param  list<string>  $previousKeys  前の鍵（読むときだけ使う。base64 を戻したバイト列）
      * @param  string  $hmacKey  HMAC の鍵（設定に書いた鍵の文字列のまま）
+     * @param  list<string>  $previousHmacKeys  前の鍵の、HMAC の鍵（探すときだけ使う。設定に書いた鍵の文字列のまま）
      */
     public function __construct(
         string $key,
         string $cipher,
         array $previousKeys,
         #[\SensitiveParameter] private readonly string $hmacKey,
+        #[\SensitiveParameter] private readonly array $previousHmacKeys = [],
     ) {
         parent::__construct($key, $cipher);
         $this->previousKeys($previousKeys);
@@ -77,6 +81,7 @@ final class FaceDataEncrypter extends Encrypter
             $cipher,
             array_map(self::parseKey(...), $previous),
             $current,
+            $previous,
         );
     }
 
@@ -84,6 +89,12 @@ final class FaceDataEncrypter extends Encrypter
     public function hmac(string $data): string
     {
         return hash_hmac('sha256', $data, $this->hmacKey);
+    }
+
+    /** @return non-empty-list<string> 今の鍵の HMAC と、前の鍵の HMAC（保存してある HMAC で探すときに使う） */
+    public function hmacs(string $data): array
+    {
+        return [$this->hmac($data), ...array_map(static fn (string $key): string => hash_hmac('sha256', $data, $key), $this->previousHmacKeys)];
     }
 
     /**

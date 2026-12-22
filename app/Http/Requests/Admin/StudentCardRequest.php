@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Requests\Admin;
 
 use App\Models\StudentCard;
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -40,7 +42,13 @@ class StudentCardRequest extends FormRequest
                 'required',
                 'string',
                 'regex:'.StudentCard::IDM_PATTERN, // 16桁の16進数
-                Rule::unique('student_cards', 'idm')->ignore($card instanceof StudentCard ? $card : null),
+                // 同じ IDm の入校証がないか（IDm は暗号化して保存しているので、検索用の値で比べる）
+                function (string $attribute, mixed $value, Closure $fail) use ($card): void {
+                    $same = StudentCard::query()->forIdm(is_string($value) ? $value : '')->when($card instanceof StudentCard, fn (Builder $query) => $query->whereKeyNot($card));
+                    if ($same->exists()) {
+                        $fail('この IDm の入校証は、既に登録されています。');
+                    }
+                },
             ],
         ];
     }
@@ -51,7 +59,6 @@ class StudentCardRequest extends FormRequest
         return [
             'student_id.exists' => '停止中の生徒には、入校証を登録できません。',
             'idm.regex' => 'IDm は16桁の16進数（0〜9・A〜F）で入力してください。',
-            'idm.unique' => 'この IDm の入校証は、既に登録されています。',
         ];
     }
 

@@ -11,7 +11,7 @@ use App\Services\CheckinWindow;
 final readonly class LessonSlot
 {
     /**
-     * 次の3つは ClassroomLessons::in()（教室のカメラ）のときだけ入る。教室のカメラが「この生徒はこの教室の受講者か」を確かめるのに使う
+     * 次の3つは ClassroomLessons::forDay()・in()（教室のカメラ）のときだけ入る。教室のカメラが「この生徒はこの教室の受講者か」を確かめるのに使う
      *
      * @param  list<int>  $roomIds  この時限の教室（クラスごとに違う教室をすべて）
      * @param  list<int|null>  $roomClassIds  この教室でこの時限を受けるクラスの ID（クラスの受講生がいない授業は [null]）

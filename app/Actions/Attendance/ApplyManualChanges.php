@@ -8,6 +8,7 @@ use App\Enums\AttendanceMethod;
 use App\Models\Attendance;
 use App\Models\AttendanceChange;
 use App\Models\Teacher;
+use App\Services\AttendanceMonthStats;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DetectsConcurrencyErrors;
@@ -16,6 +17,11 @@ use Throwable;
 
 /**
  * 表から変えた出欠を、まとめて保存する（担当教師の出席一覧と、担任のクラスの表で共通）
+ *
+ * 画面を開いたあとで記録が変わっていたセルは、反映しない（先生が見ていない記録を、気づかずに上書きしないため）
+ *   いまの記録が、画面に出ていた出欠（ManualChange::$expected）と違えば、そのセルだけ飛ばして、呼ぶ側に知らせる（ManualChangeResult）
+ *   例：「未記録」の表で全員を「欠席」にしているあいだに、受付で「出席」が入った
+ *   いまの記録が、変えたあとの出欠ともう同じなら、することがないので、変更なしと同じに扱う（知らせない）
  *
  * このトランザクションだけ READ COMMITTED にする（MySQL・MariaDB）
  *   REPEATABLE READ の FOR UPDATE は、行がないと一意索引の「隙間」をロックする（gap lock）。
@@ -29,11 +35,12 @@ final class ApplyManualChanges
 
     private const ATTEMPTS = 3; // デッドロックしたら、この回数まで最初からやり直す
 
+    public function __construct(private readonly AttendanceMonthStats $monthStats) {}
+
     /**
      * @param  list<ManualChange>  $changes  表の上で変更されたセル（rosterFor() で確認済み）
-     * @return int 変更した件数
      */
-    public function handle(array $changes, Teacher $teacher, CarbonImmutable $date): int
+    public function handle(array $changes, Teacher $teacher, CarbonImmutable $date): ManualChangeResult
     {
         // 担当教師と担任が同時に保存しても、同じ順番でロックを取るのでデッドロックしにくい
         usort($changes, static fn (ManualChange $a, ManualChange $b): int => $a->lockOrder() <=> $b->lockOrder());
@@ -44,7 +51,7 @@ final class ApplyManualChanges
             $this->useReadCommitted($connection);
             try {
                 // やり直しはこのループでする（DB::transaction のやり直しでは、READ COMMITTED を付け直せないため）
-                return $connection->transaction(fn (): int => $this->apply($changes, $teacher, $date), 1);
+                return $connection->transaction(fn (): ManualChangeResult => $this->apply($changes, $teacher, $date), 1);
             } catch (Throwable $e) {
                 if ($attempt >= self::ATTEMPTS || ! $this->causedByConcurrencyError($e)) {
                     throw $e;
@@ -54,17 +61,21 @@ final class ApplyManualChanges
     }
 
     /** @param list<ManualChange> $changes */
-    private function apply(array $changes, Teacher $teacher, CarbonImmutable $date): int
+    private function apply(array $changes, Teacher $teacher, CarbonImmutable $date): ManualChangeResult
     {
         $count = 0;
+        $conflicts = [];
+
+        // 前の月の出欠を変えるときは、取ってあるその月の集計を使わないようにする（分析の画面。出欠の行をロックする前に）
+        $this->monthStats->touch(array_map(static fn (ManualChange $change): int => $change->subjectId, $changes), $date);
 
         foreach ($changes as $change) {
             $keys = $change->keys($date);
             // FOR UPDATE はコミット済みの最新の行を読んでロックする（行がなければ何もロックしない）
             $current = Attendance::query()->where($keys)->lockForUpdate()->first();
 
-            // 行がなく、記録を作る：同時に打刻が入っていたら、その行を読み直して書き換える
-            if ($current === null && $change->status !== null) {
+            // 画面でも未記録で、いまも行がなく、記録を作る：同時に打刻が入っていたら、その行を読み直す（下の確認で、反映しない）
+            if ($current === null && $change->status !== null && $change->expected === null) {
                 $created = Attendance::query()->createOrFirst($keys, [
                     'status' => $change->status,
                     'method' => AttendanceMethod::Manual,
@@ -81,6 +92,11 @@ final class ApplyManualChanges
 
             if ($current?->status === $change->status) {
                 continue; // 変更なし（どちらも未記録も含む）
+            }
+            if ($current?->status !== $change->expected) {
+                $conflicts[] = ['change' => $change, 'current' => $current?->status]; // 画面を開いたあとで変わっていた
+
+                continue;
             }
 
             $this->logChange($keys, $current, $change, $teacher);
@@ -100,7 +116,7 @@ final class ApplyManualChanges
             $count++;
         }
 
-        return $count;
+        return new ManualChangeResult($count, $conflicts);
     }
 
     /** @param array{student_id: int, subject_id: int, date: string, period: int} $keys */

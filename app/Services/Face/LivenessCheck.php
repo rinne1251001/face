@@ -17,7 +17,7 @@ final readonly class LivenessCheck
     // 引数を省くと config の値を使う（テストでは値を直接渡せる）
     public function __construct(?float $minReal = null, ?float $minLive = null)
     {
-        $this->minReal = $minReal ?? config()->float('face.min_real', 0.6);
+        $this->minReal = $minReal ?? config()->float('face.min_real', 0.4);
         $this->minLive = $minLive ?? config()->float('face.min_live', 0.6);
     }
 

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\TimeSource;
 use App\Models\Concerns\ReadsClock;
+use App\Services\Checkin\OccurredAt;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +22,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $request_id 端末が送る冪等キー（同じタッチの再送で行を増やさない。管理者のタッチは null）
  * @property int|null $camera_id 教室のカメラでタッチした（先生の受付の画面・管理者のタッチなら null）
  * @property int|null $recorded_by_teacher_id 先生の受付の画面でタッチした（カメラ・管理者のタッチなら null）
+ * @property CarbonImmutable|null $captured_at かざした時刻（回線が切れていて、あとから届いたタッチでも、かざした時刻。管理者のタッチは null）
+ * @property TimeSource|null $time_source captured_at が、どの時刻か（端末の時刻・遅れて届いた端末の時刻・届いた時刻）
  * @property bool $card_only 入校証のみの受付でのタッチ（このタッチで出席を記録する。入校証＋顔認証・管理者のタッチなら false）
  */
 class CardRead extends Model
@@ -26,9 +31,9 @@ class CardRead extends Model
     use MassPrunable;
     use ReadsClock; // clockNow()（prunable() の「いま」。受付と同じ時計）
 
-    public const UPDATED_AT = null; // タッチした時刻（created_at）だけ使う
+    public const UPDATED_AT = null; // created_at は、サーバーに届いた時刻（かざした時刻は captured_at）
 
-    protected $fillable = ['student_card_id', 'student_id', 'request_id', 'camera_id', 'recorded_by_teacher_id', 'card_only'];
+    protected $fillable = ['student_card_id', 'student_id', 'request_id', 'camera_id', 'recorded_by_teacher_id', 'card_only', 'captured_at', 'time_source'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -39,6 +44,8 @@ class CardRead extends Model
             'camera_id' => 'integer',
             'recorded_by_teacher_id' => 'integer',
             'card_only' => 'boolean',
+            'captured_at' => 'immutable_datetime',
+            'time_source' => TimeSource::class,
         ];
     }
 
@@ -57,11 +64,11 @@ class CardRead extends Model
     }
 
     // タッチされた IDm を記録する（はじめてのカードなら、誰のものでもないカードとして登録する。管理者の「入校証の照合・登録」）
-    //   同じカードを2台のリーダーで同時にタッチしても、一意制約違反にしない（createOrFirst：作れなければ、先に作られた行を読む）
+    //   同じカードを2台のリーダーで同時にタッチしても、一意制約違反にしない（StudentCard::findOrRegister()）
     // $idm は、先にバリデーションで「16桁の16進数」か確かめておく
     public static function record(string $idm): self
     {
-        $card = StudentCard::query()->createOrFirst(['idm' => StudentCard::normalizeIdm($idm)]);
+        $card = StudentCard::findOrRegister($idm);
 
         return $card->reads()->create(['student_id' => $card->student_id]);
     }
@@ -87,9 +94,10 @@ class CardRead extends Model
      *   （ResolveCardTouch。違えば 409）
      *
      * @param  array{camera_id: int}|array{teacher_id: int}  $source  タッチした端末（教室のカメラ、または先生の受付の画面）
+     * @param  OccurredAt  $occurred  かざした時刻（あとから届いたタッチでも、いつかざしたかがわかるように残す）
      * @param  bool  $cardOnly  入校証のみの受付か（このタッチで出席を記録する）
      */
-    public static function recordTouch(StudentCard $card, int $studentId, string $requestId, array $source, bool $cardOnly): self
+    public static function recordTouch(StudentCard $card, int $studentId, string $requestId, array $source, OccurredAt $occurred, bool $cardOnly): self
     {
         return self::query()->createOrFirst(
             ['request_id' => $requestId],
@@ -99,6 +107,8 @@ class CardRead extends Model
                 'camera_id' => $source['camera_id'] ?? null,
                 'recorded_by_teacher_id' => $source['teacher_id'] ?? null,
                 'card_only' => $cardOnly,
+                'captured_at' => $occurred->at,
+                'time_source' => $occurred->source,
             ],
         );
     }

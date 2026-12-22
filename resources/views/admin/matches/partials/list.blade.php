@@ -20,8 +20,8 @@
                 {{-- 入校証のタッチの行か（類似度・照合者はない） --}}
                 @php $isCard = $log instanceof \App\Models\CardRead; @endphp
                 <tr>
-                    {{-- 照合日時 --}}
-                    <td>{{ $log->created_at->format('Y/m/d H:i:s') }}</td>
+                    {{-- 照合日時（かざした・写した時刻。遅れて届いた受付は、届いた時刻も。並び順は、届いた順） --}}
+                    <td>@include('admin.partials.captured-time', ['log' => $log, 'format' => 'Y/m/d H:i:s'])</td>
 
                     {{-- 最も近かった生徒（該当なし・削除済みは null） --}}
                     <td>

@@ -8,16 +8,21 @@ use App\Enums\CheckinMode;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\CardRead;
+use App\Models\CheckinEmbedding;
+use App\Models\MatchLog;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\ClassroomAttendees;
+use App\Services\Checkin\ClassroomLessonCache;
 use Carbon\CarbonImmutable;
 use Database\Factories\ClassroomFactory;
 use Database\Factories\SchoolClassFactory;
 use Database\Factories\StudentFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Tests\Support\BuildsSchool;
 use Tests\Support\FakeFaces;
 use Tests\TestCase;
@@ -99,6 +104,47 @@ class CameraCheckinTest extends TestCase
         $this->assertSame(1, Attendance::query()->where('student_id', $this->student->id)->where('camera_id', $this->camera->id)->count());
     }
 
+    // 照合ログと、使い回しの検知に使う特徴量は、両方残るか、どちらも残らないか（片方だけ残ると、その特徴量の使い回しを見つけられない）
+    public function test_match_log_is_not_kept_without_the_embedding_for_replay_detection(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::Face);
+        $payload = $this->facePayload();
+        CheckinEmbedding::creating(static fn () => throw new RuntimeException('保存できない'));
+
+        $this->postJson(route('camera.checkin.store'), $payload)->assertServerError();
+        $this->assertSame(0, MatchLog::query()->count());
+
+        // 送り直し（同じ request_id）で、どちらも残る
+        CheckinEmbedding::flushEventListeners();
+        $this->postJson(route('camera.checkin.store'), $payload)->assertOk()->assertJsonPath('result', 'recorded');
+        $log = MatchLog::query()->sole();
+        $this->assertSame($log->id, CheckinEmbedding::query()->sole()->match_log_id);
+        $this->assertNotNull($log->captured_at);
+    }
+
+    // 教室ごとの授業は、全校の分を1回で作る。生徒のクラスや受講を変えたら、すぐに作り直す（1日のあいだ取っておくため）
+    public function test_room_lessons_are_built_once_for_all_rooms_and_follow_roster_changes(): void
+    {
+        $cache = app(ClassroomLessonCache::class);
+        $today = CarbonImmutable::parse(self::TODAY);
+        $built = 0;
+        DB::listen(function ($query) use (&$built): void {
+            $built += (int) preg_match('/from .subject_schedules./', $query->sql);
+        });
+
+        $this->assertCount(1, $cache->forClassroom($this->camera->classroom_id, $today));
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertSame([], $cache->forClassroom(ClassroomFactory::new()->createQuietly()->id, $today));
+        }
+        $this->assertSame(1, $built);
+
+        // クラスができて、受講生がそのクラスになった：クラスのホームルームの教室でも受ける
+        $class = SchoolClassFactory::new()->create(['academic_year_id' => $this->year->id, 'classroom_id' => $this->camera->classroom_id]);
+        $before = $cache->forClassroom($this->camera->classroom_id, $today)[0]['room_class_ids'];
+        $this->student->enrollments()->sole()->update(['school_class_id' => $class->id]);
+        $this->assertSame([[null], [$class->id]], [$before, $cache->forClassroom($this->camera->classroom_id, $today)[0]['room_class_ids']]);
+    }
+
     // 入校証＋顔認証：顔認証（store）で一緒に届く IDm も、card と同じ ResolveCardTouch::handle() で確かめる
     //   タッチの記録は card のときの1行だけ（store では増やさない）
     public function test_card_then_face_records_attendance_with_one_touch(): void
@@ -144,9 +190,11 @@ class CameraCheckinTest extends TestCase
     }
 
     // 一時停止中でも、端末にためておいた受付（その時刻で判定する、30秒より遅れて届いたもの）は断らない
-    //   前の日・6時間より前・先の時刻は、届いた時刻で判定するので、ためておいた受付とはみなさず、一時停止中なら断る
+    //   先の時刻は、届いた時刻で判定するので、ためておいた受付とはみなさず、一時停止中なら断る
+    //   前の日・6時間より前の時刻は、一時停止に関係なく「期限切れ」で断る
     public function test_paused_camera_lets_through_only_queued_sends_judged_by_device_time(): void
     {
+        $this->travelTo(CarbonImmutable::parse(self::TODAY.' 08:45:00', config('app.timezone'))); // 10分前も、受付時間（8:30〜）の中
         $this->camera->updateCheckinState(CheckinMode::CardFace, paused: true);
         $touch = fn (int $secondsAgo) => $this->postJson(route('camera.checkin.card'), [
             'idm' => 'FFFFFFFFFFFFFFFF',
@@ -157,8 +205,8 @@ class CameraCheckinTest extends TestCase
         $touch(0)->assertJsonPath('result', 'paused');                // 受付の場の送信
         $touch(60)->assertJsonPath('result', 'unknown_card');         // ためておいた受付（端末の時刻で判定）
         $touch(10 * 60)->assertJsonPath('result', 'unknown_card');    // ためておいた受付（要確認になる遅れ）
-        $touch(24 * 3600)->assertJsonPath('result', 'paused');        // 前の日の時刻
-        $touch(7 * 3600)->assertJsonPath('result', 'paused');         // max_delayed_seconds（6時間）より前
+        $touch(24 * 3600)->assertJsonPath('result', 'expired');       // 前の日の時刻
+        $touch(7 * 3600)->assertJsonPath('result', 'expired');        // max_delayed_seconds（6時間）より前
         $touch(-60)->assertJsonPath('result', 'paused');              // 先の時刻
     }
 

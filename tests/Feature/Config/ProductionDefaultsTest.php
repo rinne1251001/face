@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Config;
 
+use PDO;
 use Tests\TestCase;
 
 /**
@@ -15,7 +16,8 @@ class ProductionDefaultsTest extends TestCase
         'RATE_LIMIT_LOGIN', 'RATE_LIMIT_PASSWORD', 'RATE_LIMIT_CHECKIN', 'RATE_LIMIT_CHECKIN_QUEUED', 'RATE_LIMIT_CHECKIN_TOTAL',
         'RATE_LIMIT_CAMERA_CHECKIN', 'RATE_LIMIT_CAMERA_CHECKIN_QUEUED', 'RATE_LIMIT_CAMERA_CHECKIN_TOTAL',
         'RATE_LIMIT_CAMERA_LESSONS', 'RATE_LIMIT_FACE_MATCH', 'RATE_LIMIT_CARD_MATCH', 'RATE_LIMIT_CSP_REPORT',
-        'RATE_LIMIT_REMOTE_IDENTIFY', 'RATE_LIMIT_REMOTE_IDENTIFY_IP', 'RATE_LIMIT_REMOTE_CHECKIN',
+        'RATE_LIMIT_LOGIN_IP', 'RATE_LIMIT_REMOTE_IDENTIFY', 'RATE_LIMIT_REMOTE_IDENTIFY_SESSION', 'RATE_LIMIT_REMOTE_IDENTIFY_LINK',
+        'RATE_LIMIT_REMOTE_CHECKIN_SESSION', 'RATE_LIMIT_REMOTE_CHECKIN_LINK',
     ];
 
     public function test_rate_limits_default_to_production_values(): void
@@ -27,6 +29,7 @@ class ProductionDefaultsTest extends TestCase
 
         $this->assertSame([
             'login' => 5,
+            'login_ip' => 60,
             'password' => 5,
             'checkin' => 120,
             'checkin_queued' => 120,
@@ -39,9 +42,22 @@ class ProductionDefaultsTest extends TestCase
             'card_match' => 120,
             'csp_report' => 30,
             'remote_identify' => 10,
-            'remote_identify_ip' => 200,
-            'remote_checkin' => 200,
+            'remote_identify_session' => 20,
+            'remote_identify_link' => 200,
+            'remote_checkin_session' => 20,
+            'remote_checkin_link' => 200,
         ], config('school.rate_limits'));
+    }
+
+    // データベースにつなぐときの待ち時間は、受付の端末が待つ時間（8秒）より短い（PHP の既定は 30 秒）
+    public function test_database_connect_timeout_is_short(): void
+    {
+        foreach (['mysql', 'mariadb'] as $connection) {
+            $timeout = config("database.connections.{$connection}.options")[PDO::ATTR_TIMEOUT] ?? null;
+            $this->assertIsInt($timeout);
+            $this->assertGreaterThan(0, $timeout);
+            $this->assertLessThan(8, $timeout);
+        }
     }
 
     // 例外のメッセージに SQL の値（氏名・IDm など）を入れない（ログに個人情報を残さない）

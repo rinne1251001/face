@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\UsesAcademicYear;
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Schedules\CalendarDayRequest;
 use App\Http\Requests\Admin\Schedules\ClassLessonsRequest;
@@ -30,6 +31,7 @@ use Illuminate\Support\Str;
 use Illuminate\Support\ValidatedInput;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 時間割の確認と、休校・振替・変則授業の登録（管理者のみ）
 // 祝日は自動で休みになるので、登録するのは学校独自の休み・振替・変則授業だけ
@@ -38,8 +40,12 @@ use Illuminate\View\View;
 class ScheduleController extends Controller
 {
     use UsesAcademicYear; // ensureDateEditable()（読み取り専用の年度の日付は変更させない）
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
 
-    public function __construct(private readonly SubjectClassMap $classMap) {}
+    public function __construct(
+        private readonly SubjectClassMap $classMap,
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // 1週間の時間割（?date=2026-11-09 でその日を含む週。省略すると今週）と、月のカレンダー
     // 月のカレンダーは ?month=2026-12 でその月。省略すると ?date= の日付（なければ今日）の月
@@ -50,10 +56,11 @@ class ScheduleController extends Controller
             return redirect()->route('admin.years.index')->with('status', '先に「年度更新」から年度を登録してください。');
         }
 
-        $monday = Carbon::parse($request->query('date', today()->toDateString()))->startOfWeek(Carbon::MONDAY);
+        $today = $this->now()->startOfDay(); // このリクエストの「今日」は1回だけ取る
+        $monday = Carbon::parse($request->query('date', $today->toDateString()))->startOfWeek(Carbon::MONDAY);
         // ?month= の形は ScheduleIndexRequest で確かめてある（読めなければ、?date= の月）
         $month = ($request->filled('month') ? Carbon::createFromFormat('!Y-m', $request->string('month')->toString()) : null)
-            ?? Carbon::parse($request->query('date', today()->toDateString()))->startOfMonth();
+            ?? Carbon::parse($request->query('date', $today->toDateString()))->startOfMonth();
 
         // 表示する週にかかる年度の授業だけを読む（3月末〜4月初めの週は2つの年度。先生のホームのカレンダーと同じ）
         //   academicYear … 授業の期間（前期・後期など）を調べるため
@@ -73,7 +80,7 @@ class ScheduleController extends Controller
         ['days' => $days, 'grid' => $grid, 'lastPeriod' => $lastPeriod] = $timetable->build($monday, $subjects);
 
         // 今日以降にかかる授業変更（移動・入れ替えの2行は1つにまとめる）
-        $groupIds = ClassLessonChange::whereDate('date', '>=', today())->distinct()->pluck('group_id');
+        $groupIds = ClassLessonChange::whereDate('date', '>=', $today)->distinct()->pluck('group_id');
         $lessonChanges = ClassLessonChange::with(['schoolClass', 'fromSubject', 'toSubject'])
             ->whereIn('group_id', $groupIds)
             ->orderBy('id')
@@ -92,18 +99,18 @@ class ScheduleController extends Controller
             'monday' => $monday,
             // 月のカレンダー（今年の月は「11月」、ほかの年は「2027年1月」）
             'month' => $month,
-            'monthLabel' => $month->year === today()->year ? $month->format('n月') : $month->format('Y年n月'),
-            'monthCalendar' => $this->monthCalendar($month, $calendar),
-            'isThisWeek' => $monday->isSameDay(today()->startOfWeek(Carbon::MONDAY)),
+            'monthLabel' => $month->year === $today->year ? $month->format('n月') : $month->format('Y年n月'),
+            'monthCalendar' => $this->monthCalendar($month, $today, $calendar),
+            'isThisWeek' => $monday->isSameDay($today->startOfWeek(Carbon::MONDAY)),
             'days' => $days,
             'grid' => $grid,
             'lastPeriod' => $lastPeriod,
             'maxPeriod' => Subject::maxPeriod(),
             // 今日以降に登録してある休校・振替と変則授業
-            'calendarDays' => CalendarDay::whereDate('date', '>=', today())->orderBy('date')->get(),
+            'calendarDays' => CalendarDay::whereDate('date', '>=', $today)->orderBy('date')->get(),
             'lessonChanges' => $lessonChanges,
             'specialClasses' => SpecialClass::with('subject')
-                ->whereDate('date', '>=', today())
+                ->whereDate('date', '>=', $today)
                 ->orderBy('date')
                 ->orderBy('period_start')
                 ->get(),
@@ -112,7 +119,7 @@ class ScheduleController extends Controller
 
     // 月のカレンダー：その月を含む週（月曜〜日曜）を、1週ずつ並べる。前後の月の日も、その週の分だけ入れる
     /** @return array<int, array<int, array{date: Carbon, adjacent: bool, today: bool, state: string|null, note: string|null, title: string|null}>> */
-    private function monthCalendar(Carbon $month, SchoolCalendar $calendar): array
+    private function monthCalendar(Carbon $month, CarbonInterface $today, SchoolCalendar $calendar): array
     {
         $first = $month->copy()->startOfMonth()->startOfWeek(Carbon::MONDAY);
         $last = $month->copy()->endOfMonth()->endOfWeek(Carbon::SUNDAY)->startOfDay();
@@ -120,7 +127,7 @@ class ScheduleController extends Controller
 
         $days = [];
         for ($date = $first->copy(); $date->lte($last); $date->addDay()) {
-            $days[] = $this->calendarCell($date->copy(), $month, $calendar);
+            $days[] = $this->calendarCell($date->copy(), $month, $today, $calendar);
         }
 
         return array_chunk($days, 7);
@@ -131,7 +138,7 @@ class ScheduleController extends Controller
     //   note  … セルに出す短い説明（例：文化の日・休校・振替・変則授業）
     //   title … マウスを乗せたときに出す、詳しい説明（例：11/3（火）の時間割（文化の日の振替））
     /** @return array{date: Carbon, adjacent: bool, today: bool, state: string|null, note: string|null, title: string|null} */
-    private function calendarCell(Carbon $date, Carbon $month, SchoolCalendar $calendar): array
+    private function calendarCell(Carbon $date, Carbon $month, CarbonInterface $today, SchoolCalendar $calendar): array
     {
         $override = $calendar->dayOverride($date);    // 登録した休校・振替
         $holiday = $calendar->holidayName($date);      // 祝日の名前
@@ -160,7 +167,7 @@ class ScheduleController extends Controller
         return [
             'date' => $date,
             'adjacent' => ! $date->isSameMonth($month), // 前後の月の日（薄く表示する）
-            'today' => $date->isToday(),
+            'today' => $date->isSameDay($today),
             'state' => $state,
             'note' => $note,
             'title' => $details === [] ? null : implode(' ／ ', $details),
@@ -171,7 +178,7 @@ class ScheduleController extends Controller
     public function create(Request $request, SchoolCalendar $calendar): View
     {
         // 選べるのは、今年度とこれからの年度のクラス・授業（終わった年度のものは出さない）
-        $yearIds = AcademicYear::query()->whereDate('end_date', '>=', today())->pluck('id');
+        $yearIds = AcademicYear::query()->whereDate('end_date', '>=', $this->now())->pluck('id');
 
         return view('admin.schedules.form', [
             'classes' => SchoolClass::with('academicYear')->whereIn('academic_year_id', $yearIds)->orderBy('name')->get(),

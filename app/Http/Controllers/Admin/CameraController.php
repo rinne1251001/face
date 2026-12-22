@@ -19,11 +19,16 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 class CameraController extends Controller
 {
     use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
     use SortsList; // applySort()
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（カレンダーの「今週」。テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // ログインできるかでの絞り込みの選択肢（URL の ?login= の値 => 表示）
     private const LOGIN_FILTERS = [

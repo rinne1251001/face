@@ -6,7 +6,6 @@ namespace App\Services;
 
 use App\Models\AcademicYear;
 use App\Models\SchoolClass;
-use App\Models\Student;
 use App\Models\Subject;
 use App\Services\Checkin\LessonSlot;
 use Carbon\CarbonInterface;
@@ -26,7 +25,22 @@ use Illuminate\Support\Collection;
 //   クラス未定の受講生がどの教室で受けるか（unassignedHere）も、ここで決めておく
 class ClassroomLessons
 {
-    // ある日に、ある教室で行う授業（時限の順）
+    public function __construct(private readonly SubjectClassMap $classMap) {}
+
+    /**
+     * ある日に、ある教室で行う授業（時限の順。中身は forDay() と同じ）
+     *
+     * @return list<LessonSlot>
+     */
+    public function in(int $classroomId, CarbonInterface $date): array
+    {
+        return $this->forDay($date)[$classroomId] ?? [];
+    }
+
+    // ある日に、それぞれの教室で行う授業（時限の順）。全校の教室の分を1回で求める
+    //   以前は教室ごとに計算していて、教室の数だけ、年度の全授業の受講生を読み直していた
+    //   受講生のクラスは SubjectClassMap（SQL 1本）で求める（受講生と在籍のモデルは読み込まない）
+    //   LessonSlot に入るもの
     //   roomIds … その時限の教室（クラスごとに違う教室をすべて）
     //   roomClassIds … そのうち、この教室で受けるクラス（クラスの受講生がいない授業は [null]）
     //   unassignedHere … クラスのある授業で、クラス未定の受講生（授業の年度に在籍していて、クラスが決まっていない生徒）がこの教室で受けるか
@@ -35,22 +49,22 @@ class ClassroomLessons
     //                    クラスの授業変更で、この時限にこの授業を受けないクラスがあっても、クラス未定の生徒は止めない
     //                    クラス未定の受講生がいる授業だけ調べる（いなければ false）
     //   roomClassIds が空で unassignedHere だけの授業も入れる（クラス未定の受講生が、この教室で受けるため。画面の「いまの授業」にも出す）
-    /** @return list<LessonSlot> */
-    public function in(int $classroomId, CarbonInterface $date): array
+    /** @return array<int, list<LessonSlot>> 教室ID => 授業（授業がない教室は入れない） */
+    public function forDay(CarbonInterface $date): array
     {
         $year = AcademicYear::containing($date);
         if ($year === null) {
             return [];
         }
 
-        // その日に授業がある授業だけにしぼってから、受講生を読み込む（受講生はクラスを調べるのに使う）
-        $subjects = Subject::where('academic_year_id', $year->id)
+        // その日に授業がある授業だけにしぼってから、受講生のクラスを調べる
+        $subjects = $this->classMap->apply(Subject::where('academic_year_id', $year->id)
             ->with(['schedules.rooms', 'academicYear'])
             ->orderBy('name')
             ->get()
             ->filter(fn (Subject $subject) => $subject->plannedPeriodsOn($date) !== []
-                || $subject->lessonChangesOn($date)->contains('to_subject_id', $subject->id))
-            ->load('students.enrollments');
+                || $subject->lessonChangesOn($date)->contains('to_subject_id', $subject->id)));
+        $unassigned = $this->classMap->withUnassigned($subjects->map(static fn (Subject $subject): int => $subject->id)->all());
 
         $homerooms = $this->homerooms($year);
         $lessons = [];
@@ -58,40 +72,39 @@ class ClassroomLessons
             foreach ($subject->periodsOn($date) as $period) {
                 // この時限に受けるクラスの教室を、ぜんぶ集める（クラスの受講生がいない授業は「クラスなし」で探す）
                 $roomIds = [];
-                $roomClassIds = []; // この教室で受けるクラス
+                $classesIn = []; // 教室ID => その教室で受けるクラス
                 $classIds = $subject->classIdsOn($date, $period);
                 foreach ($classIds ?: [null] as $classId) {
-                    $rooms = $this->roomIds($subject, $date, $period, $classId, $homerooms);
-                    $roomIds = array_merge($roomIds, $rooms);
-                    if (in_array($classroomId, $rooms, true)) {
-                        $roomClassIds[] = $classId;
+                    foreach ($this->roomIds($subject, $date, $period, $classId, $homerooms) as $roomId) {
+                        $roomIds[] = $roomId;
+                        $classesIn[$roomId][] = $classId;
                     }
                 }
 
                 // クラスのある授業の、クラス未定の受講生の教室（クラスの受講生がいない授業は、上の [null] で調べ済み）
-                $unassignedHere = false;
-                if ($classIds !== [] && $this->hasUnassigned($subject)) {
-                    $rooms = $this->roomIds($subject, $date, $period, null, $homerooms);
-                    $roomIds = array_merge($roomIds, $rooms);
-                    $unassignedHere = in_array($classroomId, $rooms, true);
-                }
+                $unassignedRooms = $classIds !== [] && isset($unassigned[$subject->id])
+                    ? $this->roomIds($subject, $date, $period, null, $homerooms)
+                    : [];
 
-                if ($roomClassIds !== [] || $unassignedHere) {
-                    $lessons[] = new LessonSlot(
+                $roomIds = array_values(array_unique([...$roomIds, ...$unassignedRooms]));
+                foreach ($roomIds as $roomId) {
+                    $lessons[$roomId][] = new LessonSlot(
                         $subject,
                         $period,
                         CheckinWindow::for($date, $period),
-                        array_values(array_unique($roomIds)),
-                        $roomClassIds,
-                        $unassignedHere,
+                        $roomIds,
+                        $classesIn[$roomId] ?? [],
+                        in_array($roomId, $unassignedRooms, true),
                     );
                 }
             }
         }
 
-        usort($lessons, static fn (LessonSlot $a, LessonSlot $b): int => $a->period <=> $b->period);
+        return array_map(static function (array $slots): array {
+            usort($slots, static fn (LessonSlot $a, LessonSlot $b): int => $a->period <=> $b->period);
 
-        return $lessons;
+            return $slots;
+        }, $lessons);
     }
 
     // ある授業の、ある日・ある時限の、あるクラスの教室（いちばん上の 1〜4 の順で探す）
@@ -129,18 +142,6 @@ class ClassroomLessons
         $homeroom = $classId === null ? null : $homerooms->get($classId);
 
         return $homeroom === null ? [] : [(int) $homeroom];
-    }
-
-    // クラス未定の受講生（授業の年度に在籍していて、クラスが決まっていない生徒）がいるか（受講生と在籍は読み込み済み）
-    //   授業の年度に在籍していない生徒は、受付の対象にしない（LessonRoster）ので、ここでも数えない
-    //   （以前は「在籍がない生徒」をクラス未定としていたため、在籍していてクラスだけ未定の生徒が、カメラの受付で受講者にならなかった）
-    private function hasUnassigned(Subject $subject): bool
-    {
-        return $subject->students->contains(function (Student $student) use ($subject): bool {
-            $enrollment = $student->enrollments->firstWhere('academic_year_id', $subject->academic_year_id);
-
-            return $enrollment !== null && $enrollment->school_class_id === null;
-        });
     }
 
     // その年度のクラスの、ホームルームの教室（クラスID => 教室ID。未設定なら null）。roomIds() に渡す

@@ -9,14 +9,16 @@ use App\Actions\Checkin\MatchFace;
 use App\Actions\Checkin\RecordAttendance;
 use App\Actions\Checkin\ResolveCardTouch;
 use App\Enums\AttendanceMethod;
+use App\Http\Controllers\Concerns\AnswersCheckin;
 use App\Http\Controllers\Concerns\CurrentTeacher;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Checkin\ChallengeBatchRequest;
 use App\Http\Requests\Teacher\TeacherCardRequest;
 use App\Http\Requests\Teacher\TeacherCheckinRequest;
-use App\Http\Resources\CheckinResource;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\Checkin\ChallengeIssuer;
+use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
@@ -41,7 +43,9 @@ use Throwable;
 // 入校証を使わない受付（顔認証だけ）のときは、store だけが呼ばれる
 // 顔認証をしない受付（入校証だけ）のときは、card だけが呼ばれ、card でそのまま記録する（card_only）
 // 出席・遅刻の判定に使う時刻は、1回の受付で1つだけ（CheckinTime が決める $occurred->at）。カメラの受付と同じ
-//   closed を返すのは、端末の時刻でもサーバーに届いた時刻でも受付時間の外のときだけ（OccurredAt::within()）
+//   届くのが遅すぎた打刻（max_delayed_seconds を超えた・別の日）は expired で断る。届いた時刻の時限には記録しない（CheckinTime）
+//   closed を返すのは、その打刻の時刻が受付時間の外のとき（その場の送信なら、届いた時刻でも外のとき。OccurredAt::within()）
+// 記録しないで断った受付は、受付の監査ログに残す（answer()。AnswersCheckin・CheckinAudit::refused()）
 // 入力のチェックは TeacherCardRequest（card）と TeacherCheckinRequest（store）
 //   その日のその時限にこの授業があるかは、入力のチェックではなく、ここで $occurred->at（判定に使う時刻）の日で確かめる（gate()）
 //   入力のチェックで断ると 422 になり、端末にためておいた受付は送り直されずに捨てられて、先生にも伝わらないため
@@ -57,6 +61,7 @@ use Throwable;
 // request_id は必須（ReadsCheckinMeta）。記録した出席・タッチの記録には、受付をした先生（recorded_by_teacher_id）も残す（監査のため）
 class CheckinController extends Controller
 {
+    use AnswersCheckin; // answer()（返事を JSON にする。断った受付は監査ログに残す）
     use CurrentTeacher; // currentTeacher()（ログイン中の教師。ルートの auth:teacher で確かめ済み）
 
     public function __construct(
@@ -65,6 +70,7 @@ class CheckinController extends Controller
         private readonly FaceLookalikes $lookalikes, // 顔が似ている生徒どうしの紐づけ（照合の候補に足す）
         private readonly LessonRoster $roster,       // この時限にこの授業を受ける生徒（受付の画面の人数）
         private readonly LessonGate $lessonGate,     // 授業があるか・受けるか（出席URLの受付と共通）
+        private readonly CheckinAudit $audit,        // 受付の監査ログ（断った受付・発行できなかった使い捨ての値）
     ) {}
 
     // 受付の画面（カメラと、入校証リーダー）
@@ -98,21 +104,21 @@ class CheckinController extends Controller
     }
 
     // 顔認証で使う使い捨ての値と、求める動作をまとめて発行する（端末は回線が切れても使えるよう、先にもらっておく）
+    //   返事が届かずに送り直されたら（同じ batch_id）、前と同じ値を返す
+    //   上限に届いて発行できなければ、理由を返事（reason・message）と受付の監査ログに出す
     // 画面を開いたときに呼ばれるので、返事を返したあとで照合の準備もする（prepareFaces()。画面は待たない）
-    public function challenges(Request $request, Subject $subject, ChallengeIssuer $issuer, FaceIndex $faceIndex): JsonResponse
+    public function challenges(ChallengeBatchRequest $request, Subject $subject, ChallengeIssuer $issuer, FaceIndex $faceIndex): JsonResponse
     {
-        $teacher = $this->currentTeacher($request); // ルートの auth:teacher と ->can() で確かめ済み
+        $source = ['teacher_id' => $this->currentTeacher($request)->id]; // ルートの auth:teacher と ->can() で確かめ済み
         defer(fn () => $this->prepareFaces($subject, $faceIndex));
 
-        return response()->json([
-            'enabled' => $issuer->enabled(),
-            // まだ使われていない値は、このログインの分だけを数える（ログアウトとログインを繰り返しても、もらえなくならないように）
-            'challenges' => $issuer->issue(
-                ['teacher_id' => $teacher->id],
-                $issuer->loginKey($request->session(), 'teacher'),
-                $this->checkinTime->now(),
-            ),
-        ]);
+        // まだ使われていない値は、このログインの分だけを数える（ログアウトとログインを繰り返しても、もらえなくならないように）
+        $batch = $issuer->issue($source, $issuer->loginKey($request->session(), 'teacher'), $this->checkinTime->now(), batchId: $request->batchId());
+        if ($batch->limitReached) {
+            $this->audit->challengeLimitReached($source, $batch->unused, $request->ip());
+        }
+
+        return response()->json(['enabled' => $issuer->enabled()] + $batch->toResponse());
     }
 
     // 入校証がかざされたとき：持ち主を調べて、顔認証に進めるかを返す（出席はまだ記録しない）
@@ -123,27 +129,30 @@ class CheckinController extends Controller
 
         $teacher = $this->currentTeacher($request); // ルートの auth:teacher と ->can() で確かめ済み
         $source = ['teacher_id' => $teacher->id]; // 記録した端末（出席・タッチの記録に残す）
+        // 打刻が起きた時刻（届くのが遅すぎたものは、期限切れの印が付く）
+        $captured = $this->checkinTime->resolve($request->capturedAt(), $receivedAt, $request->sentAt());
+        $answer = fn (CheckinReply $reply, ?Student $student = null): JsonResponse => $this->answer($reply, $request->requestId(), $source, $captured, $student, $request->ip());
 
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
 
         // 0. 受付時間か・その日のその時限にこの授業があるか（どちらかでなければ、顔認証に進ませない。入校証のみのときも記録しない）
-        [$stopped, $occurred] = $this->gate($subject, $slot, $request->capturedAt(), $receivedAt);
+        [$stopped, $occurred] = $this->gate($subject, $slot, $captured);
         if ($stopped !== null) {
-            return $stopped;
+            return $answer($stopped);
         }
 
         // 1. 登録されている入校証か → タッチの記録を残す（どの先生の受付でかざされたか・入校証のみの受付か）
         //    → 使える入校証・生徒か（カメラの受付と同じ）
         //    同じ request_id が、別の入校証・別の端末・別の受付の方法のタッチで使われていたら 409
-        $student = $resolveCard->handle($request->idm(), $request->requestId(), $source, cardOnly: $request->cardOnly());
+        $student = $resolveCard->handle($request->idm(), $request->requestId(), $source, $occurred, cardOnly: $request->cardOnly());
         if ($student instanceof CheckinReply) {
-            return CheckinResource::reply($student);
+            return $answer($student);
         }
 
         // 2. この授業（この時限）の受講者か（受講者でなければ、顔認証には進まない）
         $notEnrolled = $this->notEnrolled($subject, $student, $slot->period, $occurred);
         if ($notEnrolled !== null) {
-            return CheckinResource::reply($notEnrolled);
+            return $answer($notEnrolled, $student);
         }
 
         // 3. 入校証のみの受付なら、顔認証をしないで、ここで記録する（記録の方法は card）
@@ -151,19 +160,19 @@ class CheckinController extends Controller
         if ($request->cardOnly()) {
             $outcome = $record->handle($student, [$slot], AttendanceMethod::Card, $occurred, $request->requestId(), $source);
 
-            return CheckinResource::reply(CheckinResponse::from($outcome)->with([
+            return $answer(CheckinResponse::from($outcome)->with([
                 'recorded_count' => $this->recordedCount($subject, $slot->period, $occurred->at),
-            ]));
+            ]), $student);
         }
 
         // 4. 今日のこの時限にすでに記録があれば、顔認証はしない
         $already = $resolveCard->alreadyRecorded($student, [$slot], $occurred->at);
         if ($already !== null) {
-            return CheckinResource::reply($already);
+            return $answer($already, $student);
         }
 
         // 5. 顔認証へ進む
-        return CheckinResource::reply($resolveCard->ready($student));
+        return $answer($resolveCard->ready($student), $student);
     }
 
     // 顔の特徴量を受け取り、照合して出席を記録する（カメラの受付と同じ部品を使う）
@@ -174,13 +183,16 @@ class CheckinController extends Controller
 
         $teacher = $this->currentTeacher($request); // ルートの auth:teacher と ->can() で確かめ済み
         $source = ['teacher_id' => $teacher->id]; // だれの受付か（照合ログ・出席の記録に残す）
+        // 打刻が起きた時刻（届くのが遅すぎたものは、期限切れの印が付く）
+        $captured = $this->checkinTime->resolve($request->capturedAt(), $receivedAt, $request->sentAt());
+        $answer = fn (CheckinReply $reply, ?Student $student = null): JsonResponse => $this->answer($reply, $request->requestId(), $source, $captured, $student, $request->ip());
 
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
 
         // 0. 受付時間か・その日のその時限にこの授業があるか（判定する時刻は $occurred->at の1つだけ。照合する前に止める）
-        [$stopped, $occurred] = $this->gate($subject, $slot, $request->capturedAt(), $receivedAt);
+        [$stopped, $occurred] = $this->gate($subject, $slot, $captured);
         if ($stopped !== null) {
-            return $stopped;
+            return $answer($stopped);
         }
 
         // 1. 入校証の持ち主（入校証を使わない受付のときは null）
@@ -191,7 +203,7 @@ class CheckinController extends Controller
         if ($idm !== null) {
             $owner = $resolveCard->handle($idm);
             if ($owner instanceof CheckinReply) {
-                return CheckinResource::reply($owner);
+                return $answer($owner);
             }
             $cardStudent = $owner;
         }
@@ -200,7 +212,7 @@ class CheckinController extends Controller
         if ($cardStudent !== null) {
             $notEnrolled = $this->notEnrolled($subject, $cardStudent, $slot->period, $occurred);
             if ($notEnrolled !== null) {
-                return CheckinResource::reply($notEnrolled);
+                return $answer($notEnrolled, $cardStudent);
             }
         }
 
@@ -217,7 +229,7 @@ class CheckinController extends Controller
             $occurred,
         );
         if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
-            return CheckinResource::reply(CheckinResponse::rejected($match, $cardStudent));
+            return $answer(CheckinResponse::rejected($match, $cardStudent), $cardStudent);
         }
         $student = $match->student;
 
@@ -225,7 +237,7 @@ class CheckinController extends Controller
         if ($cardStudent === null) {
             $notEnrolled = $this->notEnrolled($subject, $student, $slot->period, $occurred);
             if ($notEnrolled !== null) {
-                return CheckinResource::reply($notEnrolled);
+                return $answer($notEnrolled, $student);
             }
         }
 
@@ -240,9 +252,9 @@ class CheckinController extends Controller
             $match->log?->id,
         );
 
-        return CheckinResource::reply(CheckinResponse::from($outcome)->with([
+        return $answer(CheckinResponse::from($outcome)->with([
             'recorded_count' => $this->recordedCount($subject, $slot->period, $occurred->at),
-        ]));
+        ]), $student);
     }
 
     private function slotFor(Subject $subject, int $period, CarbonImmutable $at): LessonSlot
@@ -284,36 +296,39 @@ class CheckinController extends Controller
     }
 
     // 受け付けてよいか。受け付けないときは返事、受け付けるときは判定に使う時刻（決め直したもの）
-    //   1. 受付時間の中か（端末の時刻で外でも、サーバーに届いた時刻で中なら、届いた時刻で受け付ける。OccurredAt::within()）
-    //   2. $occurred->at の日の、その時限に、この授業があるか（祝日・休校・授業の期間の外・全クラスが授業変更でやめた時限なら、ない）
+    //   1. 届くのが遅すぎた打刻（期限切れ）でないか（いまの時限の打刻として扱わない）
+    //   2. 受付時間の中か（その場の送信なら、端末の時刻で外でも、サーバーに届いた時刻で中なら、届いた時刻で受け付ける。OccurredAt::within()）
+    //   3. $occurred->at の日の、その時限に、この授業があるか（祝日・休校・授業の期間の外・全クラスが授業変更でやめた時限なら、ない）
     //      時刻は CheckinTime（PSR の Clock）から取ったものだけを使う（入力のチェックで CarbonImmutable::now() を使わない）
-    //   どちらで断るときも 200 の closed（端末は送り直さず、「記録されなかった受付」の一覧に残す）
+    //   どれで断るときも 200 の expired・closed（端末は送り直さず、「記録されなかった受付」の一覧に残す）
     //   受け付けないときの2つ目は、決め直す前の時刻（使わない）
-    /** @return array{0: JsonResponse|null, 1: OccurredAt} */
-    private function gate(Subject $subject, LessonSlot $slot, ?string $capturedAt, CarbonImmutable $receivedAt): array
+    /** @return array{0: CheckinReply|null, 1: OccurredAt} */
+    private function gate(Subject $subject, LessonSlot $slot, OccurredAt $occurred): array
     {
-        $occurred = $this->checkinTime->resolve($capturedAt, $receivedAt);
+        if ($occurred->expired) {
+            return [CheckinReply::expired(), $occurred];
+        }
 
         $within = $occurred->within(static fn (CarbonImmutable $at): bool => $slot->window->isOpenAt($at));
         if ($within === null) {
-            return [$this->closed($slot, $receivedAt), $occurred];
+            return [$this->closed($slot, $occurred), $occurred];
         }
 
         if (! $this->lessonGate->hasLesson($subject, $within->at, $slot->period)) {
-            return [CheckinResource::reply(LessonGate::noLessonReply("今日の{$slot->period}限", '出席は記録できません。')), $occurred];
+            return [LessonGate::noLessonReply("今日の{$slot->period}限", '出席は記録できません。'), $occurred];
         }
 
         return [null, $within];
     }
 
-    // 受付時間の外のときの返事（端末の時刻でも、サーバーに届いた時刻でも外だった）
-    private function closed(LessonSlot $slot, CarbonImmutable $receivedAt): JsonResponse
+    // 受付時間の外のときの返事（打刻の時刻でも、その場の送信ならサーバーに届いた時刻でも外だった）
+    private function closed(LessonSlot $slot, OccurredAt $occurred): CheckinReply
     {
-        $message = $slot->window->hasOpened($receivedAt)
+        $message = $slot->window->hasOpened($occurred->receivedAt)
             ? "{$slot->period}限の受付は終わりました（{$slot->window->closesAt->format('G:i')}まで）。出席一覧から手動で登録してください。"
             : "{$slot->period}限の受付は {$slot->window->opensAt->format('G:i')} からです。";
 
-        return CheckinResource::reply(CheckinReply::of(CheckinResult::Closed, $message));
+        return CheckinReply::of(CheckinResult::Closed, $message);
     }
 
     // この生徒が、この授業のこの時限を受けないときは、その返事（受けるなら null）

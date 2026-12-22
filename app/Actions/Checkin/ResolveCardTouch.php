@@ -9,11 +9,13 @@ use App\Models\Attendance;
 use App\Models\CardRead;
 use App\Models\Student;
 use App\Models\StudentCard;
+use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinOutcome;
 use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\LessonSlot;
+use App\Services\Checkin\OccurredAt;
 use Carbon\CarbonImmutable;
 
 // 入校証がかざされたあとの、教室のカメラと先生の受付で共通の部分（Camera\MatchController・Teacher\CheckinController）
@@ -26,6 +28,8 @@ use Carbon\CarbonImmutable;
 //   返事の文は、どちらの受付でも同じにする（ここにだけ書く）
 final class ResolveCardTouch
 {
+    public function __construct(private readonly CheckinAudit $audit) {}
+
     /**
      * かざされた入校証の持ち主を調べて、タッチの記録を残す
      *   受付を続けてよいなら持ち主の生徒、断るならその返事（未登録・使用停止中・停止中の生徒）
@@ -35,7 +39,7 @@ final class ResolveCardTouch
      *   同じ request_id の行が、別の入校証・別の端末・別の受付の方法のタッチなら 409（RequestIdConflict）
      *     （そのまま進めると、タッチの記録が残らないまま、別の生徒の出席が同じ request_id で作られてしまう。MatchFace と同じ扱い）
      *
-     * 顔認証（store）のときは、$requestId・$source を渡さない（タッチの記録を残さない）
+     * 顔認証（store）のときは、$requestId・$source・$occurred を渡さない（タッチの記録を残さない）
      *   入校証をかざしたのは card のときで、タッチはそこで記録済み。顔認証のたびに記録すると、
      *   照合ログの画面（入校証）に同じタッチが2回並び、端末にためておいた受付では、届いた時刻のタッチになってしまう
      *   かざしてから顔を写すまでの間に、入校証・生徒が停止されたときは、card と同じ文で断る
@@ -43,14 +47,15 @@ final class ResolveCardTouch
      * @param  string  $idm  入校証の IDm（大文字の16進数にそろえたもの）
      * @param  string|null  $requestId  タッチの記録の request_id（null ならタッチの記録を残さない）
      * @param  array{camera_id: int}|array{teacher_id: int}|null  $source  かざされた端末（教室のカメラ、または先生の受付の画面。null ならタッチの記録を残さない）
+     * @param  OccurredAt|null  $occurred  かざした時刻（タッチの記録に残す。届いた時刻は created_at に残る）
      * @param  bool  $cardOnly  入校証のみの受付か（このタッチで出席を記録する。タッチの記録に残す）
      *
      * @throws RequestIdConflict
      */
-    public function handle(string $idm, ?string $requestId = null, ?array $source = null, bool $cardOnly = false): Student|CheckinReply
+    public function handle(string $idm, ?string $requestId = null, ?array $source = null, ?OccurredAt $occurred = null, bool $cardOnly = false): Student|CheckinReply
     {
         $card = StudentCard::with('student.currentEnrollment.schoolClass')
-            ->where('idm', $idm)
+            ->forIdm($idm)
             ->first();
         $student = $card?->student;
 
@@ -61,9 +66,10 @@ final class ResolveCardTouch
             );
         }
 
-        if ($requestId !== null && $source !== null) {
-            $read = CardRead::recordTouch($card, $student->id, $requestId, $source, $cardOnly);
+        if ($requestId !== null && $source !== null && $occurred !== null) {
+            $read = CardRead::recordTouch($card, $student->id, $requestId, $source, $occurred, $cardOnly);
             if (! $read->wasRecentlyCreated && ! $read->isSameTouch($card->id, $source, $cardOnly)) {
+                $this->audit->requestIdConflict($requestId, $source, $occurred, $student->id);
                 throw new RequestIdConflict;
             }
         }
@@ -91,7 +97,7 @@ final class ResolveCardTouch
     {
         $read = CardRead::query()->with('card')->where('request_id', $requestId)->first();
 
-        return $read !== null && $read->card?->idm === $idm && $read->isFrom($source) ? $read : null;
+        return $read !== null && $read->card?->hasIdm($idm) === true && $read->isFrom($source) ? $read : null;
     }
 
     /**

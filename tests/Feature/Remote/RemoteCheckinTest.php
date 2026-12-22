@@ -361,10 +361,41 @@ class RemoteCheckinTest extends TestCase
         $this->identifyFrom('203.0.113.5')->assertOk()->assertJsonPath('result', 'ready'); // 本人は別の接続元から入れる
     }
 
-    // 接続元ごとの枠：学籍番号を替えながら送っても、同じ接続元からは止める
-    public function test_identify_is_limited_per_ip_across_student_numbers(): void
+    // 1台の端末（ブラウザ）が、授業全体の枠を使い切らないように、セッションごとにも数える
+    public function test_identify_is_limited_per_session(): void
     {
-        config(['school.rate_limits.remote_identify_ip' => 2]);
+        config(['school.rate_limits.remote_identify_session' => 2]);
+        $browser = fn (string $id) => $this->withCredentials()->withCookie(config()->string('session.cookie'), str_repeat($id, 40));
+
+        $browser('a');
+        $this->identifyFrom('198.51.100.9', ['student_number' => '1000001'])->assertOk();
+        $this->identifyFrom('198.51.100.9', ['student_number' => '1000002'])->assertOk();
+        $this->identifyFrom('198.51.100.9', ['student_number' => '1000003'])->assertStatus(429);
+
+        $browser('b'); // 同じ接続元の、ほかの生徒の端末は止まらない
+        $this->identifyFrom('198.51.100.9')->assertOk()->assertJsonPath('result', 'ready');
+    }
+
+    // 同じ接続元（学校の IP）から、2つの授業が同時に出席URLを使っても、枠は出席URLごとに別々
+    public function test_links_do_not_share_the_limit_of_the_school_address(): void
+    {
+        config(['school.rate_limits.remote_identify_link' => 1, 'school.rate_limits.remote_checkin_link' => 1]);
+        $this->identifyFrom('198.51.100.9')->assertOk();
+        $this->identifyFrom('198.51.100.9')->assertStatus(429);
+
+        $other = $this->link->replicate();
+        $other->subject_id = $this->wednesdaySubject($this->teacher)->id;
+        $other->token = Str::random(strlen($this->link->token));
+        $other->save();
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])
+            ->postJson(route('remote.identify', $other), ['student_number' => $this->student->student_number, 'keyword' => 'x'])
+            ->assertOk();
+    }
+
+    // 出席URL＋接続元ごとの枠：学籍番号を替えながら送っても、同じ接続元からは止める
+    public function test_identify_is_limited_per_link_and_ip_across_student_numbers(): void
+    {
+        config(['school.rate_limits.remote_identify_link' => 2]);
 
         $this->identifyFrom('198.51.100.9', ['student_number' => '1000001'])->assertOk();
         $this->identifyFrom('198.51.100.9', ['student_number' => '1000002'])->assertOk();

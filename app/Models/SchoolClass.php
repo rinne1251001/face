@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Observers\TimetableObserver;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 // クラス（class は PHP の予約語なので SchoolClass という名前にしている）
+#[ObservedBy([TimetableObserver::class])]
 class SchoolClass extends Model
 {
     protected $fillable = ['academic_year_id', 'name', 'grade', 'classroom_id'];

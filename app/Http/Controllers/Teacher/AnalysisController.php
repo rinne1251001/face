@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 受け持ちクラス・担当授業の分析（出席率）
 // 出席率の数え方は AttendanceStats にまとめてある
@@ -34,6 +35,10 @@ class AnalysisController extends Controller
 {
     use CurrentTeacher; // currentTeacher()（ログイン中の教師）
     use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（カレンダーの「今週」。テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // 一覧画面：受け持ちクラスごとの月別の出席率と今日の出欠、担当授業ごとの月別の出席率
     public function index(Request $request, AttendanceStats $stats): View

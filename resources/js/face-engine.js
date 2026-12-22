@@ -23,8 +23,15 @@ const REQUIRED_MODELS = ['blazeface', 'facemesh', 'faceres', 'antispoof', 'liven
 const GPU_BACKENDS = ['webgl', 'humangl', 'webgpu'];
 const COLORS = { ok: '#16a34a', warn: '#f59e0b', ng: '#dc2626', other: '#9ca3af' };
 
+// WebGL が使えないパソコンで使う、WebAssembly の本体の置き場所（自分のサイト。CSP で、外の CDN からの読み込みは許していない）
+//   public/models/tfjs-wasm/ の3つのファイルは、npm の @tensorflow/tfjs-backend-wasm 4.22.0 の dist/ にあるもの
+//   Human に組み込まれている TensorFlow.js と同じ版でないと動かないので、Human の版を上げるときは、一緒に入れ替える
+//   （組み込まれている版は、node_modules/@vladmandic/human/package.json の @tensorflow/tfjs-backend-wasm）
+const WASM_PATH = '/models/tfjs-wasm/';
+
 const human = new Human({
     modelBasePath: '/models/human/',
+    wasmPath: WASM_PATH, // 決めないと、Human は cdn.jsdelivr.net へ読みに行く
     backend: 'webgl',
     cacheSensitivity: 0, // 前フレームの結果を使い回さない
     face: {
@@ -91,6 +98,9 @@ function snapshot(input) {
 // 初期化：進み具合を onStatus で画面に知らせる
 export async function init(onStatus = () => { }) {
     onStatus('計算エンジン（WebGL）を準備しています…');
+    // WebGL が使えないと、TensorFlow.js は（Human の wasmPath を見ずに）自動で WASM を試すので、その前に置き場所を教えておく
+    //   教えておかないと、いま開いている画面の URL の下を探して 404 になり、そのあとの切り替えもできなくなる
+    human.tf.setWasmPaths(WASM_PATH);
     try {
         await withTimeout(human.init(), 30000, '計算エンジンの準備');
     } catch (e) {
@@ -99,8 +109,11 @@ export async function init(onStatus = () => { }) {
 
     if (!GPU_BACKENDS.includes(backendName())) {
         onStatus('WebGLが使えないため、WASMに切り替えています…');
-        human.config.backend = 'wasm';
-        await withTimeout(human.init(), 30000, 'WASMへの切り替え');
+        // もう自動で切り替わっていれば、そのまま使う（WASM を2回準備しようとすると、TensorFlow.js がエラーにする）
+        if (backendName() !== 'wasm') {
+            human.config.backend = 'wasm';
+            await withTimeout(human.init(), 30000, 'WASMへの切り替え');
+        }
     }
 
     const timer = setInterval(() => {

@@ -21,12 +21,17 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // クラス宣言
 class ClassroomController extends Controller
 {
     use ShowsWeekCalendar; // calendarWeek()（カレンダーの表示する週）
     use SortsList;
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（カレンダーの「今週」。テストでは、固定した時計を結びつけられる）
+    ) {}
 
     // 一覧画面
     public function index(Request $request): Response

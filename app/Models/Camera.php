@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\CheckinMode;
+use App\Models\Concerns\ReadsClock;
 use App\Models\Concerns\RotatesRememberToken;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -28,6 +29,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
  */
 class Camera extends Authenticatable
 {
+    use ReadsClock; // clockNow()（一時停止した時刻。受付と同じ時計）
     use RotatesRememberToken; // パスワードを変えたら remember_token を作り直す
 
     // 受付の状態（checkin_mode・paused_at）は入れない（updateCheckinState() でだけ変える）
@@ -91,7 +93,7 @@ class Camera extends Authenticatable
             $values['checkin_mode'] = $mode->value;
         }
         if ($paused !== null) {
-            $values['paused_at'] = $paused ? CarbonImmutable::now() : null;
+            $values['paused_at'] = $paused ? self::clockNow() : null;
         }
         if ($values === []) {
             return;

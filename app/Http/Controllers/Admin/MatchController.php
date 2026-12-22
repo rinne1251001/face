@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -28,6 +29,7 @@ use Illuminate\View\View;
 
 class MatchController extends Controller
 {
+    use ReadsSearchTerm; // searchTerm()（検索の文字は URL に出さない）
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()
 
@@ -78,9 +80,8 @@ class MatchController extends Controller
         }
         $year = $this->yearOrFail($request);
 
-        // 検索の文字（文字以外が送られてきたときは絞り込まない）
-        $input = $request->query('q');
-        $q = is_string($input) ? trim($input) : '';
+        // 検索の文字（URL には出さない。ReadsSearchTerm）
+        $q = $this->searchTerm($request, 'matches');
         // 数字で選ぶもの（選んでいなければ 0）
         $departmentId = $request->integer('department_id');
         $grade = $request->integer('grade');

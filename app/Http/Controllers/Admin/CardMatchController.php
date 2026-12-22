@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\UsesClock;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Cards\CardLinkRequest;
 use App\Http\Requests\Admin\Cards\CardStudentSearchRequest;
@@ -15,12 +16,19 @@ use App\Support\Like;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Psr\Clock\ClockInterface;
 
 // 入校証（FeliCa）の照合と、持ち主の登録（管理者）
 // 入校証を読み取って IDm に合う生徒を表示し、まだ誰のものでもない入校証なら、生徒を選んで登録する
 // ※ 入校証の一覧・編集・削除（CRUD）は、まだ作っていない
 class CardMatchController extends Controller
 {
+    use UsesClock; // now()・calendarToday()（いまの時刻は、受付と同じ時計から）
+
+    public function __construct(
+        protected readonly ClockInterface $clock, // いまの時刻（テストでは、固定した時計を結びつけられる）
+    ) {}
+
     // 照合・登録の画面
     public function show(): View
     {
@@ -33,7 +41,7 @@ class CardMatchController extends Controller
     {
         $idm = $request->idm();
 
-        $isNew = ! StudentCard::where('idm', $idm)->exists();
+        $isNew = ! StudentCard::query()->forIdm($idm)->exists();
 
         // タッチの記録を残す（はじめての入校証なら、ここで入校証も登録される）
         $card = CardRead::record($idm)->card()->with('student.currentEnrollment.schoolClass')->firstOrFail();
@@ -101,7 +109,7 @@ class CardMatchController extends Controller
     {
         $idm = $request->idm();
 
-        $card = StudentCard::where('idm', $idm)->first();
+        $card = StudentCard::query()->forIdm($idm)->first();
         if ($card === null) {
             return response()->json(['message' => 'この入校証はまだ読み取られていません。もう一度タッチしてください。'], 404);
         }
@@ -126,7 +134,7 @@ class CardMatchController extends Controller
             // 登録の直前（config/school.php の card_match.link_recent_minutes 分以内）にこの入校証をタッチした記録にも、生徒を付けておく
             $card->reads()
                 ->whereNull('student_id')
-                ->where('created_at', '>=', now()->subMinutes(config()->integer('school.card_match.link_recent_minutes', 5)))
+                ->where('created_at', '>=', $this->now()->subMinutes(config()->integer('school.card_match.link_recent_minutes', 5)))
                 ->update(['student_id' => $student->id]);
 
             return true;

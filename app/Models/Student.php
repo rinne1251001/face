@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Models\Concerns\ReadsClock;
 use App\Observers\FaceIndexObserver;
+use App\Observers\RosterObserver;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
@@ -13,9 +15,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[ObservedBy([FaceIndexObserver::class])]
+#[ObservedBy([FaceIndexObserver::class, RosterObserver::class])]
 class Student extends Model
 {
+    use ReadsClock; // clockNow()（照合の対象から外した日時。保持期間の判定 FaceSample::prunable() と同じ時計）
+
     // 学籍番号の長さの上限（students.student_number の長さ。入力のチェックで使う）
     public const NUMBER_MAX = 20;
 
@@ -35,7 +39,7 @@ class Student extends Model
     {
         static::saving(static function (Student $student): void {
             if ($student->isDirty('is_active')) {
-                $student->deactivated_at = $student->is_active ? null : now()->toImmutable();
+                $student->deactivated_at = $student->is_active ? null : self::clockNow();
             }
         });
     }

@@ -74,6 +74,17 @@ class FaceRebuildTimingTest extends TestCase
         $this->assertFalse(app(FaceLookalikes::class)->refreshAfterCheckin(CarbonImmutable::now())); // 計算済み
     }
 
+    // ジョブの時間の上限は、キューの retry_after より短い（計算している間に、同じジョブがもう1つ動き出さない）
+    public function test_job_times_out_before_the_queue_retries_it(): void
+    {
+        $job = new RebuildFaceIndex;
+
+        foreach (['database', 'redis', 'beanstalkd'] as $connection) {
+            $this->assertLessThan(config()->integer("queue.connections.{$connection}.retry_after"), $job->timeout);
+        }
+        $this->assertTrue($job->failOnTimeout);
+    }
+
     // キューのワーカーがあれば、授業の時間帯でもワーカーに作り直させる（受付のワーカーでは計算しない）
     public function test_refresh_after_checkin_queues_rebuild_during_classes_when_queue_is_used(): void
     {

@@ -103,6 +103,7 @@ class TeacherCheckinTest extends TestCase
         // 先生が誤認識に気づいて、表から「未記録」に戻す
         $this->put(route('teacher.subjects.attendance.update', $this->subject), [
             'date' => self::TODAY,
+            'before' => json_encode(["{$this->student->id}-1" => 'present']), // 画面に出ていた出欠
             'statuses' => [$this->student->id => [1 => 'none']],
         ])->assertSessionHasNoErrors();
         $this->assertSame(0, Attendance::query()->count());
@@ -192,7 +193,7 @@ class TeacherCheckinTest extends TestCase
     /** @return array<string, mixed> */
     private function payload(): array
     {
-        $challenge = $this->postJson(route('teacher.checkin.challenges', $this->subject))->assertOk()->json('challenges.0');
+        $challenge = $this->postJson(route('teacher.checkin.challenges', $this->subject), ['batch_id' => (string) Str::uuid()])->assertOk()->json('challenges.0');
 
         return [
             'model_version' => config('face.model_version'),

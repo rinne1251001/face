@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\FiltersByEnrollment;
+use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -17,6 +18,7 @@ use App\Services\Face\EmbeddingShape;
 use App\Services\Face\FaceImageStore;
 use App\Services\Face\FaceQuality;
 use App\Services\Face\FaceVector;
+use App\Services\Face\MatchLogStats;
 use App\Support\Like;
 use Closure;
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
@@ -35,6 +37,7 @@ use Illuminate\View\View;
 class FaceSampleController extends Controller
 {
     use FiltersByEnrollment; // enrollmentFilters() など（学科・学年・クラスでの絞り込み）
+    use ReadsSearchTerm; // searchTerm()（検索の文字は URL に出さない）
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()
 
@@ -56,10 +59,6 @@ class FaceSampleController extends Controller
         'none' => ['label' => '記録なし', 'min' => null, 'max' => null],
     ];
 
-    // 照合の成功率（%）を出す SQL（照合ログの生徒がこの生徒だった照合のうち、本人と認められた割合。0〜100。照合がなければ null）
-    //   なりすましで断った照合は数えない
-    private const SUCCESS_RATE_SQL = '(select avg(case when accepted then 100.0 else 0 end) from match_logs where match_logs.student_id = students.id and not match_logs.spoof)';
-
     // そっくり一覧の、同じ2人の組み合わせの回数での絞り込みの選択肢（min 回以上・max 回以下）
     private const PAIR_COUNT_RANGES = [
         '1' => ['label' => '1回だけ', 'min' => 1, 'max' => 1],
@@ -70,6 +69,7 @@ class FaceSampleController extends Controller
     public function __construct(
         private FaceQuality $quality,
         private FaceImageStore $images, // 顔写真のファイル（暗号化して保存する。推測できないフォルダ名）
+        private MatchLogStats $matchStats, // 照合ログの日ごとの集計（成功率・そっくり一覧の件数と回数）
     ) {}
 
     // 顔写真の一覧（生徒ごとに、顔写真・登録品質・特徴量・照合の成功率）。config('app.per_page') 人ずつ
@@ -83,10 +83,10 @@ class FaceSampleController extends Controller
         }
         $year = $this->yearOrFail($request);
         $version = config('face.model_version');
+        $this->matchStats->catchUp();
 
-        // 検索の文字（文字以外が送られてきたときは絞り込まない）
-        $input = $request->query('q');
-        $q = is_string($input) ? trim($input) : '';
+        // 検索の文字（URL には出さない。ReadsSearchTerm）
+        $q = $this->searchTerm($request, 'faces');
         $filters = $this->enrollmentFilters($request); // 学科・学年・クラス
         $quality = $this->choice($request, 'quality', self::QUALITY_FILTERS);
         $success = $this->choice($request, 'success', self::SUCCESS_RANGES);
@@ -114,19 +114,21 @@ class FaceSampleController extends Controller
             ->when($quality === 'none', fn ($w) => $w->whereDoesntHave('faceSamples', $usable))
             ->when($quality === 'few', fn ($w) => $w->whereHas('faceSamples', $usable, '=', 1));
 
-        // 成功率
+        // 成功率（照合ログの生徒がこの生徒だった照合のうち、本人と認められた割合。なりすましで断った照合は数えない）
+        //   生徒ごとの回数を1回で集計して（MatchLogStats）、つなぐ。絞り込み・並び替えに使うときだけ
+        if ($success !== '' || $request->query('sort') === 'success') {
+            $query->leftJoinSub($this->matchStats->students(), 'match_counts', 'match_counts.student_id', '=', 'students.id');
+        }
         if ($success === 'none') {
-            // 照合の記録がない生徒（なりすましで断った照合を除く）
-            $query->whereNotExists(fn (QueryBuilder $l) => $l->from('match_logs')
-                ->whereColumn('match_logs.student_id', 'students.id')
-                ->where('match_logs.spoof', false));
+            $query->whereNull('match_counts.student_id'); // 照合の記録がない生徒（なりすましで断った照合を除く）
         } elseif ($success !== '') {
+            // 割り算をせずに比べる（accepted ÷ total × 100 が min 以上・max 未満）
             $range = self::SUCCESS_RANGES[$success];
             if ($range['min'] !== null) {
-                $query->whereRaw(self::SUCCESS_RATE_SQL.' >= ?', [$range['min']]);
+                $query->whereRaw('match_counts.accepted * 100 >= match_counts.total * ?', [$range['min']]);
             }
             if ($range['max'] !== null) {
-                $query->whereRaw(self::SUCCESS_RATE_SQL.' < ?', [$range['max']]);
+                $query->whereRaw('match_counts.accepted * 100 < match_counts.total * ?', [$range['max']]);
             }
         }
 
@@ -147,7 +149,8 @@ class FaceSampleController extends Controller
             // 登録品質：良い → ふつう → 要再登録 → 1枚だけ → 未登録 の順（重いので、この列で並び替えるときだけ計算する）
             'quality' => $request->query('sort') === 'quality' ? $this->qualityRank($query) : 'students.id',
             'samples' => 'usable_count', // 照合に使える写真の枚数
-            'success' => DB::raw(self::SUCCESS_RATE_SQL), // 照合の成功率（記録がない生徒は、昇順で先頭）
+            // 照合の成功率（記録がない生徒は、昇順で先頭）
+            'success' => $request->query('sort') === 'success' ? DB::raw('match_counts.accepted * 1.0 / match_counts.total') : 'students.id',
         ], 'number');
 
         $students = $query
@@ -158,12 +161,8 @@ class FaceSampleController extends Controller
 
         // 照合の成功率：照合ログの生徒がこの生徒だった回数と、そのうち本人と認められた（accepted）回数
         //   学生証ありの照合は学生証の持ち主、学生証なしの照合はいちばん近かった生徒の記録になる
-        $logs = MatchLog::query()
-            ->whereIn('student_id', $students->pluck('id'))
-            ->where('spoof', false) // なりすましで断った照合は数えない（写真の登録の良し悪しとは関係ない）
-            ->selectRaw('student_id, count(*) as total, sum(case when accepted then 1 else 0 end) as accepted')
-            ->groupBy('student_id')
-            ->toBase() // 集計した行は MatchLog のモデルではないので、素の行として受け取る
+        //   なりすましで断った照合は数えない（写真の登録の良し悪しとは関係ない）
+        $logs = $this->matchStats->students(array_values($students->map(fn (Student $student): int => $student->id)->all()))
             ->get()
             ->keyBy('student_id');
 
@@ -285,26 +284,15 @@ class FaceSampleController extends Controller
         $isLookalike = fn (Builder|QueryBuilder $query) => $conditions[$similarity]($inYear($query));
 
         // 選択肢ごとの件数と人数（いちばん近かった生徒①の人数）。絞り込みに関係なく、選択肢に表示する
-        //   high と low を1回の SQL で数える（照合ログを2回読まない）。条件は $conditions と同じ
-        $threshold = config()->float('face.threshold');
-        $margin = config()->float('face.margin');
-        $high = 'similarity >= ? and margin is not null and margin < ?';
-        $low = 'similarity < ?';
-        $row = MatchLog::query()->where($inYear)->whereNotNull('student_id')->whereNotNull('similarity')->toBase()
-            ->selectRaw(
-                "sum(case when {$high} then 1 else 0 end) as high_logs, count(distinct case when {$high} then student_id end) as high_students,"
-                ." sum(case when {$low} then 1 else 0 end) as low_logs, count(distinct case when {$low} then student_id end) as low_students",
-                [$threshold, $margin, $threshold, $margin, $threshold, $threshold],
-            )
-            ->first();
-        $counts = [
-            'high' => ['logs' => self::intOf($row->high_logs ?? null), 'students' => self::intOf($row->high_students ?? null)],
-            'low' => ['logs' => self::intOf($row->low_logs ?? null), 'students' => self::intOf($row->low_students ?? null)],
-        ];
+        //   日ごとの集計（MatchLogStats。条件は $conditions と同じ）から数える（1年分の照合ログを、開くたびに読まない）
+        $this->matchStats->catchUp();
+        $counts = $this->matchStats->lookalikeCounts($yearFrom, $yearUntil);
+        // この一覧（high・low・all）に出てくる、日ごと・組み合わせごとの回数
+        $listed = fn (): QueryBuilder => $this->matchStats->pairs($yearFrom, $yearUntil)
+            ->when($similarity !== 'all', fn (QueryBuilder $pairs) => $pairs->where($similarity, '>', 0));
 
-        // 検索の文字（文字以外が送られてきたときは絞り込まない）
-        $input = $request->query('q');
-        $q = is_string($input) ? trim($input) : '';
+        // 検索の文字（URL には出さない。ReadsSearchTerm）
+        $q = $this->searchTerm($request, 'lookalikes');
         $filters = $this->enrollmentFilters($request); // 学科・学年・クラス
         $studentId = $request->integer('student_id');
         $pairCount = $this->choice($request, 'count', self::PAIR_COUNT_RANGES);
@@ -340,14 +328,20 @@ class FaceSampleController extends Controller
         // 回数：同じ2人の組み合わせが、この一覧（high・low・all）に全部で何回出ているか
         if ($pairCount !== '') {
             $range = self::PAIR_COUNT_RANGES[$pairCount];
-            $query->where($this->pairCount($isLookalike), '>=', $range['min']);
-            if ($range['max'] !== null) {
-                $query->where($this->pairCount($isLookalike), '<=', $range['max']);
-            }
+            $times = $similarity === 'all' ? 'high + low' : $similarity;
+            $query->whereIn('match_logs.pair_key', $listed()
+                ->select('pair_key')
+                ->where('pair_key', '<>', '') // 組み合わせが入っていない照合は数えられない
+                ->groupBy('pair_key')
+                ->havingRaw("sum({$times}) >= ?", [$range['min']])
+                ->when($range['max'] !== null, fn (QueryBuilder $pairs) => $pairs->havingRaw("sum({$times}) <= ?", [$range['max']])));
         }
 
-        // 絞り込んだあとの、①の人数（表の上に出す。並び替え・ページ送りを付ける前に数える）
-        $filteredStudents = (clone $query)->distinct()->count('match_logs.student_id');
+        // 何か1つでも絞り込んでいるか（「クリア」の表示と、件数・0件のときの文に使う）
+        $filtering = $q !== '' || $this->hasEnrollmentFilter($filters) || $studentId > 0 || $pairCount !== '';
+
+        // 絞り込んだあとの、①の人数（表の上に出す。並び替え・ページ送りを付ける前に数える）。絞り込んでいなければ、数えてある
+        $filteredStudents = $filtering ? (clone $query)->distinct()->count('match_logs.student_id') : $counts[$similarity]['students'];
 
         // 並び替え（何も指定がなければ、新しい順）
         [$sort, $direction] = $this->applySort($query, $request, [
@@ -357,13 +351,13 @@ class FaceSampleController extends Controller
             'second' => Student::select('furigana')->whereColumn('students.id', 'match_logs.second_student_id'),
             'margin' => 'match_logs.margin',
             // 回数：この組み合わせの何回目か（重いので、この列で並び替えるときだけ計算する）
-            'nth' => $request->query('sort') === 'nth' ? $this->pairCount($isLookalike, true) : 'match_logs.id',
+            'nth' => $request->query('sort') === 'nth' ? $this->nthOfPair($isLookalike) : 'match_logs.id',
         ], 'created', 'desc');
 
         $logs = $query
             ->orderByDesc('match_logs.created_at') // 同じ値どうしは新しい順（同じ時刻なら、あとに記録したほうが先）
             ->orderByDesc('match_logs.id')
-            ->paginate(config()->integer('app.per_page'))
+            ->paginate(config()->integer('app.per_page'), total: $filtering ? null : $counts[$similarity]['logs'])
             ->withQueryString(); // ページ送り・並び替えのリンクにも、?similarity= や絞り込みの条件を付ける
 
         // 同じ2人の組み合わせが、この一覧に何回目に出たか（古い順に数える）と、全部で何回か
@@ -383,9 +377,6 @@ class FaceSampleController extends Controller
                 $totals[$key] = ($totals[$key] ?? 0) + 1;
                 $nth[$log->id] = $totals[$key];
             });
-
-        // 何か1つでも絞り込んでいるか（「クリア」の表示と、件数・0件のときの文に使う）
-        $filtering = $q !== '' || $this->hasEnrollmentFilter($filters) || $studentId > 0 || $pairCount !== '';
 
         $data = [
             'logs' => $logs,
@@ -413,8 +404,8 @@ class FaceSampleController extends Controller
                 // 生徒の選択肢：この一覧（high・low・all）に①か②で出てくる生徒（フリガナ順）
                 'students' => Student::query()
                     ->where(fn ($w) => $w
-                        ->whereIn('id', MatchLog::query()->where($isLookalike)->select('student_id'))
-                        ->orWhereIn('id', MatchLog::query()->where($isLookalike)->whereNotNull('second_student_id')->select('second_student_id')))
+                        ->whereIn('id', $listed()->select('first_id'))
+                        ->orWhereIn('id', $listed()->whereNotNull('second_id')->select('second_id')))
                     ->orderBy('furigana')
                     ->get(['id', 'name', 'student_number']),
                 'pairCountRanges' => self::PAIR_COUNT_RANGES,
@@ -424,23 +415,22 @@ class FaceSampleController extends Controller
             ->header('Vary', 'X-Requested-With');
     }
 
-    // 同じ2人の組み合わせが、そっくり一覧（high・low・all）に何回出ているかを数えるサブクエリ
-    //   $untilThis が true なら「この照合までに何回目か」（古い順。同じ時刻なら、先に記録したほうが先）
+    // この照合が、同じ2人の組み合わせの、そっくり一覧（high・low・all）の何回目かを数えるサブクエリ（古い順。同じ時刻なら、先に記録したほうが先）
     //   組み合わせは pair_key で比べる（1位と2位が入れ替わっても同じ値。索引 match_logs_pair_key_index が使える）
     //   数える側の照合は pair という名前にする（外側の照合は match_logs）
-    //   サブクエリを作る関数を返す（where(関数, '>=', 2) や orderBy(関数) に渡すと、Laravel がサブクエリにしてくれる）
-    private function pairCount(Closure $isLookalike, bool $untilThis = false): Closure
+    //   サブクエリを作る関数を返す（orderBy(関数) に渡すと、Laravel がサブクエリにしてくれる）
+    private function nthOfPair(Closure $isLookalike): Closure
     {
         return fn (QueryBuilder $pair) => $pair
             ->from('match_logs as pair')
             ->selectRaw('count(*)')
             ->whereColumn('pair.pair_key', 'match_logs.pair_key')
             ->where($isLookalike) // 列名にテーブル名を付けていないので、pair の列で数える
-            ->when($untilThis, fn (QueryBuilder $p) => $p->where(fn (QueryBuilder $p) => $p
+            ->where(fn (QueryBuilder $p) => $p
                 ->whereColumn('pair.created_at', '<', 'match_logs.created_at')
                 ->orWhere(fn (QueryBuilder $p) => $p
                     ->whereColumn('pair.created_at', 'match_logs.created_at')
-                    ->whereColumn('pair.id', '<=', 'match_logs.id'))));
+                    ->whereColumn('pair.id', '<=', 'match_logs.id')));
     }
 
     // admin/faces/register.blade.php（顔の登録画面）を表示

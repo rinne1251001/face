@@ -6,7 +6,8 @@
         <thead>
             <tr>
                 {{-- key はコントローラーの applySort() に渡している列のキー --}}
-                @include('partials.sort-header', ['key' => 'idm', 'label' => 'IDm'])
+                {{-- IDm は暗号化して保存しているので、並び替えられない --}}
+                <th>IDm</th>
                 @include('partials.sort-header', ['key' => 'student', 'label' => '生徒'])
                 @include('partials.sort-header', ['key' => 'active', 'label' => '有効かどうか'])
                 <th>操作</th>
@@ -16,7 +17,7 @@
             @forelse ($cards as $card)
                 <tr>
                     {{-- 持ち主がまだいない入校証もある（入校証をかざして、はじめて登録されたものなど） --}}
-                    <td><a href="{{ route('admin.cards.show', $card) }}">{{ $card->idm }}</a></td>
+                    <td><a href="{{ route('admin.cards.show', $card) }}">{{ $card->idm ?? '読み取れません' }}</a></td>
                     <td>
                         {{-- 持ち主のいない入校証は $card->student が null（以前は ->name を読んで 500 になっていた）。リンク先は持ち主の生徒 --}}
                         @if ($card->student !== null)

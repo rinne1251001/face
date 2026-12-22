@@ -110,7 +110,7 @@
                         <input type="hidden" name="date" value="{{ $date->toDateString() }}">
                         <span>
                             <strong>要確認の打刻が {{ $reviewCount }} 件あります。</strong>
-                            回線が切れていて、あとから届いた打刻や、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
+                            あとから届いた打刻、手動の記録と食い違う打刻、入校証だけの打刻、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
                             出欠が違っていれば、下の表で変えて「反映」してください。
                         </span>
                         @if ($lockReason === null)
@@ -167,6 +167,7 @@
                                                 @php($attendance = $attendances->get("{$student->id}-{$subject->id}-{$period}"))
                                                 @php($current = AttendanceStatus::formValueOf($attendance?->status))
                                                 @php($selected = old("statuses.{$student->id}.{$subject->id}.{$period}", $current))
+                                                @php($shown["{$student->id}-{$subject->id}-{$period}"] = $current)
                                                 <select name="statuses[{{ $student->id }}][{{ $subject->id }}][{{ $period }}]"
                                                         data-original="{{ $current }}"
                                                         aria-label="{{ $student->name }} {{ $subject->name }} {{ $period }}限"
@@ -188,6 +189,8 @@
                             @endforeach
                         </table>
                     </div>
+                    {{-- 画面に出している、変える前の出欠（全セル分）。画面を開いたあとで記録が変わったセルを、気づかずに上書きしないため --}}
+                    <input type="hidden" name="before" autocomplete="off" value="{{ json_encode($shown ?? []) }}">
                     @if ($errors->has('statuses') || $errors->has('date'))
                         <p class="warn">{{ $errors->first('statuses') ?: $errors->first('date') }}</p>
                     @endif

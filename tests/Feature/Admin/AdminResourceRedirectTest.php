@@ -151,7 +151,7 @@ class AdminResourceRedirectTest extends TestCase
         $student = $this->studentOf();
 
         $response = $this->post(route('admin.cards.store'), ['student_id' => $student->id, 'idm' => '01:23:45:67:89:ab:cd:ef', 'is_active' => '1']);
-        $card = StudentCard::query()->where('idm', '0123456789ABCDEF')->sole();
+        $card = StudentCard::query()->forIdm('0123456789ABCDEF')->sole();
         $this->assertRedirectsToShow($response, route('admin.cards.show', $card));
 
         $response = $this->put(route('admin.cards.update', $card), ['student_id' => $student->id, 'idm' => '0123456789ABCDEF']);

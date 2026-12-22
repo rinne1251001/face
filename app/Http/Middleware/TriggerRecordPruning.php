@@ -12,13 +12,13 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * ふつうのリクエストをきっかけにして、保持期間を過ぎた記録を1日1回消す（RecordPruning）
  *   cron で schedule:run を動かせない環境でも、古い記録が残り続けないようにする
- *   出席受付の通信（入校証・顔認証・使い捨ての値・いまの授業）では、きっかけにしない
+ *   出席受付の通信（入校証・顔認証・使い捨ての値・いまの授業・出席URL）では、きっかけにしない
  *   （lazy のときは、きっかけのリクエストの中で消すので、受付の返事を遅らせないように）
  *   web グループの最後に入れる（bootstrap/app.php）
  */
 final readonly class TriggerRecordPruning
 {
-    private const SKIP_ROUTES = ['camera.checkin.*', 'camera.lessons', 'teacher.checkin.card', 'teacher.checkin.store', 'teacher.checkin.challenges'];
+    private const SKIP_ROUTES = ['camera.checkin.*', 'camera.lessons', 'teacher.checkin.card', 'teacher.checkin.store', 'teacher.checkin.challenges', 'remote.*'];
 
     public function __construct(private RecordPruning $pruning) {}
 

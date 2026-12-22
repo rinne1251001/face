@@ -106,4 +106,18 @@ class SecurityHeadersTest extends TestCase
         }
         $this->call('POST', '/csp-report', [], [], [], ['CONTENT_TYPE' => 'application/csp-report'], '{}')->assertTooManyRequests();
     }
+
+    // 外の CDN からは、スクリプトも WebAssembly も読み込まない（WebAssembly の本体は、自分のサイトに置いてある）
+    public function test_policy_does_not_allow_public_cdn(): void
+    {
+        config(['security.csp.mode' => 'enforce']);
+        $policy = (string) $this->withoutVite()->get('/admin/login')->headers->get('Content-Security-Policy');
+
+        $this->assertStringContainsString("connect-src 'self'", $policy);
+        $this->assertStringNotContainsString('jsdelivr', $policy);
+        foreach (['tfjs-backend-wasm.wasm', 'tfjs-backend-wasm-simd.wasm', 'tfjs-backend-wasm-threaded-simd.wasm'] as $file) {
+            $this->assertFileExists(public_path("models/tfjs-wasm/{$file}"));
+        }
+        $this->assertStringContainsString("WASM_PATH = '/models/tfjs-wasm/'", (string) file_get_contents(resource_path('js/face-engine.js')));
+    }
 }

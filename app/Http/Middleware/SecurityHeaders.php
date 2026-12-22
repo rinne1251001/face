@@ -87,8 +87,8 @@ final class SecurityHeaders
         $policy = [
             'default-src' => ["'self'"],
             // 'wasm-unsafe-eval' … 顔認識（Human）の WebAssembly を動かすため（eval は許さない）
-            // cdn.jsdelivr.net … WebGL が使えないパソコンで、Human が WebAssembly の本体を読みに行く先（wasmPath を決めていないとき）
-            'script-src' => ["'self'", "'nonce-{$nonce}'", "'wasm-unsafe-eval'", 'https://cdn.jsdelivr.net', ...$hot],
+            //   WebAssembly の本体は自分のサイトに置く（/models/tfjs-wasm/。face-engine.js の wasmPath）。だれでもファイルを置ける CDN は許さない
+            'script-src' => ["'self'", "'nonce-{$nonce}'", "'wasm-unsafe-eval'", ...$hot],
             // fonts.googleapis.com … 検索・入れ替えのアイコン（Material Symbols）
             'style-src' => ["'self'", "'nonce-{$nonce}'", 'https://fonts.googleapis.com', ...$hot],
             // style="…" の属性（画面の中の小さな調整・JavaScript が付ける位置や大きさ）は許す
@@ -98,8 +98,8 @@ final class SecurityHeaders
             'img-src' => ["'self'", 'data:', 'blob:', ...$hot],
             // カメラの映像
             'media-src' => ["'self'", 'blob:', 'mediastream:'],
-            // AI モデル（/models/human/）・受付の送信は自分のサイト。WebAssembly の本体は jsdelivr
-            'connect-src' => ["'self'", 'https://cdn.jsdelivr.net', ...$hot],
+            // AI モデル（/models/human/）・WebAssembly の本体（/models/tfjs-wasm/）・受付の送信は、どれも自分のサイト
+            'connect-src' => ["'self'", ...$hot],
             'worker-src' => ["'self'", 'blob:'],
             'manifest-src' => ["'self'"],
         ] + self::BASE_POLICY;

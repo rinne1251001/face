@@ -8,6 +8,7 @@ use App\Models\AcademicYear;
 use App\Models\Department;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Psr\Clock\ClockInterface;
 
 // 学科の登録・編集（Admin\DepartmentController の store・update）。編集のときは、ルートの {department}
 class DepartmentRequest extends FormRequest
@@ -71,7 +72,7 @@ class DepartmentRequest extends FormRequest
         }
 
         $maxGrade = $department->enrollments()
-            ->whereIn('academic_year_id', AcademicYear::query()->whereDate('end_date', '>=', today())->select('id'))
+            ->whereIn('academic_year_id', AcademicYear::query()->whereDate('end_date', '>=', $this->container->make(ClockInterface::class)->now())->select('id'))
             ->max('grade'); // 在籍がなければ null
 
         return $this->minYears = max(1, is_numeric($maxGrade) ? (int) $maxGrade : 0);

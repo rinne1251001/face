@@ -49,7 +49,7 @@ use Illuminate\Http\Response;
 //   監査：照合ログに、送ってきた端末の IP アドレス・ブラウザ・端末の目印も残す（断った照合も含む）。
 //         照合ログに残らない断り（学籍番号・キーワードの間違いなど）は、受付の監査ログに残す（CheckinAudit::remoteRejected()）
 //   同じ端末から：同じ出席URLで、同じ端末からほかの生徒も記録したら、どちらの出席にも「要確認」を付ける（flagSharedDevice()）
-//   回数制限は、ルートの throttle:remote-identify（学籍番号＋接続元ごと・接続元ごと）と throttle:remote-checkin（接続元ごと）
+//   回数制限は、ルートの throttle:remote-identify（学籍番号＋接続元・ブラウザ・出席URLごと）と throttle:remote-checkin（ブラウザ・出席URLごと）
 class RemoteCheckinController extends Controller
 {
     // セッションに入れる、学籍番号とキーワードが合った生徒（後ろに出席URLの id を付ける）
@@ -143,15 +143,21 @@ class RemoteCheckinController extends Controller
         // 7. 顔認証へ：生徒をセッションに入れて、使い捨ての値を1つ発行する
         //    まだ使われていない値は、出席URL・ブラウザのセッションごとに数える（多すぎると 0 個。ChallengeIssuer::issue()）
         $request->session()->put(self::SESSION_KEY.$remoteLink->id, $student->id);
-        $challenges = $issuer->issue(['remote_link_id' => $remoteLink->id], $issuer->loginKey($request->session(), 'remote'), $now, 1);
-        if ($issuer->enabled() && $challenges === []) {
-            return CheckinResource::reply(CheckinReply::of(CheckinResult::Busy, '混み合っています。少し待ってから、もう一度お願いします。'));
+        $source = ['remote_link_id' => $remoteLink->id];
+        $batch = $issuer->issue($source, $issuer->loginKey($request->session(), 'remote'), $now, 1);
+        if ($batch->limitReached) {
+            $this->audit->challengeLimitReached($source, $batch->unused, $request->ip());
+
+            return $this->rejected($request, $remoteLink, $student->id, 'busy', CheckinReply::of(
+                CheckinResult::Busy,
+                'この端末で、使い終わっていない確認が多すぎるため、いまは進めません。しばらく待ってから、もう一度お願いします。',
+            ));
         }
 
         // 使い捨ての値と、求める動作（使わない設定なら null）
         return CheckinResource::reply(CheckinReply::of(CheckinResult::Ready, 'カメラに顔を向けてください。')->with([
-            'challenge_nonce' => $challenges[0]['nonce'] ?? null,
-            'challenge_action' => $challenges[0]['action'] ?? null,
+            'challenge_nonce' => $batch->challenges[0]['nonce'] ?? null,
+            'challenge_action' => $batch->challenges[0]['action'] ?? null,
         ]));
     }
 
