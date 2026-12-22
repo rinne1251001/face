@@ -13,7 +13,7 @@
 <main class="main">
     <div class="content-wrapper">
         <form class="form" method="POST" action="{{ $action }}">
-            <h1>{{ $title }}</h1>
+            <h1 style="font-size: 1.5rem; font-weight: 800;">{{ $title }}</h1>
             @csrf
             <div>
                 <div class="input">
