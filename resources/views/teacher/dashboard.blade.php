@@ -127,7 +127,7 @@
         {{-- 受け持ちクラスの週のカレンダー（クラスごと。担当の先生にかかわらず、そのクラスが受ける授業） --}}
         @forelse ($classWeeks as ['label' => $label, 'week' => $week])
             <section>
-                <h2>{{ $label }}</h2>
+                <h2 class="table-cnt">{{ $label }}</h2>
                 @include('partials.week-calendar', [
                     'week' => $week,
                     'anchor' => 'my-classes',
