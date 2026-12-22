@@ -38,12 +38,11 @@ use Illuminate\Support\Facades\DB;
 //   method を manual に、teacher_id を先生にする。request_id はそのまま残る）は、先生が決めた出欠なので消さない
 //   先生の変更は、その受付の生徒の分だけを見る（request_id は端末が作る値なので、ほかの生徒の変更と混ぜない）
 //
-// 入校証だけの記録（AttendanceMethod::Card）は、いつも「要確認」にする（config/school.php の checkin.card_only_needs_review）
-//   IDm は読み取れば複製できるので、入校証がかざされたことは、本人がいたことの証明にならない。先生が見て確かめる
+// 入校証だけの記録（AttendanceMethod::Card）は、「要確認」にはしない（遅れて届いた打刻・境目の打刻なら、ほかの方法と同じく付ける）
+//   顔を確かめていないことは、記録の方法でわかるので、出席の表に「入校証」の印を出す（teacher.partials.card-badge）
+//   毎回「要確認」にすると、遅れて届いた打刻・食い違う打刻の「要確認」が埋もれてしまうため
 final class RecordAttendance
 {
-    public function __construct(private readonly bool $reviewCardOnly = true) {}
-
     /**
      * @param  list<LessonSlot>  $slots  受付時間の中だと確かめた授業
      * @param  AttendanceMethod  $method  記録の方法（Face / CardFace / Card / Url。手動の Manual は ApplyManualChanges が使う）
@@ -93,8 +92,7 @@ final class RecordAttendance
                     'method' => $method,
                     'match_log_id' => $matchLogId,
                     'request_id' => $requestId,
-                ] + $device + ($this->reviewCardOnly && $method === AttendanceMethod::Card ? ['needs_review' => true] : [])
-                    + $occurred->toAttendanceAttributes($slot->window),
+                ] + $device + $occurred->toAttendanceAttributes($slot->window),
             );
 
             // 同じ request_id の再送は「今回記録した」と同じ返事にする

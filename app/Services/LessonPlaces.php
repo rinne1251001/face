@@ -11,7 +11,6 @@ use App\Models\Teacher;
 use Closure;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 // 週のカレンダー（partials.week-calendar）で、授業名の下に出す一言（WeekTimetable の build() に渡す $detail）
 //   forClass()    … クラスのカレンダー：そのクラスの教室（クラスの詳細・担当クラス・クラスの分析）
@@ -19,7 +18,8 @@ use Illuminate\Support\Facades\DB;
 //   forTeacher()  … 先生のカレンダー：その先生が担当する教室（教師の詳細・担当授業）
 //   teachersIn()  … 教室のカレンダー：その日その教室を担当する先生（教室の詳細・カメラの詳細）
 //
-// 教室の決め方は、教室のカメラの受付と同じ（ClassroomLessons::roomIds()。時間割の「教室と担当教師」の行 → ホームルームの教室）
+// 教室の決め方は、教室のカメラの受付と同じ（クラスの教室は ClassroomLessons::roomIds()。時間割の「教室と担当教師」の行 → ホームルームの教室。
+//   生徒ごとに選んだ教室があれば、それを先に使うことは StudentRooms::roomsFor()）
 // 授業は schedules.rooms を読み込んでおく（読み込んでいないと、授業ごとに SQL が出る）
 // 画面ごとに作る（コンテナから受け取る）：教室名・教師名・ホームルームの教室を、その画面のあいだだけ覚えておく
 final class LessonPlaces
@@ -37,7 +37,7 @@ final class LessonPlaces
 
     public function __construct(
         private ClassroomLessons $lessons,
-        private SchoolCalendar $calendar,
+        private StudentRooms $studentRooms, // 生徒ごとに選んだ教室
     ) {}
 
     /**
@@ -52,26 +52,18 @@ final class LessonPlaces
 
     /**
      * 生徒のカレンダー：その生徒の教室
-     *   授業の画面・生徒の画面で、その生徒だけ別の教室を選んでいれば、その教室（subject_student_rooms。毎週の時間割の曜日ごと）
-     *   選んでいなければ、生徒のクラスの教室（forClass() と同じ）
-     *   振替の日は、時間割の曜日（例：月曜に水曜の時間割なら、水曜に選んだ教室）
+     *   授業の画面・生徒の画面で、その生徒だけ別の教室を選んでいれば、その教室。選んでいなければ、生徒のクラスの教室（forClass() と同じ）
+     *   決め方は、教室のカメラの受付と同じ StudentRooms::roomsFor()（この画面に出る教室のカメラで受け付けられるように）
      *
      * @return Closure(Subject, Carbon, int): ?string
      */
     public function forStudent(Student $student, ?int $classId): Closure
     {
-        /** @var Collection<string, int> $own 「授業ID-曜日」 => 教室ID */
-        $own = DB::table('subject_student_rooms')
-            ->where('student_id', $student->id)
-            ->get(['subject_id', 'day_of_week', 'classroom_id'])
-            ->mapWithKeys(fn (object $row): array => ["{$row->subject_id}-{$row->day_of_week}" => (int) $row->classroom_id]);
+        $own = $this->studentRooms->of($student->id);
 
-        return function (Subject $subject, Carbon $date, int $period) use ($own, $classId): ?string {
-            $day = $this->calendar->timetableDate($date)?->dayOfWeekIso;
-            $mine = $day !== null ? $own->get("{$subject->id}-{$day}") : null;
-
-            return $this->roomNames($mine !== null ? [$mine] : $this->roomIds($subject, $date, $period, $classId));
-        };
+        return fn (Subject $subject, Carbon $date, int $period): ?string => $this->roomNames(
+            StudentRooms::roomsFor($own($subject->id, $date), $this->roomIds($subject, $date, $period, $classId)),
+        );
     }
 
     /**

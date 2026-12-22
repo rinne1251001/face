@@ -72,10 +72,6 @@ return [
             'retention_days' => 7, // 使い終わった・期限切れの値を残す日数（1日1回消す。retention.prune）
         ],
 
-        // 入校証だけの受付で記録した出席を、いつも「要確認」（needs_review）にするか
-        //   入校証の番号（IDm）は読み取れば複製できるので、入校証がかざされただけでは、本人がいたかはわからない
-        'card_only_needs_review' => (bool) env('CHECKIN_CARD_ONLY_NEEDS_REVIEW', true),
-
         // 遅れて届いた打刻（needs_review）を、ダッシュボードに何日前の分まで出すか
         'review_days' => 7,
 
@@ -86,9 +82,9 @@ return [
 
     // キャッシュ（App\Support\LockedCache を使う。作り直すのは1つのリクエストだけ）
     'cache' => [
-        'room_lessons_ttl_seconds' => 24 * 3600, // 教室ごとの「その日の授業」（ClassroomLessonCache。全校の分を1日に1回作る。時間割・生徒のクラス・受講する授業を変えたら、すぐに作り直す）
-        'subject_lessons_ttl_seconds' => 60, // 授業ごとの「その日の時限とクラス」（SubjectLessonCache）
-        'roster_ttl_seconds' => 60,          // 授業ごとの「その日の受講生とクラス」（LessonRoster。受講生の追加・休学の登録は、この秒数で反映）
+        'room_lessons_ttl_seconds' => 24 * 3600, // 教室ごとの「その日の授業」（ClassroomLessonCache。全校の分を1日に1回作る。時間割・生徒のクラス・受講する授業・生徒ごとの教室を変えたら、すぐに作り直す）
+        'subject_lessons_ttl_seconds' => 60, // 授業ごとの「その日の時限とクラス」（SubjectLessonCache。時間割・生徒のクラス・受講する授業を変えたら、すぐに作り直す）
+        'roster_ttl_seconds' => 60,          // 授業ごとの「その日の受講生とクラス」（LessonRoster。クラス・受講する授業を変えたら、すぐに作り直す。休学の登録は、この秒数で反映）
         'build_lock_seconds' => 10,          // 作り直しのロックを持っていられる秒数
         'build_wait_seconds' => 5,           // ほかのリクエストの作り直しを待つ秒数（過ぎたら自分で作る）
     ],
@@ -99,6 +95,7 @@ return [
     ],
 
     // 記録を残す日数（これより古い記録は、1日1回消す。消し方は下の prune）
+    //   同じときに、データベースに行がない顔写真のファイルと、期限が切れたキャッシュも消す（App\Services\Retention の OrphanFaceImages・ExpiredCache）
     //   match_logs … 顔認証の照合ログ（出席記録からのつながりは消えるが、出席記録そのものは残る）
     //   card_reads … 入校証をタッチした記録（だれが・いつ。居場所の記録になるので短めにする）
     //   face_samples_days_after_leave … 照合の対象から外した（卒業・退学・停止）生徒の顔写真と特徴量を、外してから何日残すか

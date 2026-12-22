@@ -52,6 +52,19 @@ class FaceScreensFiltersTest extends TestCase
             ->create(['student_id' => $this->registered->id, 'similarity' => 0.2, 'margin' => null, 'accepted' => false]);
     }
 
+    // 今のモデルの写真が1枚もないときの「登録品質」の並び替え（比べる値がないので、学籍番号の順）
+    public function test_sorting_by_quality_without_any_usable_photo(): void
+    {
+        FaceSample::query()->update(['model_version' => 'old-model']);
+
+        foreach (['asc', 'desc'] as $direction) {
+            $numbers = $this->get(route('admin.faces.index', ['sort' => 'quality', 'direction' => $direction]))->assertOk()
+                ->viewData('students')->pluck('student_number')->all();
+            $this->assertCount(3, $numbers);
+            $this->assertSame(collect($numbers)->sort()->values()->all(), $numbers);
+        }
+    }
+
     public function test_photo_list_filters(): void
     {
         $names = fn (array $query): array => $this->get(route('admin.faces.index', $query))->assertOk()

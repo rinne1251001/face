@@ -36,8 +36,8 @@ use Illuminate\Http\Response;
 // 出席URL（/remote/{token}。App\Models\RemoteLink）：生徒が自分の端末で出席を記録する。ログインはいらない
 //   流れ：画面を開く（show）→ 学籍番号とキーワード（identify）→ 顔認証（store）
 //     identify … 受付時間か → キーワードが合うか → その日のその時限に授業があるか → 学籍番号の生徒が受講者か
-//                → 顔写真があるか → 記録済みか。すべて通れば、生徒をセッションに入れて、使い捨ての値を1つ発行する
-//                生徒の名前と、出欠の種類（出席・遅刻・公欠・欠席）は、まだ返さない
+//                → 顔写真があるか。すべて通れば、生徒をセッションに入れて、使い捨ての値を1つ発行する
+//                生徒の名前も、記録済みかも、出欠の種類（出席・遅刻・公欠・欠席）も、まだ返さない
 //                （URL とキーワードを知っている人が、学籍番号からクラスメートの名前や出欠を調べられないように）
 //     store    … セッションの生徒の顔とだけ比べる（入校証ありの受付と同じ MatchFace の verify。学籍番号は、入校証の代わり）
 //                一致したら、記録の方法を URL（AttendanceMethod::Url）にして記録する。名前と出欠の種類を返すのはここ
@@ -81,7 +81,7 @@ class RemoteCheckinController extends Controller
     // 学籍番号とキーワード（合っていれば、顔認証に進む）
     //   返事で、学籍番号が「ある・ない」「受講者・受講者でない」を区別しない（どちらも invalid の同じ文）
     //   授業があるかは、学籍番号を調べる前に確かめる（授業がないことは、学籍番号が正しいかとは関係がない）
-    //   顔写真がない（no_face）・記録済み（already）は、受講者だとわかってから返すので、キーワードを知っている人には
+    //   顔写真がない（no_face）は、受講者だとわかってから返すので、キーワードを知っている人には
     //   「この学籍番号の生徒が、この授業の受講者だ」ということまではわかる。クラスメートどうしで知っていることなので、受け入れる
     public function identify(RemoteIdentifyRequest $request, RemoteLink $remoteLink, ChallengeIssuer $issuer): JsonResponse
     {
@@ -129,18 +129,8 @@ class RemoteCheckinController extends Controller
             ));
         }
 
-        // 6. もう記録があれば、顔認証はしない（出欠の種類は言わない。顔が一致するまでは、本人かわからないため）
-        $recorded = Attendance::query()
-            ->where('student_id', $student->id)
-            ->where('subject_id', $subject->id)
-            ->where('date', $remoteLink->date)
-            ->where('period', $remoteLink->period)
-            ->exists();
-        if ($recorded) {
-            return CheckinResource::reply(CheckinReply::of(CheckinResult::Already, 'この授業は、もう記録されています。'));
-        }
-
-        // 7. 顔認証へ：生徒をセッションに入れて、使い捨ての値を1つ発行する
+        // 6. 顔認証へ：生徒をセッションに入れて、使い捨ての値を1つ発行する
+        //    もう記録があっても、ここでは言わない（顔が一致するまでは、本人かわからないため。記録済みは store() が、顔が一致したあとで返す）
         //    まだ使われていない値は、出席URL・ブラウザのセッションごとに数える（多すぎると 0 個。ChallengeIssuer::issue()）
         $request->session()->put(self::SESSION_KEY.$remoteLink->id, $student->id);
         $source = ['remote_link_id' => $remoteLink->id];

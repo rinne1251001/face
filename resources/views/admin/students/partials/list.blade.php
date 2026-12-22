@@ -31,6 +31,10 @@
                     <td>{{ $enrollment->attend_number ?? '未定' }}</td>
                     <td>
                         <span class="badge-status {{ $student->is_active ? 'active' : 'inactive' }}">{{ $student->is_active ? '有効' : '停止中' }}</span>
+                        {{-- 年度が終わる前に年度更新をした、卒業・退学する生徒：いつまで有効か --}}
+                        @if ($student->activeUntil() !== null)
+                            <span class="muted">（{{ $student->activeUntil()->format('n/j') }}まで）</span>
+                        @endif
                         {{-- 今日、休学中・退学済みなら、その印も出す --}}
                         @foreach ($student->leaves as $leave)
                             <span class="badge-status inactive">{{ $leave->isWithdrawal() ? '退学' : '休学中' }}</span>

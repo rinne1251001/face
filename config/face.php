@@ -15,7 +15,8 @@ return [
     'max_samples_per_request' => 10,
 
     // なりすまし対策（Human の antispoof・liveness。0〜1 で、1 に近いほど本物の顔）
-    //   ブラウザの face-quality.js の minReal・minLive と同じ値にする。初期値は仮なので、教室で実測して決める
+    //   しきい値は、ここだけに書く（サーバーの判定 LivenessCheck と、ブラウザの判定 face-engine.js の両方が使う。
+    //   ブラウザには、画面の partials.face-config で渡す）。初期値は仮なので、教室で実測して決める
     'min_real' => (float) env('FACE_MIN_REAL', 0.4),
     'min_live' => (float) env('FACE_MIN_LIVE', 0.6),
 

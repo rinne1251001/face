@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Models\Concerns\ReadsClock;
 use App\Observers\FaceIndexObserver;
 use App\Observers\RosterObserver;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,25 +24,33 @@ class Student extends Model
     // 学籍番号の長さの上限（students.student_number の長さ。入力のチェックで使う）
     public const NUMBER_MAX = 20;
 
-    // deactivated_at は入れない（is_active を変えたときに booted() が自動で入れる。画面からは受け取らない）
+    // deactivated_at・deactivates_on は入れない（is_active を変えたときに booted() が自動で変える。画面からは受け取らない）
     protected $fillable = ['name', 'furigana', 'student_number', 'is_active'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['is_active' => 'boolean', 'deactivated_at' => 'immutable_datetime'];
+        return ['is_active' => 'boolean', 'deactivated_at' => 'immutable_datetime', 'deactivates_on' => 'immutable_date'];
     }
 
     // 照合の対象から外した日時（deactivated_at）を記録する。対象に戻したら空にする
     //   顔写真と特徴量は、この日時から config/school.php の retention.face_samples_days_after_leave 日たつと消える（FaceSample::prunable()）
-    //   query()->update() で is_active を変えるときは、ここを通らないので deactivated_at も一緒に入れる（AcademicYearController）
+    //   決めておいた「外す日」（deactivates_on）は、管理者が手で外した・戻したときに取り消す（手で変えた内容を、あとから自動で変えないように）
+    //   query()->update() で is_active を変えるときは、ここを通らないので、どちらも一緒に入れる（DeactivateStudents）
     protected static function booted(): void
     {
         static::saving(static function (Student $student): void {
             if ($student->isDirty('is_active')) {
                 $student->deactivated_at = $student->is_active ? null : self::clockNow();
+                $student->deactivates_on = null;
             }
         });
+    }
+
+    // いつまで照合の対象か（年度が終わる前に年度更新をした、卒業・退学する生徒。年度の最終日。決まっていない・もう外れているなら null）
+    public function activeUntil(): ?CarbonImmutable
+    {
+        return $this->is_active ? $this->deactivates_on?->subDay() : null;
     }
 
     // 受講する授業（1つ以上）

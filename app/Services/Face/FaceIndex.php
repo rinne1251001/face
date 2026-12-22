@@ -33,13 +33,15 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * 全校の平均ベクトル（identify()・そっくりさんの紐づけ FaceLookalikes が使う）の置き場所
  *   上の 1・2 と、3. キャッシュ（生体データ用の鍵で暗号化してから置く。FaceDataEncrypter。storage/framework/cache に平文の特徴量を残さない）
- *   どれもキーに版番号（FaceIndexVersion）が入るので、古い索引は使われない。
+ *   1・2 はキーに版番号（FaceIndexVersion）を入れる。3 はキーを1つに決めて、中身に版番号を入れ、作り直すたびに上書きする
+ *     （版ごとに別のキーにすると、file キャッシュでは前の版のファイルが残り続ける。消した生徒の特徴量が保持期間を過ぎても残り、ディスクも埋まる）
+ *   どちらも、いまの版と違う索引は使わない（ほかのリクエストが作り直しているあいだだけ、直前の版を使う）。
  *   版が上がったら、RebuildFaceIndex（ジョブ）が先に作り直しておく。
  */
 final class FaceIndex
 {
     public function __construct(
-        private readonly CacheRepository $cache, // 全校の索引の置き場所（キーに版番号が入るので、サーバーごとでもよい）
+        private readonly CacheRepository $cache, // 全校の索引の置き場所（中身に版番号が入るので、サーバーごとでもよい）
         // 全校の平均ベクトルは、暗号化してからキャッシュに置く（生体データ用の鍵。FaceDataEncrypter）
         //   使うのは encryptString()・decryptString() だけなので、その2つがある StringEncrypter で受け取る
         //   （Encrypter の契約にはこの2つがない。PHPStan が .env の APP_KEY に左右されずに確かめられるように）
@@ -152,28 +154,26 @@ final class FaceIndex
      */
     public function currentCentroids(): array
     {
-        $current = $this->version->current(fresh: true);
-        $key = $this->centroidKey($current);
-        $latestKey = "face_centroids_enc:{$this->modelVersion}:latest";
+        $version = $this->version->current(fresh: true);
 
-        $found = $this->memory->centroids($key) ?? $this->decrypt($this->cache->get($key));
+        $found = $this->memory->centroids($this->memoryKey($version)) ?? $this->stored($version);
         if ($found !== null) {
-            return $this->toMemory($key, $found);
+            return $this->toMemory($version, $found);
         }
 
         $store = $this->cache->getStore();
         if (! $store instanceof LockProvider) {
-            return $this->toMemory($key, $this->rebuild($key, $latestKey));
+            return $this->toMemory($version, $this->rebuild($version));
         }
 
         // ほかのリクエストが作っていれば、でき上がるのを待つ（待っても終わらなければ、ここで作る）
         try {
-            return $this->toMemory($key, $store->lock("{$key}:build", $this->buildLockSeconds)->block(
+            return $this->toMemory($version, $store->lock($this->cacheKey().':build', $this->buildLockSeconds)->block(
                 $this->buildWaitSeconds,
-                fn (): array => $this->decrypt($this->cache->get($key)) ?? $this->rebuild($key, $latestKey),
+                fn (): array => $this->stored($version) ?? $this->rebuild($version),
             ));
         } catch (LockTimeoutException) {
-            return $this->toMemory($key, $this->decrypt($this->cache->get($key)) ?? $this->rebuild($key, $latestKey));
+            return $this->toMemory($version, $this->stored($version) ?? $this->rebuild($version));
         }
     }
 
@@ -373,35 +373,35 @@ final class FaceIndex
      */
     private function centroids(): array
     {
-        $key = $this->centroidKey($this->version->current());
-        $latestKey = "face_centroids_enc:{$this->modelVersion}:latest";
-
-        $inMemory = $this->memory->centroids($key);
+        $inMemory = $this->memory->centroids($this->memoryKey($this->version->current()));
         if ($inMemory !== null) {
             return $inMemory;
         }
 
-        $cached = $this->decrypt($this->cache->get($key));
+        // ここからは DB の版を読み直す（数秒だけ置いてある前の版で作り直して、新しい索引を上書きしないように）
+        $version = $this->version->current(fresh: true);
+        $cached = $this->stored($version);
         if ($cached !== null) {
-            return $this->toMemory($key, $cached);
+            return $this->toMemory($version, $cached);
         }
 
         $store = $this->cache->getStore();
         if (! $store instanceof LockProvider) {
-            return $this->toMemory($key, $this->rebuild($key, $latestKey));
+            return $this->toMemory($version, $this->rebuild($version));
         }
 
-        $lock = $store->lock("{$key}:build", $this->buildLockSeconds);
+        $lock = $store->lock($this->cacheKey().':build', $this->buildLockSeconds);
         if ($lock->get()) {
             try {
-                return $this->toMemory($key, $this->rebuild($key, $latestKey));
+                // ロックを取るまでの間に、ほかのリクエストが作り終えていることもある
+                return $this->toMemory($version, $this->stored($version) ?? $this->rebuild($version));
             } finally {
                 $lock->release();
             }
         }
 
-        // ほかのリクエストが作り直している：直前の版があれば、待たずにそれを使う（メモリには置かない）
-        $stale = $this->decrypt($this->cache->get($latestKey));
+        // ほかのリクエストが作り直している：置いてあるのが直前の版でも、待たずにそれを使う（メモリには置かない）
+        $stale = $this->stored(null);
         if ($stale !== null) {
             return $stale;
         }
@@ -409,26 +409,51 @@ final class FaceIndex
         // 直前の版もない（最初の1回）ときだけ、でき上がるのを待つ
         // 待っても終わらなければ、500 にせず、このリクエストで作る（同じ版を2回作ることになるが、照合は止めない）
         try {
-            return $this->toMemory($key, $lock->block($this->buildWaitSeconds, function () use ($key, $latestKey): array {
-                return $this->decrypt($this->cache->get($key)) ?? $this->rebuild($key, $latestKey);
-            }));
+            return $this->toMemory($version, $lock->block(
+                $this->buildWaitSeconds,
+                fn (): array => $this->stored($version) ?? $this->rebuild($version),
+            ));
         } catch (LockTimeoutException) {
-            return $this->toMemory($key, $this->decrypt($this->cache->get($key)) ?? $this->rebuild($key, $latestKey));
+            return $this->toMemory($version, $this->stored($version) ?? $this->rebuild($version));
         }
     }
 
-    private function centroidKey(int $version): string
+    // メモリ（プロセスのメモリ・APCu）に置くときのキー（版ごと。前の版は、期限が来るか、入れ替わると消える）
+    private function memoryKey(int $version): string
     {
-        return "face_centroids_enc:{$this->modelVersion}:v{$version}";
+        return "{$this->cacheKey()}:v{$version}";
+    }
+
+    // キャッシュに置くときのキー（いつも同じ。版は中身に入れて、作り直すたびに上書きする）
+    private function cacheKey(): string
+    {
+        return "face_centroids_enc:{$this->modelVersion}";
+    }
+
+    /**
+     * キャッシュに置いてある全校の平均ベクトル（ない・版が違う・読めないときは null）
+     *
+     * @param  int|null  $version  この版のものだけ（null なら、どの版でもよい）
+     * @return array<int, string>|null
+     */
+    private function stored(?int $version): ?array
+    {
+        $value = $this->cache->get($this->cacheKey());
+        if (! is_array($value) || ($version !== null && ($value['version'] ?? null) !== $version)) {
+            return null;
+        }
+
+        return $this->decrypt($value['payload'] ?? null);
     }
 
     /** @return array<int, string> */
-    private function rebuild(string $key, string $latestKey): array
+    private function rebuild(int $version): array
     {
         $built = $this->buildCentroids();
-        $payload = $this->encrypter->encryptString(serialize($built));
-        $this->cache->put($key, $payload, now()->addDay());
-        $this->cache->put($latestKey, $payload, now()->addWeek()); // 次に版が上がったときの「直前の版」
+        $this->cache->put($this->cacheKey(), [
+            'version' => $version,
+            'payload' => $this->encrypter->encryptString(serialize($built)),
+        ], now()->addWeek());
 
         return $built;
     }
@@ -439,9 +464,9 @@ final class FaceIndex
      * @param  array<int, string>  $centroids
      * @return array<int, string>
      */
-    private function toMemory(string $key, array $centroids): array
+    private function toMemory(int $version, array $centroids): array
     {
-        $this->memory->putCentroids($key, $centroids, $this->memoryTtlSeconds);
+        $this->memory->putCentroids($this->memoryKey($version), $centroids, $this->memoryTtlSeconds);
 
         return $centroids;
     }

@@ -61,6 +61,17 @@
         border: 1px solid currentColor;
         white-space: nowrap;
     }
+    /* 入校証だけで記録した打刻の印（顔は確かめていない）。「要確認」ではないので、目立たない色にする */
+    .card-badge {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 6px;
+        border-radius: 4px;
+        font-size: 0.75em;
+        color: #555;
+        border: 1px solid currentColor;
+        white-space: nowrap;
+    }
     /* 表の上の「要確認の打刻が n 件あります」 */
     .review-note {
         display: flex;
@@ -104,17 +115,21 @@
                 <p class="mt-12">この日（{{ $dayLabel }}曜日）に、このクラスの生徒が受講する授業はありません。</p>
             @else
                 {{-- 遅れて届いた打刻（回線が切れていて、端末にためておいたもの）。端末の時刻で判定しているので、先生が確かめる --}}
-                @if ($reviewCount > 0)
+                @if ($reviewIds !== [])
                     <form class="review-note" method="POST" action="{{ route('teacher.classes.attendance.review', $schoolClass) }}">
                         @csrf
                         <input type="hidden" name="date" value="{{ $date->toDateString() }}">
+                        {{-- 画面に「要確認」と出している記録だけを、確認済みにする（このあとで届いた打刻は、残る） --}}
+                        @foreach ($reviewIds as $reviewId)
+                            <input type="hidden" name="ids[]" value="{{ $reviewId }}">
+                        @endforeach
                         <span>
-                            <strong>要確認の打刻が {{ $reviewCount }} 件あります。</strong>
-                            あとから届いた打刻、手動の記録と食い違う打刻、入校証だけの打刻、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
+                            <strong>要確認の打刻が {{ count($reviewIds) }} 件あります。</strong>
+                            あとから届いた打刻、手動の記録と食い違う打刻、出席URLで同じ端末から何人も記録した打刻です（表の「要確認」に、マウスを乗せると理由が出ます）。
                             出欠が違っていれば、下の表で変えて「反映」してください。
                         </span>
                         @if ($lockReason === null)
-                            <button class="btn">{{ $reviewCount }}件を確認済みにする</button>
+                            <button class="btn">{{ count($reviewIds) }}件を確認済みにする</button>
                         @endif
                     </form>
                 @endif
@@ -177,6 +192,9 @@
                                                         <option value="{{ $value }}" @selected($selected === $value)>{{ $label }}</option>
                                                     @endforeach
                                                 </select>
+                                                @if ($attendance?->method === \App\Enums\AttendanceMethod::Card)
+                                                    @include('teacher.partials.card-badge')
+                                                @endif
                                                 @if ($attendance?->needs_review)
                                                     @include('teacher.partials.review-badge', ['attendance' => $attendance])
                                                 @endif
@@ -191,8 +209,8 @@
                     </div>
                     {{-- 画面に出している、変える前の出欠（全セル分）。画面を開いたあとで記録が変わったセルを、気づかずに上書きしないため --}}
                     <input type="hidden" name="before" autocomplete="off" value="{{ json_encode($shown ?? []) }}">
-                    @if ($errors->has('statuses') || $errors->has('date'))
-                        <p class="warn">{{ $errors->first('statuses') ?: $errors->first('date') }}</p>
+                    @if ($errors->hasAny(['statuses', 'date', 'ids']))
+                        <p class="warn">{{ $errors->first('statuses') ?: $errors->first('date') ?: $errors->first('ids') }}</p>
                     @endif
                     @if ($lockReason === null)
                         <button class="btn mt-4" id="class-attendance-apply">反映</button>

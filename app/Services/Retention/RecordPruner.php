@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Retention;
 
+use App\Actions\Roster\DeactivateStudents;
+use App\Actions\Roster\EndTeacherLogins;
 use App\Services\Face\MatchLogStats;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\MassPrunable;
@@ -18,6 +20,9 @@ use Psr\Clock\ClockInterface;
  *   ・MassPrunable（照合ログ・タッチの記録・使い捨ての値・送られた特徴量）… chunk 行ずつ DELETE する
  *   ・Prunable（顔写真）… 1行ずつ prune() する（画像のファイルも消え、照合の版も上がる）
  *   照合ログの日ごとの集計（MatchLogStats）も、ここで進めて、照合ログと同じ保持期間で消す（cron がない環境でも、1日1回は進むように）
+ *   年度が終わって、卒業・退学した生徒を照合の対象から外すこと（DeactivateStudents）と、続けない教師の「ログイン可」を外すこと（EndTeacherLogins）も、
+ *     1日1回なので、ここで先にする（その生徒の顔写真は、この日から保持期間を数える）
+ *   行ではないもの … データベースに行がない顔写真のファイル（OrphanFaceImages）・期限が切れたキャッシュ（ExpiredCache）も、最後に消す
  *   時間（$budgetSeconds 秒）を使い切ったら、そこでやめる。残りは次に呼ばれたときに続ける
  */
 final readonly class RecordPruner
@@ -31,6 +36,10 @@ final readonly class RecordPruner
         private MatchLogStats $matchLogStats,
         private ClockInterface $clock,
         private int $matchLogDays, // 照合ログを残す日数（config/school.php の retention.match_logs_days）
+        private DeactivateStudents $deactivateStudents,
+        private EndTeacherLogins $endTeacherLogins,
+        private OrphanFaceImages $orphanImages,
+        private ExpiredCache $expiredCache,
     ) {}
 
     /**
@@ -40,6 +49,10 @@ final readonly class RecordPruner
     public function run(?float $budgetSeconds = null): bool
     {
         $deadline = $budgetSeconds === null ? null : microtime(true) + $budgetSeconds;
+
+        // 年度更新で決めておいた日になった、卒業・退学した生徒と、続けない教師
+        $this->deactivateStudents->applyDue();
+        $this->endTeacherLogins->applyDue();
 
         // 照合ログの集計を昨日の分まで進め、保持期間を過ぎた日の集計を消す
         $today = CarbonImmutable::instance($this->clock->now())->startOfDay();
@@ -60,7 +73,10 @@ final readonly class RecordPruner
             }
         }
 
-        return true;
+        // 顔写真の行を消し終えたあとで調べる
+        $this->orphanImages->prune();
+
+        return $this->expiredCache->prune($deadline);
     }
 
     /**

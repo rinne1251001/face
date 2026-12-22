@@ -12,8 +12,8 @@ use Carbon\CarbonInterface;
 
 // 授業ごとの「その日の時限と、時限ごとのクラス」のキャッシュ（先生の受付で、受付のたびに計算しないように）
 //   Subject::periodsOn()・classIdsOn() は、受講生全員とその在籍を読むので、受講生の多い授業では重い
-//   教室のカメラの ClassroomLessonCache と同じく、キーに時間割の版（TimetableVersion）を入れる
-//   版を上げない変更（生徒のクラス替え・受講生の追加など）は、config/school.php の cache.subject_lessons_ttl_seconds 秒たてば反映される
+//   教室のカメラの ClassroomLessonCache と同じく、キーに時間割と名簿の版（TimetableVersion::withRoster()）を入れるので、
+//   時間割・生徒のクラス・受講する授業を変えたら、すぐに作り直される
 //   受講生のクラスは SubjectClassMap（SQL 1本）で求める
 final readonly class SubjectLessonCache
 {
@@ -45,7 +45,7 @@ final readonly class SubjectLessonCache
     private function dayOf(Subject $subject, CarbonInterface $date): array
     {
         $day = $date->toDateString();
-        $key = sprintf('subject_lessons:f%d:%s:v%d:%d', self::FORMAT, $day, $this->timetable->current(), $subject->id);
+        $key = sprintf('subject_lessons:f%d:%s:v%s:%d', self::FORMAT, $day, $this->timetable->withRoster(), $subject->id);
 
         return $this->cache->remember($key, $this->ttlSeconds, function () use ($subject, $date): array {
             $subject->loadMissing(['academicYear', 'schedules']);

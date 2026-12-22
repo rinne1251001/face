@@ -10,6 +10,7 @@ use App\Services\Face\MatchLogStats;
 use App\Services\Retention\RecordPruner;
 use Carbon\CarbonImmutable;
 use Database\Factories\MatchLogFactory;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\BuildsSchool;
@@ -41,6 +42,27 @@ class MatchLogStatsTest extends TestCase
         MatchLogFactory::new()->rejected()->at(CarbonImmutable::parse('2026-12-14 10:00'))->create(['student_id' => $this->a->id]);
         $this->log('2026-12-16 08:31', $this->a);
         $this->log('2026-12-16 08:32', $this->a, $this->b);
+    }
+
+    // 数えている途中で、別のリクエストが集計を進めても、1日分が抜けたり、2回数えたりしない
+    public function test_totals_do_not_change_when_aggregation_advances_while_counting(): void
+    {
+        $advance = true;
+        DB::listen(function (QueryExecuted $query) use (&$advance): void {
+            if ($advance && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'match_log_stats_state')) {
+                $advance = false; // 「どこまで集計したか」を読んだ直後に、別のリクエストが集計を終えた
+                app(MatchLogStats::class)->refresh();
+            }
+        });
+
+        $students = $this->stats()->students()->get()->sum('total');
+        $this->assertFalse($advance);
+        $this->stats()->reset();
+        $advance = true;
+        $pairs = $this->stats()->pairs(CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2027-04-01'))->selectRaw('sum(high) as high, sum(low) as low')->first();
+        $this->assertFalse($advance);
+
+        $this->assertSame([6, 3, 1], [(int) $students, (int) $pairs?->high, (int) $pairs?->low]);
     }
 
     public function test_totals_are_the_same_before_during_and_after_aggregation(): void

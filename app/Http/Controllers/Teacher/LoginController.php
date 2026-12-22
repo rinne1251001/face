@@ -10,6 +10,7 @@ use App\Models\Teacher;
 use App\Services\Auth\LoginAttempts;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinTime;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -39,8 +40,9 @@ class LoginController extends Controller
         //   先に数えるので、同時に何回送られても、上限を超えた分は確かめずに断る（LoginAttempts::attempt()）
         $attempts->attempt('teacher', $credentials['login_id'], $ip);
 
-        // can_login が false の教師は、IDとパスワードが合っていてもログインできない
-        if (! Auth::guard('teacher')->attempt($credentials + ['can_login' => true], $request->boolean('remember'))) {
+        // ログインできない設定・ログインできなくなる日を過ぎた教師は、IDとパスワードが合っていてもログインできない（Teacher::canLogin()）
+        $canLogin = static fn (Authenticatable $teacher): bool => $teacher instanceof Teacher && $teacher->canLogin();
+        if (! Auth::guard('teacher')->attemptWhen($credentials, $canLogin, $request->boolean('remember'))) {
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');

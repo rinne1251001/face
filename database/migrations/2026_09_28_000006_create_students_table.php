@@ -18,6 +18,9 @@ return new class extends Migration
             // 照合の対象から外した日時（卒業・退学・停止。対象のあいだは null）
             // 顔写真と特徴量の保持期間を数える起点にする（FaceSample::prunable()。Student::booted() が自動で入れる）
             $table->timestamp('deactivated_at')->nullable();
+            // 照合の対象から外す日（この日の 0 時から対象外。決まっていなければ null）
+            // 年度が終わる前に年度更新をしたときの、卒業・退学する生徒（年度の最終日の次の日。App\Actions\Roster\DeactivateStudents）
+            $table->date('deactivates_on')->nullable();
             $table->timestamps();
 
             // 保持期限を過ぎた顔写真を探すときに使う（FaceSample::prunable()）

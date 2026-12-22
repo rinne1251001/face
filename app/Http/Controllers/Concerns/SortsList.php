@@ -15,7 +15,7 @@ trait SortsList
      * @template TModel of \Illuminate\Database\Eloquent\Model
      *
      * @param  Builder<TModel>  $query  並び替えるクエリ（どのモデルのクエリでも使える）
-     * @param  array<string, mixed>  $columns  並び替えできる列（キー => 列名 または サブクエリ）
+     * @param  array<string, mixed>  $columns  並び替えできる列（キー => 列名 または サブクエリ。null なら、比べる値がないので並び替えを付けない）
      * @param  string  $defaultDirection  URL に向きがないときの向き（照合ログのように「新しい順」から始めたいときは 'desc'）
      * @return array{0: string, 1: 'asc'|'desc'} [実際に使った列のキー, 'asc' か 'desc']
      */
@@ -33,7 +33,9 @@ trait SortsList
             default => $defaultDirection === 'desc' ? 'desc' : 'asc',
         };
 
-        $query->orderBy($columns[$sort], $direction);
+        if ($columns[$sort] !== null) {
+            $query->orderBy($columns[$sort], $direction);
+        }
 
         return [$sort, $direction];
     }

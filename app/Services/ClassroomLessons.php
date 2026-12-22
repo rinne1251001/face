@@ -20,12 +20,17 @@ use Illuminate\Support\Collection;
 //   3. 変則授業・授業変更で、その日の時間割にない時限なら、この授業のほかの曜日の行（1・2と同じ順）
 //   4. それもなければ、クラスのホームルームの教室
 //
+//   生徒ごとに教室を選んでいる受講生（subject_student_rooms）は、上の 1〜4 ではなく、その教室で受ける（決め方は StudentRooms::roomsFor()）
+//
 // 授業1コマ分は LessonSlot で表す（授業・時限・受付時間・教室）
 // 教室のカメラは、この結果を ClassroomLessonCache に入れて使う。受付のたびに生徒の授業を全部読み直すことはしない
 //   クラス未定の受講生がどの教室で受けるか（unassignedHere）も、ここで決めておく
 class ClassroomLessons
 {
-    public function __construct(private readonly SubjectClassMap $classMap) {}
+    public function __construct(
+        private readonly SubjectClassMap $classMap,
+        private readonly StudentRooms $studentRooms, // 生徒ごとに選んだ教室
+    ) {}
 
     /**
      * ある日に、ある教室で行う授業（時限の順。中身は forDay() と同じ）
@@ -48,7 +53,9 @@ class ClassroomLessons
     //                    クラス未定の生徒の教室は「クラスを選ばない行」、なければ授業のどれかの行の教室（roomIds() の $classId が null）
     //                    クラスの授業変更で、この時限にこの授業を受けないクラスがあっても、クラス未定の生徒は止めない
     //                    クラス未定の受講生がいる授業だけ調べる（いなければ false）
-    //   roomClassIds が空で unassignedHere だけの授業も入れる（クラス未定の受講生が、この教室で受けるため。画面の「いまの授業」にも出す）
+    //   studentRooms … 生徒ごとに教室を選んでいる受講生（生徒ID => 教室ID。この時限を受けないクラスの生徒は入れない）
+    //                    この生徒たちは、クラスの教室では受けず、選んだ教室だけで受ける（ClassroomLessonCache::attendsHere()）
+    //   roomClassIds が空で、unassignedHere か studentRooms だけの授業も入れる（クラス未定・教室を選んだ受講生が、この教室で受けるため。画面の「いまの授業」にも出す）
     /** @return array<int, list<LessonSlot>> 教室ID => 授業（授業がない教室は入れない） */
     public function forDay(CarbonInterface $date): array
     {
@@ -64,7 +71,9 @@ class ClassroomLessons
             ->get()
             ->filter(fn (Subject $subject) => $subject->plannedPeriodsOn($date) !== []
                 || $subject->lessonChangesOn($date)->contains('to_subject_id', $subject->id)));
-        $unassigned = $this->classMap->withUnassigned($subjects->map(static fn (Subject $subject): int => $subject->id)->all());
+        $subjectIds = array_values($subjects->map(static fn (Subject $subject): int => $subject->id)->all());
+        $unassigned = $this->classMap->withUnassigned($subjectIds);
+        $chosen = $this->studentRooms->on($date, $subjectIds); // 生徒ごとに教室を選んでいる受講生
 
         $homerooms = $this->homerooms($year);
         $lessons = [];
@@ -86,7 +95,15 @@ class ClassroomLessons
                     ? $this->roomIds($subject, $date, $period, null, $homerooms)
                     : [];
 
-                $roomIds = array_values(array_unique([...$roomIds, ...$unassignedRooms]));
+                // 生徒ごとに教室を選んでいる受講生の教室（クラスの授業変更で、この時限を受けないクラスの生徒は除く）
+                $studentRooms = [];
+                foreach ($chosen[$subject->id] ?? [] as $studentId => ['room_id' => $roomId, 'class_id' => $classId]) {
+                    if (LessonRoster::classTakes($classId, $classIds)) {
+                        $studentRooms[$studentId] = $roomId;
+                    }
+                }
+
+                $roomIds = array_values(array_unique([...$roomIds, ...$unassignedRooms, ...array_values($studentRooms)]));
                 foreach ($roomIds as $roomId) {
                     $lessons[$roomId][] = new LessonSlot(
                         $subject,
@@ -95,6 +112,7 @@ class ClassroomLessons
                         $roomIds,
                         $classesIn[$roomId] ?? [],
                         in_array($roomId, $unassignedRooms, true),
+                        $studentRooms,
                     );
                 }
             }

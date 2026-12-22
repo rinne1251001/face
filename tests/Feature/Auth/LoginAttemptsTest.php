@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature\Auth;
 
 use App\Models\Admin;
+use App\Models\Camera;
 use App\Services\Auth\LoginAttempts;
+use Database\Factories\ClassroomFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
@@ -45,6 +47,25 @@ class LoginAttemptsTest extends TestCase
         // ほかの接続元（学内のパソコン）からは、ログインできる
         $this->login('192.168.1.20', 'password123')->assertRedirect(route('admin.students.index'));
         $this->assertAuthenticated('admin');
+    }
+
+    // 照合順序では同じ ID とみなされる書き方（見えない文字・記号の付いた文字・全角）は、パスワードを確かめる前に断る
+    //   （書き方を替えるたびに、別の ID として数え直され、回数の制限をすり抜けられないように）
+    public function test_lookalike_spellings_of_the_login_id_are_rejected(): void
+    {
+        foreach (["admin\u{200B}_test", 'àdmin_test', "\u{FF41}dmin_test", "admin_test\u{0301}"] as $loginId) {
+            foreach (['/admin/login', '/camera/login', '/teacher/login'] as $url) {
+                $this->post($url, ['login_id' => $loginId, 'password' => 'password123'])
+                    ->assertSessionHasErrors(['login_id' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください。']);
+            }
+        }
+        $this->assertGuest('admin');
+
+        // 教室のカメラの画面のパスワード確認も同じ
+        $camera = Camera::query()->create(['classroom_id' => ClassroomFactory::new()->create()->id, 'login_id' => 'camera_test', 'password' => 'password123', 'can_login' => true]);
+        $this->actingAs($camera, 'camera')
+            ->postJson(route('camera.mode'), ['action' => 'pause', 'login_id' => "teacher\u{200B}_1", 'password' => 'x'])
+            ->assertUnprocessable()->assertJsonValidationErrors(['login_id']);
     }
 
     // 1か所から、止まったあとも送り続けて合計60回（max_per_id の50回より多い）になっても、ほかの接続元の本人はログインできる

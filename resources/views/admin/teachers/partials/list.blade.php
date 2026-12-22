@@ -21,7 +21,7 @@
                     <td>
                         <div>
                             <span class="name"><a href="{{ route('admin.teachers.show', $teacher) }}">{{ $teacher->name }}</a></span>
-                            <span class="subtext">{{ $teacher->can_login ? 'ログイン可' : 'ログイン不可' }}</span>
+                            <span class="subtext">{{ $teacher->canLogin() ? 'ログイン可' : 'ログイン不可' }}{{ $teacher->canLogin() && $teacher->loginUntil() !== null ? '（'.$teacher->loginUntil()->format('n/j').'まで）' : '' }}</span>
                         </div>
                     </td>
                     <td>{{ $teacher->login_id }}</td>

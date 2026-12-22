@@ -41,6 +41,7 @@
 @section('content')
 <main class="main">
     <div class="content-wrapper">
+        @include('partials.face-config')
         <div id="face-register" data-store-url="{{ route('admin.faces.store', $student) }}">
             <div class="page-header">
                 <h1>顔写真の登録：{{ $student->name }}（{{ $student->student_number }}）</h1>

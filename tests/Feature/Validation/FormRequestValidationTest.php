@@ -197,6 +197,8 @@ class FormRequestValidationTest extends TestCase
         $this->post(route('teacher.subjects.attendance.review', $subject), ['date' => '2026-12-17'])
             ->assertSessionHasErrors(['date']);
         $this->post(route('teacher.subjects.attendance.review', $subject), ['date' => self::TODAY])
+            ->assertSessionHasErrors(['ids']); // 画面に出ていた記録の ID を送らない、前の画面
+        $this->post(route('teacher.subjects.attendance.review', $subject), ['date' => self::TODAY, 'ids' => ['1']])
             ->assertSessionHasNoErrors();
     }
 
@@ -212,6 +214,8 @@ class FormRequestValidationTest extends TestCase
         $this->post('/teacher/login', ['login_id' => 'てすと', 'password' => 'x'])
             ->assertSessionHasErrors(['login_id' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください。']);
         $this->post('/admin/login', [])->assertSessionHasErrors(['login_id', 'password']);
+        $this->post('/admin/login', ['login_id' => 'àdmin', 'password' => 'x'])
+            ->assertSessionHasErrors(['login_id' => 'ログインIDは半角英数字、ハイフン(-)、アンダースコア(_)のみで入力してください。']);
         $this->assertNotNull($teacher->id);
     }
 

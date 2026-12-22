@@ -7,7 +7,6 @@ namespace App\Services\Checkin;
 use App\Actions\Checkin\FaceMatchOutcome;
 use App\Actions\Checkin\FaceMatchStatus;
 use App\Enums\AttendanceMethod;
-use App\Enums\TimeSource;
 use App\Models\Attendance;
 use App\Models\Student;
 
@@ -59,11 +58,9 @@ final class CheckinResponse
 
         // 出席URLの「要確認」（同じ端末から何人も記録した。RemoteCheckinController::flagSharedDevice()）は、生徒には知らせない
         //   （遅れて届いた打刻ではないうえ、どうやって見つけているかを教えることになるため）
-        // 入校証だけの記録は、遅れて届いたのでなくても「要確認」になる（RecordAttendance）。毎回のことなので、画面には出さない
         $needsReview = $result === CheckinResult::Recorded
             && array_filter($rows, static fn (array $row): bool => $row['attendance']->needs_review
-                && $row['attendance']->method !== AttendanceMethod::Url
-                && ($row['attendance']->method !== AttendanceMethod::Card || $row['attendance']->time_source === TimeSource::ClientDelayed)) !== [];
+                && $row['attendance']->method !== AttendanceMethod::Url) !== [];
         if ($needsReview) {
             $message .= '（通信が遅れて届いたため、先生の確認が必要です）';
         }

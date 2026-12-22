@@ -17,7 +17,7 @@ class EnsureTeacherCanLogin
     {
         $teacher = $request->user('teacher');
 
-        if ($teacher !== null && ! $teacher->can_login) {
+        if ($teacher !== null && ! $teacher->canLogin()) {
             // 教師のログインだけを終わらせる（同じブラウザで管理者としてログインしていても、そちらは消さない）
             Auth::guard('teacher')->logout();
             $request->session()->regenerateToken();

@@ -13,11 +13,13 @@ use Illuminate\Support\Collection;
  * ある教室で、ある時刻に受付時間の授業と、それをこの教室で受ける生徒（ClassroomAttendees::at() が作る）
  *   lessons  … 受付時間の授業（ClassroomLessonCache の行）
  *   students … 生徒ID => この教室で受ける授業（lessons の添字。受付時間が重なると2つ以上）
+ *
+ * @phpstan-import-type RoomLesson from ClassroomLessonCache
  */
 final readonly class RoomAttendees
 {
     /**
-     * @param  list<array{subject_id: int, subject_name: string, period: int, room_class_ids: list<int|null>, unassigned_here: bool}>  $lessons
+     * @param  list<RoomLesson>  $lessons
      * @param  Collection<int, Subject>  $subjects  授業ID => 授業（lessons の授業）
      * @param  array<int, list<int>>  $students
      */
@@ -66,6 +68,7 @@ final readonly class RoomAttendees
                 [$this->classroomId],
                 $lesson['room_class_ids'],
                 $lesson['unassigned_here'],
+                $lesson['student_rooms'],
             );
         }
 

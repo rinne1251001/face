@@ -123,8 +123,9 @@ class AttendanceController extends Controller
             'away' => $away,   // その日に休学中・退学済みで、表に出していない受講生
             'attendances' => $attendances,
             'summaries' => $summaries,
-            // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
-            'reviewCount' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->count(),
+            // 確認が必要な打刻（回線が切れていて、あとから届いたもの など）の ID。表のセルにも印を付ける
+            //   「確認済みにする」では、この ID を送る（画面を開いたあとで届いた打刻まで、確認済みにしないため）
+            'reviewIds' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->pluck('id')->values()->all(),
             // 出欠を変更できないときの理由（null なら変更できる）
             //   読み取り専用の年度は、授業の年度と、その日を含む年度の両方で見る（update()・review() と同じ。担任のクラスの表と同じ）
             'lockReason' => match (true) {
@@ -139,9 +140,9 @@ class AttendanceController extends Controller
         ]);
     }
 
-    // 遅れて届いた打刻（needs_review）を、まとめて確認済みにする（この授業・この日の分。出欠は変えない）
+    // 遅れて届いた打刻（needs_review）を、まとめて確認済みにする（この授業・この日の、画面に「要確認」と出ていた分。出欠は変えない）
     //   出欠が違っていたときは、表で変えて「反映」する（そのときも印は外れる）
-    //   入力のチェック（日付は今日まで）は ReviewAttendanceRequest
+    //   入力のチェック（日付は今日まで・画面に出ていた記録の ID）は ReviewAttendanceRequest
     public function review(ReviewAttendanceRequest $request, Subject $subject, ConfirmReviews $confirmReviews): RedirectResponse
     {
         // 担当の授業かは、ルートの ->can('manageAttendance', 'subject')（SubjectPolicy）で確かめ済み
@@ -155,6 +156,7 @@ class AttendanceController extends Controller
 
         $count = $confirmReviews->handle(
             Attendance::query()->where('subject_id', $subject->id)->where('date', $date->toDateString()),
+            $request->attendanceIds(),
             $teacher,
         );
 

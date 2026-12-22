@@ -36,7 +36,7 @@
             </div>
 
             <label class="checkbox">
-                <input type="checkbox"><input type="checkbox" name="remember" value="1">
+                <input type="checkbox" name="remember" value="1">
                 <svg><use href="#check" /></svg>
                 ログイン状態を保持する
             </label>

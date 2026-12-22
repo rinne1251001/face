@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Http\Requests\Auth\LoginRequest;
 use App\Models\Camera;
 use App\Models\Teacher;
 use App\Services\Auth\LoginAttempts;
@@ -16,6 +17,7 @@ use Illuminate\Validation\ValidationException;
 //   次のどちらかが合っていれば通す
 //     ・ログインIDを空にして（またはカメラのログインIDで）、このカメラのパスワード
 //     ・先生のログインIDとパスワード（ログインできない設定の先生は通さない）
+//   ログインIDの形は、数える前に確かめる（ログイン画面と同じ。書き方を替えて、回数の制限をすり抜けられないように。LoginRequest）
 //   間違いの数え方（どれも、パスワードを確かめる前に1回分を先に数え、数えたあとで上限を超えていたら断る）
 //     先に数えるので、同時に何回送られても、上限を超えた分は確かめずに断る（合っていたら数え直す）
 //     ・カメラごと・IPアドレスごと：decaySeconds 秒に maxAttempts 回まで（config/school.php の camera_unlock）
@@ -37,9 +39,12 @@ final readonly class CameraUnlock
     public function check(Request $request, Camera $camera): void
     {
         $request->validate([
-            'login_id' => ['nullable', 'string', 'max:50'],
+            'login_id' => ['nullable', 'string', 'max:50', 'regex:'.LoginRequest::LOGIN_ID_PATTERN],
             'password' => ['required', 'string'],
-        ], ['password.required' => 'パスワードを入力してください。']);
+        ], [
+            'login_id.regex' => LoginRequest::LOGIN_ID_MESSAGE,
+            'password.required' => 'パスワードを入力してください。',
+        ]);
 
         // カメラごと・IPアドレスごとに、この1回を先に数える（数えたあとで上限を超えていたら断る。合っていたら数え直す）
         $key = 'camera-unlock:'.$camera->id.'|'.$request->ip();
@@ -80,6 +85,6 @@ final readonly class CameraUnlock
     {
         $teacher = Teacher::where('login_id', $loginId)->first();
 
-        return $teacher !== null && $teacher->can_login && Hash::check($password, $teacher->password);
+        return $teacher !== null && $teacher->canLogin() && Hash::check($password, $teacher->password);
     }
 }

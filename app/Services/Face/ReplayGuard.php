@@ -6,6 +6,7 @@ namespace App\Services\Face;
 
 use App\Models\CheckinEmbedding;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Psr\Clock\ClockInterface;
 
 /**
@@ -73,8 +74,11 @@ final readonly class ReplayGuard
 
     /**
      * 今回の送信を残す（次からの比べる相手にする）
+     *   同じ生徒の同じ特徴量が、もう残っていれば一意制約違反（別の request_id の受付が、同時に先に書いた。呼ぶ側の MatchFace が使い回しとして断る）
      *
      * @param  list<float>  $unitQuery
+     *
+     * @throws UniqueConstraintViolationException
      */
     public function remember(int $studentId, array $unitQuery, string $requestId, ?int $matchLogId): void
     {

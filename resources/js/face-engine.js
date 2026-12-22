@@ -41,7 +41,7 @@ const human = new Human({
         iris: { enabled: false },
         description: { enabled: true },
         emotion: { enabled: false },
-        // ⑥ なりすまし対策（写真・スマホの画面・録画をカメラに向けたものを見分ける。face-quality.js の minReal・minLive）
+        // ⑥ なりすまし対策（写真・スマホの画面・録画をカメラに向けたものを見分ける。しきい値は readLiveness()）
         antispoof: { enabled: true }, // face.real … 本物の顔らしさ（0〜1）
         liveness: { enabled: true },  // face.live … 生きた顔らしさ（0〜1）
     },
@@ -56,6 +56,7 @@ let detectQueue = Promise.resolve(); // 検出を1つずつ順番に実行する
 let overlay = null;                  // { video, canvas }
 let pinned = null;                   // 照合結果の表示 { text, color, until }
 let passStreak = 0;                  // カメラ映像で、続けて合格したフレーム数
+let liveness = null;                 // ⑥ なりすまし対策のしきい値 { minReal, minLive }（init() で画面から読む）
 
 const backendName = () => {
     try { return human.tf.getBackend() ?? ''; } catch { return ''; }
@@ -95,8 +96,22 @@ function snapshot(input) {
     return canvas;
 }
 
+// ⑥ なりすまし対策のしきい値（サーバーの config/face.php の min_real・min_live）を、画面から読む（partials/face-config.blade.php）
+//   minReal … 本物の顔らしさ（Human の antispoof。0〜1）の下限 ／ minLive … 生きた顔らしさ（Human の liveness。0〜1）の下限
+//   ※判定：小さい→緩い、大きい→厳しい
+//   読めなければエラーにする（値がないまま比べると、どんな顔も合格になってしまうため）
+function readLiveness() {
+    const data = document.getElementById('face-config')?.dataset;
+    const values = { minReal: Number.parseFloat(data?.minReal), minLive: Number.parseFloat(data?.minLive) };
+    if (!Object.values(values).every(Number.isFinite)) {
+        throw new Error('顔認証の設定を読み込めませんでした。ページを再読み込みしてください。');
+    }
+    return values;
+}
+
 // 初期化：進み具合を onStatus で画面に知らせる
 export async function init(onStatus = () => { }) {
+    liveness = readLiveness();
     onStatus('計算エンジン（WebGL）を準備しています…');
     // WebGL が使えないと、TensorFlow.js は（Human の wasmPath を見ずに）自動で WASM を試すので、その前に置き場所を教えておく
     //   教えておかないと、いま開いている画面の URL の下を探して 404 になり、そのあとの切り替えもできなくなる
@@ -276,7 +291,7 @@ function checkFace(result, t, singleInCrop, frame, rules, checkSpoof) {
     // ⑥ 本物の顔か（写真・スマホの画面・録画ではないか）。Human は値が 0 のときは入れないので、ないときは 0 とみなす
     const spoof = { real: face.real ?? 0, live: face.live ?? 0 };
     const quality = { ...q.quality, ...spoof }; // ?face-debug の表示に出す
-    if (checkSpoof && (spoof.real < rules.minReal || spoof.live < rules.minLive)) {
+    if (checkSpoof && (spoof.real < liveness.minReal || spoof.live < liveness.minLive)) {
         return fail('写真や画面ではなく、本人がカメラの前に立ってください。', '本人を確認できません', quality);
     }
 

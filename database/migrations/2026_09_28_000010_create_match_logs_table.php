@@ -101,7 +101,8 @@ return new class extends Migration
             $table->string('model_version', 50);
             $table->timestamp('created_at')->useCurrent();
             $table->index(['student_id', 'created_at']);
-            $table->index(['student_id', 'fingerprint']);
+            // 同じ生徒の同じ特徴量は1回だけ（別の request_id で同時に送られても、あとから書いたほうが一意制約違反になり、使い回しとして断る。MatchFace）
+            $table->unique(['student_id', 'fingerprint']);
             $table->index('created_at');
         });
 

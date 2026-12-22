@@ -47,7 +47,7 @@ return [
     |
     */
 
-    'encrypt' => env('SESSION_ENCRYPT', false),
+    'encrypt' => (bool) env('SESSION_ENCRYPT', true), // 検索した氏名・IDm などが入るので、暗号化して置く
 
     /*
     |--------------------------------------------------------------------------

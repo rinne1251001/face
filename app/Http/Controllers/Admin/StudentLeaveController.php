@@ -29,6 +29,8 @@ use Psr\Clock\ClockInterface;
 //   入力エラーは、エラーの袋 leave に入れて、生徒の編集画面に戻す（入力した値は leave_input に入れる。RedirectsToLeaveForm）
 //     ふつうの入力エラー（withInput）にすると、編集画面の授業・照合の対象のチェックが「さっきの入力」として空になってしまうため
 //   入力の形のチェックは StudentLeaveRequest・StudentLeaveEndDateRequest。年度・期間の重なりなど、データベースを見て確かめることはここでする
+//   期間の重なりは、生徒の行をロックしてから確かめて、同じトランザクションで保存する
+//     （ロックしないと、同時に2つ登録したときに、どちらも「重なりなし」になって、重なった期間が両方とも入ってしまうため）
 class StudentLeaveController extends Controller
 {
     use RedirectsToLeaveForm; // leaveEditUrl()・backToLeaveForm()
@@ -63,21 +65,26 @@ class StudentLeaveController extends Controller
             if ($start->isAfter($this->now()->startOfDay())) {
                 return $this->backToLeaveForm($request, $student, ['start_date' => '退学日は、今日か、今日より前の日にしてください（先の日付の退学は、その日になってから登録してください）。']);
             }
-            // 年度更新で結果（進級・卒業など）が決まった在籍は、書き換えない
-            if ($enrollment->result !== null) {
+        }
+
+        // 生徒の行をロックしてから、いまの記録で確かめて、保存する。断るときは、その返事（登録したら null）
+        $refused = DB::transaction(function () use ($request, $student, $year, $enrollment, $data, $start, $end, $withdrawal): ?RedirectResponse {
+            $this->lockStudent($student);
+
+            // 年度更新で結果（進級・卒業など）が決まった在籍は、書き換えない（ロックを待つ間に決まっていることもあるので、読み直す）
+            $enrollment->refresh();
+            if ($withdrawal && $enrollment->result !== null) {
                 $result = Enrollment::RESULTS[$enrollment->result] ?? $enrollment->result;
 
                 return $this->backToLeaveForm($request, $student, ['start_date' => "{$year->label}の在籍は、年度末の結果（{$result}）が決まっているため、退学を登録できません。"]);
             }
-        }
 
-        // ほかの休学・退学と期間が重ならないように（退学の後ろに休学を入れることもできない）
-        $overlap = $student->leaves()->overlapping($start, $end)->orderBy('start_date')->first();
-        if ($overlap !== null) {
-            return $this->backToLeaveForm($request, $student, ['start_date' => "ほかの記録（{$overlap->typeLabel()}：{$overlap->periodLabel()}）と期間が重なっています。"]);
-        }
+            // ほかの休学・退学と期間が重ならないように（退学の後ろに休学を入れることもできない）
+            $overlap = $student->leaves()->overlapping($start, $end)->orderBy('start_date')->first();
+            if ($overlap !== null) {
+                return $this->backToLeaveForm($request, $student, ['start_date' => "ほかの記録（{$overlap->typeLabel()}：{$overlap->periodLabel()}）と期間が重なっています。"]);
+            }
 
-        DB::transaction(function () use ($student, $enrollment, $data, $start, $end, $withdrawal): void {
             $student->leaves()->create([
                 'type' => $data['type'],
                 'start_date' => $start->toDateString(),
@@ -91,7 +98,12 @@ class StudentLeaveController extends Controller
                 $student->update(['is_active' => false]);
                 $student->cards()->update(['is_active' => false]); // 入校証も使用停止（入校証そのものとタッチの記録は残す）
             }
+
+            return null;
         });
+        if ($refused !== null) {
+            return $refused;
+        }
 
         $label = StudentLeave::TYPES[$data['type']];
 
@@ -110,25 +122,36 @@ class StudentLeaveController extends Controller
         $student = $studentLeave->student()->firstOrFail(); // 休学・退学の記録には、必ず生徒がいる（外部キー）
         $end = filled($request->input('end_date')) ? CarbonImmutable::parse($request->string('end_date')->toString()) : null;
 
-        // 変わる日を含む年度が、読み取り専用でないこと（前の最終日と、新しい最終日）
-        foreach ([$studentLeave->end_date, $end] as $date) {
-            $year = $date === null ? null : AcademicYear::containing($date);
-            if ($year !== null && ! $year->isEditable()) {
-                return $this->backToLeaveForm($request, $student, ['end_date' => "{$year->label}は読み取り専用のため、この最終日には変えられません。"], keepInput: false);
+        // 生徒の行をロックしてから、いまの記録で確かめて、保存する。断るときは、その返事（変えたら null）
+        $refused = DB::transaction(function () use ($request, $student, $studentLeave, $end): ?RedirectResponse {
+            $this->lockStudent($student);
+            $studentLeave->refresh(); // ロックを待つ間に、ほかの管理者が変えた最終日を読み直す（取り消されていたら 404）
+
+            // 変わる日を含む年度が、読み取り専用でないこと（前の最終日と、新しい最終日）
+            foreach ([$studentLeave->end_date, $end] as $date) {
+                $year = $date === null ? null : AcademicYear::containing($date);
+                if ($year !== null && ! $year->isEditable()) {
+                    return $this->backToLeaveForm($request, $student, ['end_date' => "{$year->label}は読み取り専用のため、この最終日には変えられません。"], keepInput: false);
+                }
             }
-        }
 
-        // 延ばした分が、ほかの休学・退学と重ならないように
-        $overlap = $student->leaves()
-            ->whereKeyNot($studentLeave->id)
-            ->overlapping($studentLeave->start_date, $end)
-            ->orderBy('start_date')
-            ->first();
-        if ($overlap !== null) {
-            return $this->backToLeaveForm($request, $student, ['end_date' => "ほかの記録（{$overlap->typeLabel()}：{$overlap->periodLabel()}）と期間が重なっています。"], keepInput: false);
-        }
+            // 延ばした分が、ほかの休学・退学と重ならないように
+            $overlap = $student->leaves()
+                ->whereKeyNot($studentLeave->id)
+                ->overlapping($studentLeave->start_date, $end)
+                ->orderBy('start_date')
+                ->first();
+            if ($overlap !== null) {
+                return $this->backToLeaveForm($request, $student, ['end_date' => "ほかの記録（{$overlap->typeLabel()}：{$overlap->periodLabel()}）と期間が重なっています。"], keepInput: false);
+            }
 
-        $studentLeave->update(['end_date' => $end?->toDateString()]);
+            $studentLeave->update(['end_date' => $end?->toDateString()]);
+
+            return null;
+        });
+        if ($refused !== null) {
+            return $refused;
+        }
 
         return redirect()
             ->to($this->leaveEditUrl($request, $student))
@@ -166,5 +189,11 @@ class StudentLeaveController extends Controller
             ->with('status', $withdrawal
                 ? "{$label}を取り消しました。照合の対象に戻しました（入校証は使用停止のままです。使うときは、入校証の画面で戻してください）。"
                 : "{$label}を取り消しました。");
+    }
+
+    // 生徒の行をロックする（トランザクションが終わるまで。同じ生徒の休学・退学の登録と変更が、1つずつ順番に進むように）
+    private function lockStudent(Student $student): void
+    {
+        Student::query()->whereKey($student->id)->lockForUpdate()->firstOrFail(['id']);
     }
 }

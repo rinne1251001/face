@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
-use App\Actions\Checkin\RecordAttendance;
+use App\Actions\Roster\DeactivateStudents;
+use App\Actions\Roster\EndTeacherLogins;
 use App\Http\Controllers\Camera\MatchController as CameraMatchController;
 use App\Http\Requests\Remote\RemoteIdentifyRequest;
 use App\Models\CardRead;
@@ -33,6 +34,8 @@ use App\Services\Face\FaceMemory;
 use App\Services\Face\MatchLogStats;
 use App\Services\Face\ReplayGuard;
 use App\Services\LessonRoster;
+use App\Services\Retention\ExpiredCache;
+use App\Services\Retention\OrphanFaceImages;
 use App\Services\Retention\RecordPruner;
 use App\Services\Retention\RecordPruning;
 use App\Services\SchoolCalendar;
@@ -41,6 +44,7 @@ use App\Services\SubjectClassMap;
 use App\Services\TimetableVersion;
 use App\Support\LockedCache;
 use App\Support\SystemClock;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Foundation\Application;
@@ -99,7 +103,7 @@ class AppServiceProvider extends ServiceProvider
         ));
 
         // 照合の索引は、各サーバーの file キャッシュに置く（config/face.php の index）
-        //   キーに DB の版番号が入っているので、サーバーごとに別々でも古い索引は使われない
+        //   中身に DB の版番号が入っているので、サーバーごとに別々でも古い索引は使われない
         //   （複数台で作り直しを1回にまとめたいなら redis）
         //   復号済みの平均ベクトルは、APCu かプロセスのメモリにも置く（FaceMemory。照合のたびにファイルを読んで復号しない）
         //   置いておく値は FaceMemory が持つので、FaceIndex そのものは使うたびに作り直してよい
@@ -230,11 +234,6 @@ class AppServiceProvider extends ServiceProvider
             config()->integer('school.cache.roster_ttl_seconds', 60),
         ));
 
-        // 出席の記録（入校証だけの記録を「要確認」にするか。config/school.php の checkin.card_only_needs_review）
-        $this->app->bind(RecordAttendance::class, fn (): RecordAttendance => new RecordAttendance(
-            config()->boolean('school.checkin.card_only_needs_review', true),
-        ));
-
         // 保持期間を過ぎた記録を消す（config/school.php の retention）
         //   消す対象：prunable() を持つモデル（使い捨ての値・送られた特徴量を先に、顔写真は最後。顔写真は照合の版を上げるため）
         $this->app->bind(RecordPruner::class, fn (Application $app): RecordPruner => new RecordPruner(
@@ -243,6 +242,17 @@ class AppServiceProvider extends ServiceProvider
             $app->make(MatchLogStats::class),
             $app->make(ClockInterface::class),
             config()->integer('school.retention.match_logs_days', 365),
+            $app->make(DeactivateStudents::class),
+            $app->make(EndTeacherLogins::class),
+            $app->make(OrphanFaceImages::class),
+            $app->make(ExpiredCache::class),
+        ));
+        // 期限が切れたキャッシュ：ふだんのキャッシュ・回数制限の置き場所と、照合の索引を置く file（FaceIndex・FaceLookalikes）
+        $this->app->bind(ExpiredCache::class, fn (Application $app): ExpiredCache => new ExpiredCache(
+            $app->make(CacheManager::class),
+            $app->make(ClockInterface::class),
+            array_values(array_filter(['file', config('cache.default'), config('cache.limiter')], static fn (mixed $name): bool => is_string($name) && $name !== '')),
+            max(1, config()->integer('school.retention.prune.chunk', 500)),
         ));
 
         // 照合ログの日ごとの集計（しきい値は config/face.php。変えると、最初から集計し直す）

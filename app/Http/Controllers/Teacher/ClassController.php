@@ -124,15 +124,16 @@ class ClassController extends Controller
             'columns' => $columns, // ← これがなかったので $columns が未定義になっていた
             'attendances' => $attendances,
             'closedLessons' => $closedLessons,
-            // 確認が必要な打刻（回線が切れていて、あとから届いたもの）の数。表のセルにも印を付ける
-            'reviewCount' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->count(),
+            // 確認が必要な打刻（回線が切れていて、あとから届いたもの など）の ID。表のセルにも印を付ける
+            //   「確認済みにする」では、この ID を送る（画面を開いたあとで届いた打刻まで、確認済みにしないため）
+            'reviewIds' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->pluck('id')->values()->all(),
             // 自分の担当授業なら、列の見出しから授業の画面へ移動できるようにする
             'mySubjectIds' => $teacher->subjects()->pluck('subjects.id')->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)->all(),
         ]);
     }
 
-    // 担任が、遅れて届いた打刻（needs_review）をまとめて確認済みにする（この日の表に出ている記録だけ。出欠は変えない）
-    //   入力のチェック（日付は今日まで）は ReviewAttendanceRequest
+    // 担任が、遅れて届いた打刻（needs_review）をまとめて確認済みにする（この日の表に「要確認」と出ていた記録だけ。出欠は変えない）
+    //   入力のチェック（日付は今日まで・画面に出ていた記録の ID）は ReviewAttendanceRequest
     public function review(ReviewAttendanceRequest $request, SchoolClass $schoolClass, ConfirmReviews $confirmReviews): RedirectResponse
     {
         // 受け持ちのクラスかは、ルートの ->can('manageAttendance', 'schoolClass')（SchoolClassPolicy）で確かめ済み
@@ -149,6 +150,7 @@ class ClassController extends Controller
                 ->where('date', $date->toDateString())
                 ->whereIn('student_id', $students->pluck('id'))
                 ->whereIn('subject_id', $subjects->pluck('id')),
+            $request->attendanceIds(),
             $teacher,
         );
 

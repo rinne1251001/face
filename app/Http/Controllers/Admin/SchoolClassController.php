@@ -285,8 +285,13 @@ class SchoolClassController extends Controller
             : ($schoolClass->exists ? $schoolClass->teachers()->pluck('teachers.id')->map(fn ($id) => (int) $id)->all() : []);
 
         // 担任の候補：ログインできる教師と、いま担任になっている教師（ログインできなくても、外せるように出す）
+        //   この年度が始まるまでにログインできなくなる教師（年度更新で「続けない」にした教師）は、候補に出さない
         $teachers = Teacher::query()
-            ->where(fn ($query) => $query->where('can_login', true)->orWhereIn('id', $selectedTeacherIds))
+            ->where(fn ($query) => $query
+                ->where(fn ($active) => $active
+                    ->where('can_login', true)
+                    ->where(fn ($until) => $until->whereNull('login_ends_on')->orWhere('login_ends_on', '>', $year->start_date->toDateString())))
+                ->orWhereIn('id', $selectedTeacherIds))
             ->orderBy('name')
             ->orderBy('id')
             ->get(['id', 'name', 'login_id', 'can_login']);

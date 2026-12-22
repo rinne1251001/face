@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Admin;
 
+use App\Enums\AttendanceMethod;
 use App\Enums\CheckinMode;
 use App\Models\Attendance;
 use App\Models\Camera;
@@ -81,7 +82,8 @@ class StudentCardIdmTest extends TestCase
         $this->assertSame(self::IDM, StudentCard::query()->forIdm(self::IDM)->sole()->idm);
     }
 
-    public function test_card_only_attendance_needs_review(): void
+    // 入校証だけの記録は「要確認」にしない（出席の表には「入校証」の印を出す。AttendanceReviewTest）
+    public function test_card_only_attendance_does_not_need_review(): void
     {
         $room = ClassroomFactory::new()->create();
         $camera = Camera::query()->create(['classroom_id' => $room->id, 'login_id' => 'camera_test', 'password' => 'password123', 'can_login' => true]);
@@ -89,25 +91,13 @@ class StudentCardIdmTest extends TestCase
         $subject = $this->wednesdaySubject();
         $subject->schedules()->sole()->rooms()->create(['classroom_id' => $room->id]);
         $this->actingAs($camera, 'camera');
-        $students = [];
-        foreach ([self::IDM, 'FEDCBA9876543210'] as $idm) {
-            $students[$idm] = $this->studentOf($subject);
-            $students[$idm]->cards()->create(['idm' => $idm, 'is_active' => true]);
-        }
-        $touch = function (string $idm) use ($students): Attendance {
-            // 毎回のことなので、受付の画面には「要確認」と出さない
-            $this->postJson(route('camera.checkin.card'), ['idm' => $idm, 'request_id' => (string) Str::uuid()])
-                ->assertOk()->assertJsonPath('result', 'recorded')->assertJsonPath('needs_review', false);
+        $this->studentOf($subject)->cards()->create(['idm' => self::IDM, 'is_active' => true]);
 
-            return Attendance::query()->where('student_id', $students[$idm]->id)->sole();
-        };
+        $this->postJson(route('camera.checkin.card'), ['idm' => self::IDM, 'request_id' => (string) Str::uuid()])
+            ->assertOk()->assertJsonPath('result', 'recorded')->assertJsonPath('needs_review', false);
 
-        $attendance = $touch(self::IDM);
-        $this->assertTrue($attendance->needs_review);
-        $this->assertStringContainsString('入校証だけで記録した打刻', $attendance->reviewNote());
-
-        config(['school.checkin.card_only_needs_review' => false]);
-        $this->assertFalse($touch('FEDCBA9876543210')->needs_review);
+        $attendance = Attendance::query()->sole();
+        $this->assertSame([AttendanceMethod::Card, false], [$attendance->method, $attendance->needs_review]);
     }
 
     private function useKeys(string $key, string $previous = ''): void

@@ -121,7 +121,6 @@ class LateCheckinTest extends TestCase
     // 端末の時計が1時間遅れていても、その場でかざしたのなら、届いた時刻で記録する（sent_at との差で見分ける）
     public function test_wrong_clock_is_not_mistaken_for_a_delay(): void
     {
-        config(['school.checkin.card_only_needs_review' => false]); // 入校証だけの記録の「要確認」ではなく、時刻での判定を確かめる
         $this->touch('07:45:00', '07:45:01')->assertOk()->assertJsonPath('result', 'recorded');
 
         $attendance = Attendance::query()->sole();

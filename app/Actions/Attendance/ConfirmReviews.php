@@ -21,12 +21,14 @@ use Illuminate\Support\Facades\DB;
 final class ConfirmReviews
 {
     /**
-     * @param  Builder<Attendance>  $scope  確認済みにしてよい記録（授業・日付・生徒で絞ったもの。画面に出ている記録だけ）
+     * @param  Builder<Attendance>  $scope  確認済みにしてよい記録（授業・日付・生徒で絞ったもの）
+     * @param  list<int>  $shownIds  画面に「要確認」と出ていた記録の ID（この分だけ。画面を開いたあとで届いた打刻は、まだ見ていないので残す）
      * @return int 確認済みにした件数
      */
-    public function handle(Builder $scope, Teacher $teacher): int
+    public function handle(Builder $scope, array $shownIds, Teacher $teacher): int
     {
         $ids = (clone $scope)
+            ->whereKey($shownIds)
             ->where('needs_review', true)
             ->orderBy('id')
             ->pluck('id')

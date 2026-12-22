@@ -15,6 +15,7 @@ use App\Services\Face\FaceIndex;
 use App\Services\Face\LivenessCheck;
 use App\Services\Face\ReplayGuard;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -128,32 +129,39 @@ final readonly class MatchFace
 
         // 4. 使い回し：照合の相手（入校証の持ち主、またはいちばん近かった生徒）の過去の送信と比べる
         $targetId = $cardOwner !== null ? $cardOwner->id : $result->bestStudentId;
+        $replayed = fn (): FaceMatchOutcome => $this->log(
+            $face,
+            ['accepted' => false, 'replay' => true] + $result->toLogAttributes() + $scores + $binding + $source,
+            FaceMatchStatus::Replay,
+            $cardOwner,
+            $source,
+            $submission,
+        );
         if ($targetId !== null && $this->replay->isReplay($targetId, $query, $face->requestId)) {
-            return $this->log(
-                $face,
-                ['accepted' => false, 'replay' => true] + $result->toLogAttributes() + $scores + $binding + $source,
-                FaceMatchStatus::Replay,
-                $cardOwner,
-                $source,
-                $submission,
-            );
+            return $replayed();
         }
 
         // 5. 照合ログと、次からの使い回しの検知に使う特徴量
         //    本人と認めた送信だけ残す（一致しなかった撮り直しどうしを、使い回しと取り違えないように）
         //    2つは1つのトランザクションにする（照合ログだけが残って止まると、その特徴量は、あとで使い回されても見つけられない）
         //    トランザクションの最初の SQL が INSERT なので、一意制約違反のあとの読み直しでも、先に確定した行が読める
-        $log = DB::transaction(function () use ($face, $query, $result, $scores, $binding, $source): MatchLog {
-            $log = MatchLog::query()->createOrFirst(
-                ['request_id' => $face->requestId],
-                $result->toLogAttributes() + $scores + $binding + $source,
-            );
-            if ($log->wasRecentlyCreated && $log->accepted && $log->student_id !== null) {
-                $this->replay->remember($log->student_id, $query, $face->requestId, $log->id);
-            }
+        //    同じ特徴量が、別の request_id で同時に届いたとき：4. の確認は両方とも通るが、特徴量は (student_id, fingerprint) で
+        //    1回しか残せないので、あとから書いたほうが一意制約違反になる（照合ログも取り消される）。使い回しとして断る
+        try {
+            $log = DB::transaction(function () use ($face, $query, $result, $scores, $binding, $source): MatchLog {
+                $log = MatchLog::query()->createOrFirst(
+                    ['request_id' => $face->requestId],
+                    $result->toLogAttributes() + $scores + $binding + $source,
+                );
+                if ($log->wasRecentlyCreated && $log->accepted && $log->student_id !== null) {
+                    $this->replay->remember($log->student_id, $query, $face->requestId, $log->id);
+                }
 
-            return $log;
-        });
+                return $log;
+            });
+        } catch (UniqueConstraintViolationException) {
+            return $replayed();
+        }
         if (! $log->wasRecentlyCreated) {
             // 同じ request_id の受付が、同時に先に書いた（再送が重なった）
             return $this->fromExistingLog($log, $cardOwner, $source, $submission);

@@ -13,7 +13,7 @@ use Carbon\CarbonImmutable;
  * 教室のカメラの受付で、「この教室で、いま受付時間の授業を、この教室で受ける生徒」を求める
  *   1. この教室のその日の授業（ClassroomLessonCache）のうち、$at に受付時間のもの
  *   2. その授業のその時限を受ける生徒（LessonRoster::takersOn()。先生の受付・出席一覧と同じ判定）
- *   3. そのうち、この教室で受ける生徒（ClassroomLessonCache::attendsHere()。クラスごと・クラス未定の生徒の教室）
+ *   3. そのうち、この教室で受ける生徒（ClassroomLessonCache::attendsHere()。生徒ごとに選んだ教室 → なければクラスごと・クラス未定の生徒の教室）
  *   受付のたびに受講生の SQL を出さない（1 と 2 はキャッシュ。授業のモデルを読む SQL 1回だけ）
  *   以前は Camera\MatchController::attendees() にあった処理（受講の判定を LessonRoster にまとめるため、ここに移した）
  */
@@ -47,7 +47,7 @@ final readonly class ClassroomAttendees
                 continue; // キャッシュを作ったあとに削除された授業
             }
             foreach ($this->roster->takersOn($subject, $today, $lesson['period']) as $studentId => $classId) {
-                if (ClassroomLessonCache::attendsHere($lesson, $classId)) {
+                if (ClassroomLessonCache::attendsHere($lesson, $classroomId, $studentId, $classId)) {
                     $students[$studentId][] = $i;
                 }
             }

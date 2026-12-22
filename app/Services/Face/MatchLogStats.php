@@ -105,11 +105,12 @@ final readonly class MatchLogStats
      */
     public function students(?array $studentIds = null): Builder
     {
+        $liveFrom = $this->liveFrom(); // 1回だけ読む（liveLogs() にも同じ日を渡す。別々に読むと、間に集計が進んだとき、その日が抜ける）
         $daily = DB::table(self::STUDENTS)
-            ->where('date', '<', $this->liveFrom()?->toDateString() ?? '1970-01-01')
+            ->where('date', '<', $liveFrom?->toDateString() ?? '1970-01-01')
             ->when($studentIds !== null, static fn (Builder $q): Builder => $q->whereIn('student_id', $studentIds ?? []))
             ->select(['student_id', 'total', 'accepted']);
-        $live = $this->liveLogs()
+        $live = $this->liveLogs($liveFrom)
             ->whereNotNull('student_id')
             ->when($studentIds !== null, static fn (Builder $q): Builder => $q->whereIn('student_id', $studentIds ?? []))
             ->where('spoof', false)
@@ -127,13 +128,13 @@ final readonly class MatchLogStats
      */
     public function pairs(CarbonInterface $from, CarbonInterface $until): Builder
     {
-        $liveFrom = $this->liveFrom();
+        $liveFrom = $this->liveFrom(); // 1回だけ読む（students() と同じ）
         $daily = DB::table(self::PAIRS)
             ->where('date', '>=', $from->toDateString())
             ->where('date', '<', $until->toDateString())
             ->where('date', '<', $liveFrom?->toDateString() ?? '1970-01-01')
             ->select(['pair_key', 'first_id', 'second_id', 'high', 'low']);
-        $live = $this->groupPairs($this->liveLogs()->where('created_at', '>=', $from)->where('created_at', '<', $until));
+        $live = $this->groupPairs($this->liveLogs($liveFrom)->where('created_at', '>=', $from)->where('created_at', '<', $until));
 
         return DB::query()->fromSub($daily->unionAll($live), 'pairs');
     }
@@ -243,11 +244,9 @@ final readonly class MatchLogStats
             );
     }
 
-    // まだ集計していない日の照合ログ
-    private function liveLogs(): Builder
+    // まだ集計していない日の照合ログ（$from は liveFrom() の値。日ごとの集計を読むときと、同じ値を渡す）
+    private function liveLogs(?CarbonImmutable $from): Builder
     {
-        $from = $this->liveFrom();
-
         return DB::table('match_logs')->when($from !== null, static fn (Builder $q): Builder => $q->where('created_at', '>=', $from));
     }
 

@@ -195,8 +195,8 @@ class RemoteCheckinTest extends TestCase
             ->assertJsonPath('message', '受付は 12/16（水）1限 9:00〜9:10 からです。');
     }
 
-    // 記録済みでも、顔認証の前は出欠の種類（公欠・欠席など）を返さない
-    public function test_already_recorded_lesson_does_not_reveal_the_status(): void
+    // 記録済みかどうかも、出欠の種類（公欠・欠席など）も、顔が一致してから返す
+    public function test_already_recorded_is_told_only_after_the_face_matches(): void
     {
         Attendance::query()->create([
             'student_id' => $this->student->id,
@@ -207,12 +207,20 @@ class RemoteCheckinTest extends TestCase
             'method' => AttendanceMethod::Manual,
         ]);
 
-        $response = $this->identify()->assertOk()
-            ->assertJsonPath('result', 'already')
-            ->assertJsonPath('message', 'この授業は、もう記録されています。')
-            ->assertJsonMissingPath('status_label');
-        $this->assertStringNotContainsString('公欠', (string) $response->getContent());
-        $this->assertSame(0, CheckinChallenge::query()->count());
+        // 顔認証の前：記録がない生徒とまったく同じ形の返事
+        $recorded = $this->identify()->assertOk()->assertJsonPath('result', 'ready')->json();
+        $notRecorded = $this->identify(['student_number' => $this->classmate->student_number])->assertOk()->json();
+        $this->assertSame(['result', 'message', 'challenge_nonce', 'challenge_action'], array_keys($recorded));
+        $this->assertSame([array_keys($notRecorded), $notRecorded['message']], [array_keys($recorded), $recorded['message']]);
+
+        // ほかの人の顔では、記録済みかもわからない
+        $this->identify()->assertOk();
+        $this->checkin($this->payload($this->classmate))->assertOk()->assertJsonPath('result', 'mismatch')->assertJsonMissingPath('status_label');
+
+        // 本人の顔なら、記録済みと、その出欠を返す（記録は変えない）
+        $this->identify()->assertOk();
+        $this->checkin($this->payload($this->student))->assertOk()->assertJsonPath('result', 'already')->assertJsonPath('status_label', '公欠');
+        $this->assertSame(AttendanceMethod::Manual, $this->attendanceOf($this->student)->method);
     }
 
     // 顔が一致したら、方法 URL・出席で記録する（9:05 は教室のカメラなら遅刻だが、出席URLの受付時間の中なので出席）

@@ -136,7 +136,7 @@ class AttendanceWritesTest extends TestCase
         $this->assertSame(['absent', 'present', $requestId, null], [$conflict->before_status, $conflict->after_status, $conflict->request_id, $conflict->teacher_id]);
 
         // 先生が確認済みにしたあとで、同じ受付が送り直されても、印は戻らない
-        app(ConfirmReviews::class)->handle(Attendance::query(), $this->teacher);
+        app(ConfirmReviews::class)->handle(Attendance::query(), [$attendance->id], $this->teacher);
         $this->recordCheckin($requestId, $this->today->setTime(8, 45));
         $this->assertFalse(Attendance::query()->sole()->needs_review);
         $this->assertSame(1, AttendanceChange::query()->where('action', AttendanceChange::ACTION_CONFLICT)->count());

@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\DB;
 // 名簿の版（同じ表の、別の行）
 //   生徒のクラス替え・受講する授業の変更で +1 する（RosterObserver・SyncStudentSubjects・生徒の一斉追加）
 //   時間割の版とは分ける：生徒を1人直すたびに、時間割だけで決まるもの（確定した月の出席の集計など）まで作り直さないように
-//   教室ごとの授業（ClassroomLessonCache）は、クラスの受講生がいるかでも変わるので、両方の版（withRoster()）をキーに入れる
+//   教室ごとの授業（ClassroomLessonCache）・授業ごとの時限とクラス（SubjectLessonCache）・授業ごとの受講生（LessonRoster）は、
+//     生徒のクラスや受講でも変わるので、両方の版（withRoster()）をキーに入れる
 //   休学・退学の登録では上げない（その日に通っているかは、LessonRoster がその日の休学の記録で決める）
 final class TimetableVersion
 {

@@ -131,6 +131,7 @@
 <main class="main">
     <div class="content-wrapper">
 
+        @include('partials.face-config')
         {{-- 何限の出席かは、送り先の URL（?period=）で伝える --}}
         {{-- data-card-url … 入校証をかざしたときの送り先 ／ data-checkin-url … 顔認証の送り先 --}}
         {{-- data-challenges-url … 顔認証で使う使い捨ての値をもらう先（face-checkin.js が先にもらっておく） --}}

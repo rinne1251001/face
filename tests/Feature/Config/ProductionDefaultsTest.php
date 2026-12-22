@@ -67,4 +67,14 @@ class ProductionDefaultsTest extends TestCase
             $this->assertTrue(config("database.connections.{$connection}.mask_bindings_in_exception_messages"), $connection);
         }
     }
+
+    // セッション（検索した氏名・IDm などが入る）は、暗号化して置く
+    public function test_sessions_are_encrypted_by_default(): void
+    {
+        $example = (string) file_get_contents(base_path('.env.example'));
+
+        $this->assertStringContainsString("env('SESSION_ENCRYPT', true)", (string) file_get_contents(config_path('session.php')));
+        $this->assertMatchesRegularExpression('/^SESSION_ENCRYPT=true$/m', $example);
+        $this->assertMatchesRegularExpression('/^ADMIN_ALLOWED_IPS=$/m', $example); // 書き忘れたまま、どこからでも開けるようにしない
+    }
 }

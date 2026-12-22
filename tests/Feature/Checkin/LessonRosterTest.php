@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Checkin;
 
+use App\Actions\Roster\SyncStudentSubjects;
 use App\Models\ClassLessonChange;
 use App\Models\SchoolClass;
 use App\Models\Student;
@@ -93,6 +94,21 @@ class LessonRosterTest extends TestCase
 
         $this->assertSame([$this->onLeave->id], array_keys($roster->awayOn($this->subject, $today)));
         $this->assertSame([$this->onLeave->id], array_keys($roster->awayTakersOn($this->subject, $today, 1)));
+    }
+
+    // 受講する授業・クラスを変えたら、キャッシュの期限を待たずに反映する（名簿の版。TimetableVersion::withRoster()）
+    public function test_roster_and_class_changes_apply_immediately(): void
+    {
+        $roster = app(LessonRoster::class);
+        $today = CarbonImmutable::parse(self::TODAY);
+        $this->assertTrue($roster->takes($this->inA, $this->subject, $today, 1));
+        $this->assertFalse($roster->takes($this->inB, $this->subject, $today, 1)); // 1T2 は、1限は受けない
+
+        $this->inB->enrollments()->sole()->update(['school_class_id' => $this->inA->enrollments()->sole()->school_class_id]); // 1T1 へ
+        $this->assertTrue($roster->takes($this->inB, $this->subject, $today, 1));
+
+        app(SyncStudentSubjects::class)->handle($this->inA, $this->year, [], null); // 受講をやめた
+        $this->assertFalse($roster->takes($this->inA, $this->subject, $today, 1));
     }
 
     public function test_attendance_table_checkin_and_head_count_agree(): void

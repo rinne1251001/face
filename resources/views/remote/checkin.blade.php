@@ -209,6 +209,7 @@
     <main class="main">
         <div class="content-wrapper">
 
+            @include('partials.face-config')
             {{-- data-*-url … remote-checkin.js が送る先 --}}
             <div id="remote-checkin" data-identify-url="{{ route('remote.identify', ['remoteLink' => $link->token]) }}" data-checkin-url="{{ route('remote.checkin', ['remoteLink' => $link->token]) }}">
                 <div class="camera-container">

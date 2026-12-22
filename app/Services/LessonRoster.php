@@ -27,11 +27,11 @@ use Illuminate\Support\Facades\DB;
  *        ・クラス未定の生徒（授業の年度に在籍していて、クラスが決まっていない）は、いつも受ける
  *        ・その時限をクラスで分けていない（受けるクラスの一覧が空）なら、全員が受ける
  *        ・そうでなければ、生徒のクラスが、その時限に受けるクラスに入っている（クラスの授業変更を反映）
- *   教室（この教室で受けるか）は、教室のカメラだけが見る別の条件（ClassroomLessonCache::attendsHere()）
+ *   教室（この教室で受けるか）は、教室のカメラだけが見る別の条件（ClassroomLessonCache::attendsHere()。生徒ごとに選んだ教室・クラスの教室）
  *
  * 受講生とクラスは、授業・日付ごとにキャッシュする（受付のたびに受講生の SQL を出さない）
- *   SubjectLessonCache と同じく、キーに時間割の版（TimetableVersion）を入れるので、時間割を変えたらすぐに作り直される
- *   版を上げない変更（受講生の追加・クラス替え・休学の登録など）は、config/school.php の cache.roster_ttl_seconds 秒たてば反映される
+ *   キーに時間割と名簿の版（TimetableVersion::withRoster()）を入れるので、時間割・受講する授業・クラスを変えたら、すぐに作り直される
+ *   版を上げない変更（休学・退学の登録）は、config/school.php の cache.roster_ttl_seconds 秒たてば反映される
  *   作り直すのは、同じ授業・同じ日について1つのリクエストだけ（LockedCache）
  */
 final readonly class LessonRoster
@@ -141,7 +141,7 @@ final readonly class LessonRoster
     private function dayOf(Subject $subject, CarbonInterface $date): array
     {
         $day = $date->toDateString();
-        $key = sprintf('lesson_roster:f%d:%s:v%d:%d', self::FORMAT, $day, $this->timetable->current(), $subject->id);
+        $key = sprintf('lesson_roster:f%d:%s:v%s:%d', self::FORMAT, $day, $this->timetable->withRoster(), $subject->id);
 
         return $this->cache->remember($key, $this->ttlSeconds, fn (): array => $this->build($subject, $day));
     }

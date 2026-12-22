@@ -8,6 +8,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use League\Flysystem\UnableToRetrieveMetadata;
 
 /**
  * 顔写真のファイル（storage/app/private の下。config/face.php の images）
@@ -173,6 +174,29 @@ final readonly class FaceImageStore
         $paths = array_values(array_filter((array) $paths, static fn (string $path): bool => $path !== ''));
         if ($paths !== []) {
             $this->disk->delete($paths);
+        }
+    }
+
+    /**
+     * 置いてある顔写真のファイル（暗号化した写真・暗号化する前の写真・書きかけの .tmp）。ほかのファイル（.gitignore など）は入れない
+     *
+     * @return list<string> face_samples.image_path と同じ形のパス
+     */
+    public function paths(): array
+    {
+        return array_values(array_filter(
+            $this->disk->allFiles($this->directory),
+            static fn (string $path): bool => preg_match('/\.(enc|jpe?g|tmp)$/i', $path) === 1,
+        ));
+    }
+
+    // ファイルを最後に書いた時刻（UNIX 時刻。もうなければ null）
+    public function modifiedAt(string $path): ?int
+    {
+        try {
+            return $this->disk->lastModified($path);
+        } catch (UnableToRetrieveMetadata) {
+            return null; // 調べている間に消えた
         }
     }
 

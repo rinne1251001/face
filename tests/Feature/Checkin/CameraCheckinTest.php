@@ -4,22 +4,30 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Checkin;
 
+use App\Actions\Roster\SyncStudentSubjects;
 use App\Enums\CheckinMode;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\CardRead;
 use App\Models\CheckinEmbedding;
+use App\Models\ClassLessonChange;
 use App\Models\MatchLog;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\ClassroomAttendees;
 use App\Services\Checkin\ClassroomLessonCache;
+use App\Services\Face\EmbeddingShape;
+use App\Services\Face\FaceVector;
+use App\Services\Face\ReplayGuard;
+use App\Services\LessonPlaces;
 use Carbon\CarbonImmutable;
 use Database\Factories\ClassroomFactory;
 use Database\Factories\SchoolClassFactory;
 use Database\Factories\StudentFactory;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -143,6 +151,81 @@ class CameraCheckinTest extends TestCase
         $before = $cache->forClassroom($this->camera->classroom_id, $today)[0]['room_class_ids'];
         $this->student->enrollments()->sole()->update(['school_class_id' => $class->id]);
         $this->assertSame([[null], [$class->id]], [$before, $cache->forClassroom($this->camera->classroom_id, $today)[0]['room_class_ids']]);
+    }
+
+    // 生徒ごとに教室を選んだ受講生は、その教室のカメラだけで受け付ける（生徒のカレンダーに出る教室と同じ）
+    //   選んだ教室は、どのクラスも使っていない教室。クラスのほかの生徒は、これまでどおりクラスの教室
+    public function test_student_with_own_room_attends_only_in_that_room(): void
+    {
+        $own = ClassroomFactory::new()->create();
+        $class = SchoolClassFactory::new()->create(['academic_year_id' => $this->year->id]);
+        $schedule = $this->subject->schedules()->sole();
+        $schedule->rooms()->update(['school_class_id' => $class->id]);
+        $schedule->rooms()->create(['classroom_id' => $own->id]);
+        $moved = $this->studentOf($this->subject, $class->id);
+        $classmate = $this->studentOf($this->subject, $class->id);
+        app(SyncStudentSubjects::class)->handle($moved, $this->year, [$this->subject->id], [$this->subject->id => [self::WEDNESDAY => $own->id]]);
+        $this->assertSame(1, DB::table('subject_student_rooms')->count());
+
+        $today = CarbonImmutable::parse(self::TODAY.' 08:35', config('app.timezone'));
+        $attends = fn (int $roomId): array => array_values(array_intersect(
+            [$moved->id, $classmate->id],
+            app(ClassroomAttendees::class)->at($roomId, $today)->studentIds(),
+        ));
+        $this->assertSame([$classmate->id], $attends($this->camera->classroom_id));
+        $this->assertSame([$moved->id], $attends($own->id));
+
+        // 生徒のカレンダーに出る教室も同じ
+        $place = app(LessonPlaces::class)->forStudent($moved, $class->id);
+        $this->assertSame($own->name, $place(Subject::with('schedules.rooms')->findOrFail($this->subject->id), Carbon::parse(self::TODAY), 1));
+
+        // 教室を選ばないように戻すと、すぐにクラスの教室に戻る
+        app(SyncStudentSubjects::class)->handle($moved, $this->year, [$this->subject->id], []);
+        $this->assertSame([[$moved->id, $classmate->id], []], [$attends($this->camera->classroom_id), $attends($own->id)]);
+    }
+
+    // 選んだ教室にいる生徒のクラスが、授業変更でこの時限を受けないときは、その教室に授業を出さない
+    public function test_own_room_is_closed_when_the_class_does_not_take_the_period(): void
+    {
+        $own = ClassroomFactory::new()->create();
+        $class = SchoolClassFactory::new()->create(['academic_year_id' => $this->year->id]);
+        $moved = $this->studentOf($this->subject, $class->id);
+        DB::table('subject_student_rooms')->insert(['subject_id' => $this->subject->id, 'student_id' => $moved->id, 'day_of_week' => self::WEDNESDAY, 'classroom_id' => $own->id]);
+        $this->studentOf($this->subject, SchoolClassFactory::new()->create(['academic_year_id' => $this->year->id])->id);
+        $cache = app(ClassroomLessonCache::class);
+        $today = CarbonImmutable::parse(self::TODAY);
+        $this->assertCount(1, $cache->forClassroom($own->id, $today));
+
+        ClassLessonChange::query()->create([
+            'group_id' => (string) Str::uuid(), 'type' => 'change', 'school_class_id' => $class->id, 'date' => self::TODAY,
+            'period_start' => 1, 'period_end' => 1, 'from_subject_id' => $this->subject->id, 'to_subject_id' => $this->wednesdaySubject()->id,
+        ]);
+        $this->assertSame([], $cache->forClassroom($own->id, $today));
+    }
+
+    // 同じ特徴量が、別の request_id で同時に届いた：どちらも使い回しの確認を通ってから書こうとしても、記録できるのは1つだけ
+    public function test_same_embedding_with_another_request_id_is_a_replay_even_when_concurrent(): void
+    {
+        $this->camera->updateCheckinState(CheckinMode::Face);
+        $first = $this->facePayload();
+        $second = ['request_id' => (string) Str::uuid()] + $first;
+
+        // 2つ目の「使い回しの確認」が終わった直後（照合ログと特徴量を書く前）に、1つ目が先に確定したことにする
+        $done = false;
+        DB::listen(function (QueryExecuted $query) use (&$done, $first): void {
+            if (! $done && preg_match('/^select .id., .embedding. from .checkin_embeddings./', $query->sql) === 1) {
+                $done = true;
+                $unit = FaceVector::normalize($first['embedding'], app(EmbeddingShape::class), 'embedding');
+                app(ReplayGuard::class)->remember($this->student->id, $unit, $first['request_id'], null);
+            }
+        });
+
+        $this->postJson(route('camera.checkin.store'), $second)->assertOk()->assertJsonPath('result', 'replay');
+        $this->assertTrue($done);
+        $log = MatchLog::query()->sole();
+        $this->assertSame([$second['request_id'], true, false], [$log->request_id, $log->replay, $log->accepted]);
+        $this->assertSame(1, CheckinEmbedding::query()->count());
+        $this->assertSame(0, Attendance::query()->count());
     }
 
     // 入校証＋顔認証：顔認証（store）で一緒に届く IDm も、card と同じ ResolveCardTouch::handle() で確かめる

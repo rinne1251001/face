@@ -200,8 +200,10 @@ class FaceSampleController extends Controller
     // 登録品質で並び替えるための値（良い 4・ふつう 3・要再登録 2・1枚だけ 1・未登録 0）
     //   登録品質は PHP で計算するので、絞り込んだ生徒の分を計算して「生徒ID が○○なら 4」という SQL の式にする
     //   （式に入れるのは、データベースから取り出した生徒ID（数字）だけ）
+    //   全員が未登録（今のモデルの写真が1枚もない）なら null（比べる値がないので、並び替えを付けない。
+    //   定数の 0 を返すと、ORDER BY 0 が「0番目の列」と読まれてエラーになる）
     /** @param  Builder<Student>  $query */
-    private function qualityRank(Builder $query): ExpressionContract
+    private function qualityRank(Builder $query): ?ExpressionContract
     {
         $students = (clone $query)->select('students.id'); // 生徒の ID だけを取り出すクエリ
         $levels = $this->quality->levels($students); // 生徒ID => good／fair／poor（今のモデルの写真が2枚以上の生徒）
@@ -224,7 +226,7 @@ class FaceSampleController extends Controller
         }
 
         // （PHPStan は「SQL の文は、書いたままの文字だけにする」ように求めるが、ここに入るのは intval した生徒ID と数字だけなので安全）
-        return new Expression($cases === '' ? '0' : "case{$cases} else 0 end"); // @phpstan-ignore argument.type
+        return $cases === '' ? null : new Expression("case{$cases} else 0 end"); // @phpstan-ignore argument.type
     }
 
     // URL の値が選択肢のキーなら、その値。そうでなければ ''（すべて）

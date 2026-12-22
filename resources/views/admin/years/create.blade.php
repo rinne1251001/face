@@ -139,6 +139,9 @@
             // （スクリプトに渡すときは変数にしておく。カンマを含む式をそのまま渡すと、Blade が式を途中で区切ることがある）
             $savedAdjustments = array_values((array) old('adjustments', []));
 
+            // 確認の表で、卒業・退学の人数の後ろに付ける文
+            $untilNote = $activeUntil !== null ? '（'.$activeUntil->format('Y/m/d').'までは停止しません）' : '';
+
             // クラスと授業の表の行
             // 入力エラーで戻ってきたときは、さっき入力していた行。そうでなければ、コピー元の年度のクラス・授業
             $rowsFor = fn (string $field, $source) => session()->hasOldInput()
@@ -211,6 +214,14 @@
                     <div>生徒進級</div>
                     @if ($from)
                         <p>{{ $from->label }}に在籍している{{ count($students) }}人が対象です。新入生は、年度を登録したあとで生徒の画面から登録します。</p>
+                        <p>
+                            @if ($activeUntil !== null)
+                                卒業する生徒と、個別調整で「退学」にした生徒は、{{ $from->label }}の最終日（{{ $activeUntil->format('Y/m/d') }}）までは、これまでどおり出席の受付ができます。次の日に、照合の対象から外れ、入校証も使用停止になります。
+                                最終日より前に退学する生徒は、年度を登録する前に、生徒の編集画面の「休学・退学」で登録してください（登録するとすぐに停止します）。
+                            @else
+                                {{ $from->label }}はもう終わっているため、卒業する生徒と、個別調整で「退学」にした生徒は、登録するとすぐに照合の対象から外れ、入校証も使用停止になります。
+                            @endif
+                        </p>
                     @else
                         <p>最初の年度なので、進級する生徒はいません。</p>
                     @endif
@@ -258,7 +269,12 @@
                 <div class="form">
                     <div>教師コピー</div>
                     <p>
-                        新年度も続ける教師にチェックを入れます。チェックを外した教師は、年度を登録するとログインできなくなります
+                        新年度も続ける教師にチェックを入れます。
+                        @if ($activeUntil !== null)
+                            チェックを外した教師は、{{ $from->label }}の最終日（{{ $activeUntil->format('Y/m/d') }}）まではログインできて、次の日からログインできなくなります
+                        @else
+                            チェックを外した教師は、年度を登録するとログインできなくなります
+                        @endif
                         （これまでの記録は残ります。教師の画面の「ログイン可」で、いつでも戻せます）。
                         新しい教師は、年度を登録したあとで教師の画面から追加します。
                     </p>
@@ -332,11 +348,11 @@
                         <tr><td>新年度名</td><td data-count="year"></td></tr>
                         <tr><td>年度</td><td data-count="range"></td></tr>
                         <tr><td>進級生徒数</td><td><span data-count="promoted">0</span>人</td></tr>
-                        <tr><td>卒業生徒数</td><td><span data-count="graduated">0</span>人</td></tr>
+                        <tr><td>卒業生徒数</td><td><span data-count="graduated">0</span>人{{ $untilNote }}</td></tr>
                         <tr><td>留年数</td><td><span data-count="repeated">0</span>人</td></tr>
-                        <tr><td>退学数</td><td><span data-count="withdrawn">0</span>人</td></tr>
+                        <tr><td>退学数</td><td><span data-count="withdrawn">0</span>人{{ $untilNote }}</td></tr>
                         <tr><td>続ける教師数</td><td><span data-count="teachers">0</span>人</td></tr>
-                        <tr><td>ログインできなくなる教師数</td><td><span data-count="teachersOff">0</span>人</td></tr>
+                        <tr><td>ログインできなくなる教師数</td><td><span data-count="teachersOff">0</span>人{{ $activeUntil !== null ? '（'.$activeUntil->format('Y/m/d').'まではログインできます）' : '' }}</td></tr>
                         <tr><td>クラス数</td><td><span data-count="classes">0</span>件</td></tr>
                         <tr><td>授業数</td><td><span data-count="subjects">0</span>件</td></tr>
                     </table>

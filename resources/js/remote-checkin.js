@@ -242,19 +242,12 @@ async function identify(values, { silent = false } = {}) {
         return true;
     }
 
-    // 記録済み：顔認証はしない
-    if (r.result === 'already') {
-        if (dialog.open) dialog.close();
-        finish({ title: '記録済みです', sub: r.message, tone: 'ok' }, r.message);
-        return false;
-    }
-
     if (silent) {
         openIdentify(r.message);
         return false;
     }
     // 学籍番号かキーワードが違う・受講者でない（invalid。どれかはサーバーが教えない）・受付時間外・授業がない・
-    // 顔写真が登録されていない（no_face）・混み合っている（busy）など
+    // 顔写真が登録されていない（no_face）・混み合っている（busy）など（記録済みかは、顔が一致したあとの返事 already でわかる）
     formErrorEl.textContent = r.message;
     return false;
 }

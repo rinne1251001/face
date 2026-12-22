@@ -38,6 +38,7 @@
 @section('content')
 <main class="main">
     <div class="content-wrapper">
+        @include('partials.face-config')
         {{-- 照合とログ読み込みのURLは、face-match.js がここから読み取る --}}
         <div id="face-match" data-match-url="{{ route('admin.face.match.run') }}" data-logs-url="{{ route('admin.face.match.logs') }}">
             <div class="page-header">

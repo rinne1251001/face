@@ -655,12 +655,6 @@ parameters:
 			path: app/Services/Face/FaceQuality.php
 
 		-
-			message: '#^Cannot cast mixed to int\.$#'
-			identifier: cast.int
-			count: 1
-			path: app/Services/LessonPlaces.php
-
-		-
 			message: '#^Cannot cast mixed to string\.$#'
 			identifier: cast.string
 			count: 2
@@ -681,18 +675,6 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$year of method App\\Services\\ClassroomLessons\:\:homerooms\(\) expects App\\Models\\AcademicYear, App\\Models\\AcademicYear\|null given\.$#'
 			identifier: argument.type
-			count: 1
-			path: app/Services/LessonPlaces.php
-
-		-
-			message: '#^Part \$row\-\>day_of_week \(mixed\) of encapsed string cannot be cast to string\.$#'
-			identifier: encapsedStringPart.nonString
-			count: 1
-			path: app/Services/LessonPlaces.php
-
-		-
-			message: '#^Part \$row\-\>subject_id \(mixed\) of encapsed string cannot be cast to string\.$#'
-			identifier: encapsedStringPart.nonString
 			count: 1
 			path: app/Services/LessonPlaces.php
 
