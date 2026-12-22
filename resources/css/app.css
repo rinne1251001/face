@@ -1446,10 +1446,10 @@ fieldset.form-container {
 ========================================================= */
 .donut-chart {
     /* 色 */
-    --color-attend:   var(--color-main); /* 出席 */
-    --color-official: color-mix(var(--color-main), var(--color-sub) 30%); /* 公欠 */
-    --color-late:     color-mix(var(--color-accent), var(--color-sub) 30%); /* 遅刻 */
-    --color-absent:   var(--color-accent); /* 欠席 */
+    --color-attend:   #667DB5; /* 出席 */
+    --color-official:  #78A994; /* 公欠 */
+    --color-late:     #E3B65C; /* 遅刻 */
+    --color-absent:   #E47F78; /* 欠席 */
 
     /* サイズ */
     --size: 305px;       /* 外側の直径 */
