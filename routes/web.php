@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Admin;
 use App\Http\Controllers\Teacher;
 use App\Http\Controllers\Camera;
+use App\Http\Controllers\RemoteCheckinController;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use App\Http\Middleware\LimitCheckinTime;
@@ -159,6 +160,19 @@ Route::prefix('teacher')->name('teacher.')->group(function () {
             ->middleware(['throttle:checkin', LimitCheckinTime::class])
             ->can('takeAttendance', 'subject');
 
+        // 出席URL（授業の1コマに1本。生徒が自分の端末で出席を記録する。生徒が開く画面は、下の /remote/{token}）
+        //   一覧と発行は、自分が担当している授業の分だけ（RemoteLinkRequest で確かめる）
+        //   編集は、出席URLの授業の担当だけ（RemoteLinkPolicy）
+        Route::get('remote-links', [Teacher\RemoteLinkController::class, 'index'])->name('remote-links.index');
+        Route::get('remote-links/create', [Teacher\RemoteLinkController::class, 'create'])->name('remote-links.create');
+        Route::post('remote-links', [Teacher\RemoteLinkController::class, 'store'])->name('remote-links.store');
+        Route::get('remote-links/{remoteLink}/edit', [Teacher\RemoteLinkController::class, 'edit'])
+            ->name('remote-links.edit')
+            ->can('update', 'remoteLink');
+        Route::put('remote-links/{remoteLink}', [Teacher\RemoteLinkController::class, 'update'])
+            ->name('remote-links.update')
+            ->can('update', 'remoteLink');
+
         // 受け持ちクラスの出席状況
         Route::get('classes', [Teacher\ClassController::class, 'index'])->name('classes.index');
         Route::get('classes/{schoolClass}', [Teacher\ClassController::class, 'show'])
@@ -230,3 +244,26 @@ Route::prefix('camera')->name('camera.')->group(function () {
         Route::post('logout', [Camera\LoginController::class, 'logout'])->name('logout');
     });
 });
+
+
+/*
+|--------------------------------------------------------------------------
+| 出席URL（/remote/{token}）
+|--------------------------------------------------------------------------
+| 生徒が自分の端末（在宅・教室）で出席を記録する画面。ログインはいらない（どの授業のどのコマかは、URL の乱数 token で決まる）
+| ルート名はすべて remote. で始まる。流れは RemoteCheckinController を参照
+| 回数制限：学籍番号とキーワードは、学籍番号ごと・接続元ごと（throttle:remote-identify）。顔認証は接続元ごと（throttle:remote-checkin）
+|   教室では、生徒みんなが学校の同じ接続元（IP）から送ることがあるので、接続元ごとの枠は大きめ（config/school.php の rate_limits）
+*/
+Route::prefix('remote/{remoteLink:token}')
+    ->name('remote.')
+    ->whereAlphaNumeric('remoteLink')
+    ->group(function () {
+        Route::get('/', [RemoteCheckinController::class, 'show'])->name('show');
+        Route::post('identify', [RemoteCheckinController::class, 'identify'])
+            ->name('identify')
+            ->middleware(['throttle:remote-identify', LimitCheckinTime::class]);
+        Route::post('checkin', [RemoteCheckinController::class, 'store'])
+            ->name('checkin')
+            ->middleware(['throttle:remote-checkin', LimitCheckinTime::class]);
+    });

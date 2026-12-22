@@ -20,7 +20,7 @@ use Carbon\CarbonImmutable;
  * 顔認証の受付で、先生の画面と教室のカメラに共通の部分。
  *   0. 同じ request_id の照合ログがあれば、照合し直さずにその結果を使う（再送）。
  *      ただし、次のどれかに当てはまれば 409（RequestIdConflict。端末は「記録されなかった受付」に残す）
- *        ・別の端末（カメラ・先生）や、別の入校証の受付で使われた request_id
+ *        ・別の端末（カメラ・先生・出席URL）や、別の入校証（出席URLでは、別の生徒）の受付で使われた request_id
  *        ・最初の送信と、特徴量（fingerprint）か使い捨ての値（challenge_nonce）が違う
  *        ・最初の送信と日付が違う・最初の送信から max_delayed_seconds より後に届いた
  *      （古い request_id に別の特徴量を付けて送り直し、照合・使い捨ての値・なりすまし対策を飛ばして出席にするのを防ぐ。
@@ -28,9 +28,11 @@ use Carbon\CarbonImmutable;
  *   1. サーバーが発行した使い捨ての値と動作（ChallengeIssuer）。断ったときは、受付の監査ログに残す（CheckinAudit。照合ログは書かない）
  *   2. なりすまし対策（LivenessCheck）
  *   3. 照合（入校証あり：持ち主と、比べる相手 verify ／ 入校証なし：候補の中だけ identifyAmong。どちらも全校では探さない）
+ *      出席URLは、学籍番号の生徒を「入校証の持ち主」として渡す（その生徒の顔とだけ比べる verify）
  *      候補・比べる相手は、呼ぶ側が決める（いまの授業の受講者と、そのそっくりさん。FaceLookalikes::withLookalikes()）
  *   4. 特徴量の使い回し（ReplayGuard）
  *   5. 照合ログ（request_id で冪等。同じ受付の再送では行を増やさない。特徴量の指紋と使い捨ての値も残す）
+ *      出席URLでは、送ってきた端末の IP アドレスとブラウザも残す（$client。断った照合も含めて、監査のため）
  * どの授業を記録するか（受講者か・受付時間か・教室はどこか）は、呼ぶ側が決める。
  */
 final readonly class MatchFace
@@ -50,7 +52,7 @@ final readonly class MatchFace
      *   そのあとで一時停止・受付の方法の切り替えがあっても、断らずに handle() の手順 0（再送）に進めてよい
      *   （Camera\MatchController::store()。中身が最初の送信と同じかは、手順 0 の fromExistingLog() が確かめる）
      *
-     * @param  array{teacher_id: int}|array{camera_id: int}  $source
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
      */
     public function wasReceived(string $requestId, array $source): bool
     {
@@ -60,12 +62,13 @@ final readonly class MatchFace
     /**
      * #[\NoDiscard] … 戻り値（照合の結果）を使わずに呼ぶと、PHP 8.5 が警告を出す（一致したかを見落とさないように）
      *
-     * @param  Student|null  $cardOwner  入校証の持ち主（入校証を使わない受付なら null）
+     * @param  Student|null  $cardOwner  入校証の持ち主（入校証を使わない受付なら null。出席URLは、学籍番号の生徒）
      * @param  list<int>  $candidateIds  入校証あり：持ち主と比べる相手（持ち主は含めない）／入校証なし：照合する候補（この中にいなければ unknown）
-     * @param  array{teacher_id: int}|array{camera_id: int}  $source  だれの受付か（照合ログに入れる）
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source  だれの受付か（照合ログに入れる）
+     * @param  array{ip_address?: string|null, user_agent?: string|null}  $client  照合ログに残す、送ってきた端末の情報（出席URLのときだけ渡す）
      */
     #[\NoDiscard('照合の結果（status）を見ないと、本人か確かめずに記録してしまいます')]
-    public function handle(FaceSubmission $face, ?Student $cardOwner, array $candidateIds, array $source, OccurredAt $occurred): FaceMatchOutcome
+    public function handle(FaceSubmission $face, ?Student $cardOwner, array $candidateIds, array $source, OccurredAt $occurred, array $client = []): FaceMatchOutcome
     {
         $submission = new SubmissionBinding($this->replay->fingerprint($face->embedding), $face->challengeNonce, $occurred);
 
@@ -84,7 +87,7 @@ final readonly class MatchFace
             return new FaceMatchOutcome(FaceMatchStatus::ChallengeFailed, null, null, $challenge->failure);
         }
 
-        $scores = ['real_score' => $face->real, 'live_score' => $face->live, 'model_version' => $face->modelVersion];
+        $scores = ['real_score' => $face->real, 'live_score' => $face->live, 'model_version' => $face->modelVersion] + $client;
         $binding = $submission->toLogAttributes();
 
         // 2. なりすまし対策（だれの入校証で試されたかを残すため、照合ログは書く）
@@ -140,7 +143,7 @@ final readonly class MatchFace
      * 断ったときの照合ログを書いて、結果を返す（同じ request_id のログが先にあれば、そちらの結果）
      *
      * @param  array<string, mixed>  $attributes
-     * @param  array{teacher_id: int}|array{camera_id: int}  $source
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
      */
     private function log(
         FaceSubmission $face,
@@ -161,7 +164,7 @@ final readonly class MatchFace
      * 同じ request_id の照合ログから、最初の受付と同じ結果を返す
      * 別の端末（カメラ・先生）・別の入校証の受付で使われた request_id や、最初の送信と同じ受付の送り直しでなければ 409
      *
-     * @param  array{teacher_id: int}|array{camera_id: int}  $source
+     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
      */
     private function fromExistingLog(MatchLog $log, ?Student $cardOwner, array $source, SubmissionBinding $submission): FaceMatchOutcome
     {

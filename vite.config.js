@@ -12,6 +12,7 @@ export default defineConfig({
                 'resources/js/face-register.js',
                 'resources/js/face-match.js',
                 'resources/js/face-checkin.js',
+                'resources/js/remote-checkin.js',
                 'resources/js/card-match.js',
                 'resources/js/ajax-list.js',
                 'resources/js/error-games/index.js',

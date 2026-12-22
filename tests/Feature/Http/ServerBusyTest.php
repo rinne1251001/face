@@ -9,6 +9,8 @@ use App\Http\Middleware\LimitCheckinTime;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\View;
+use Illuminate\View\View as ViewInstance;
 use PDOException;
 use RuntimeException;
 use Symfony\Component\ErrorHandler\Error\FatalError;
@@ -43,10 +45,16 @@ class ServerBusyTest extends TestCase
     {
         Route::get('/_test/lock-wait', static fn () => throw self::queryException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
 
+        // 503 の画面（errors/503.blade.php）を使ったか。画面の文やタイトルは変えてよいので、ビューの名前で確かめる
+        $rendered = [];
+        View::composer('*', static function (ViewInstance $view) use (&$rendered): void {
+            $rendered[] = $view->name();
+        });
+
         $this->get('/_test/lock-wait')
             ->assertStatus(503)
-            ->assertHeader('Retry-After', (string) ServerBusy::RETRY_AFTER_SECONDS)
-            ->assertSee('503 | Service Unavailable');
+            ->assertHeader('Retry-After', (string) ServerBusy::RETRY_AFTER_SECONDS);
+        $this->assertContains('errors::503', $rendered);
     }
 
     // ほかのエラーは、ふだんどおり 500

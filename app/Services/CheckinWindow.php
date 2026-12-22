@@ -45,6 +45,13 @@ final class CheckinWindow
         );
     }
 
+    // 出席URLの受付時間（RemoteLink::window()）：$opensAt 〜 $closesAt の分は、いつでも出席（遅刻にしない）
+    //   教室のカメラの受付時間（for()）とは別に、先生が決める。授業開始（startsAt）を受付の終わりにそろえるので、遅刻の時間はない
+    public static function between(CarbonImmutable $opensAt, CarbonImmutable $closesAt): self
+    {
+        return new self($opensAt, $closesAt, $closesAt);
+    }
+
     // その時刻に顔認証したときの状態：出席（Present）か遅刻（Late）。受付時間の外なら null
     public function statusAt(CarbonInterface $time): ?AttendanceStatus
     {

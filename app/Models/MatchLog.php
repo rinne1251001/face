@@ -29,6 +29,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $model_version
  * @property int|null $teacher_id
  * @property int|null $camera_id
+ * @property int|null $remote_link_id 出席URLでの照合なら、その出席URL（先生の受付・教室のカメラ・照合テストなら null）
+ * @property string|null $ip_address 送ってきた端末の IP アドレス（出席URLでの照合だけ。監査のため）
+ * @property string|null $user_agent 送ってきた端末のブラウザ（User-Agent の先頭 255 文字。出席URLでの照合だけ）
  * @property string|null $fingerprint 送られた特徴量の HMAC（同じ request_id の再送が、最初の送信と同じ中身かを確かめる。MatchFace）
  * @property string|null $challenge_nonce その受付で使った使い捨ての値（再送の確認に使う。使わない設定なら null）
  * @property \Illuminate\Support\Carbon|null $created_at 照合した（最初の送信が届いた）時刻
@@ -40,7 +43,7 @@ class MatchLog extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'request_id', 'fingerprint', 'challenge_nonce'];
+    protected $fillable = ['student_id', 'second_student_id', 'similarity', 'margin', 'real_score', 'live_score', 'spoof', 'replay', 'accepted', 'model_version', 'teacher_id', 'camera_id', 'remote_link_id', 'ip_address', 'user_agent', 'request_id', 'fingerprint', 'challenge_nonce'];
 
     // 特徴量の指紋は、画面や JSON に出さない（再送の確認にだけ使う）
     protected $hidden = ['fingerprint'];
@@ -52,6 +55,7 @@ class MatchLog extends Model
             'second_student_id' => 'integer',
             'teacher_id' => 'integer',
             'camera_id' => 'integer',
+            'remote_link_id' => 'integer',
             'accepted' => 'boolean',
             'real_score' => 'float',
             'live_score' => 'float',
@@ -108,26 +112,40 @@ class MatchLog extends Model
         return $this->belongsTo(Camera::class);
     }
 
-    // 画面表示用：だれの照合か（「山田先生」「301教室」「照合テスト」）
+    // 照合した出席URL（出席URLでの照合でなければ null）
+    /** @return BelongsTo<RemoteLink, $this> */
+    public function remoteLink(): BelongsTo
+    {
+        return $this->belongsTo(RemoteLink::class);
+    }
+
+    // 画面表示用：だれの照合か（「山田先生」「301教室」「出席URL」「照合テスト」）
+    //   出席URLは、消したあとも remote_link_id が null に戻るだけなので、IP アドレスが残っていれば出席URLとわかる
     public function sourceLabel(): string
     {
         return match (true) {
             $this->teacher !== null => "{$this->teacher->name}先生",
             $this->camera !== null => ($this->camera->classroom->name ?? '教室'),
+            $this->remote_link_id !== null || $this->ip_address !== null => '出席URL',
             default => '照合テスト',
         };
     }
 
     /**
-     * この端末の受付での照合か（教室のカメラ、または先生の受付の画面。管理者の照合テストはどちらでもない）
+     * この端末の受付での照合か（教室のカメラ、先生の受付の画面、または出席URL。管理者の照合テストはどれでもない）
      *
-     * @param  array{camera_id: int}|array{teacher_id: int}  $source
+     * @param  array{camera_id: int}|array{teacher_id: int}|array{remote_link_id: int}  $source
      */
     public function isFrom(array $source): bool
     {
-        return isset($source['camera_id'])
-            ? $this->camera_id === $source['camera_id'] && $this->teacher_id === null
-            : $this->teacher_id === $source['teacher_id'] && $this->camera_id === null;
+        $from = [
+            'camera_id' => $this->camera_id,
+            'teacher_id' => $this->teacher_id,
+            'remote_link_id' => $this->remote_link_id,
+        ];
+
+        // 受付の種類（カメラ・先生・出席URL）が同じで、そのほかの種類の列は空
+        return array_filter($from, static fn (?int $id): bool => $id !== null) === $source;
     }
 
     // この照合で記録した出席（出席にならなかった照合なら null）

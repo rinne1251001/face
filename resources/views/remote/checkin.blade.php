@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+{{-- 出席URLの画面（/remote/{token}。生徒が自分の端末で開く。ログインはいらない。RemoteCheckinController）
+     流れ（resources/js/remote-checkin.js）：
+       1. 学籍番号とキーワードを入れる（下の dialog。キーワードは、授業の中で先生が伝える）
+       2. カメラで顔認証（その学籍番号の生徒の顔とだけ比べる。顔を左右に向ける・うなずく、の確認もする）
+       3. 一致したら「出席」で記録する（記録の方法は「URL」）
+     レイアウト（layouts.app）は使わない（先生・管理者のメニューを出さない） --}}
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ $subject->name }}の出席受付</title>
+    <meta name="description" content="顔認証出席確認アプリ">
+    {{-- 検索結果に出さない・ほかのサイトに移るときに、この URL（乱数）を送らない --}}
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta property="og:site_name" content="Rollin">
+    <meta property="og:image" content="{{ asset('images/ogp.png') }}">
+    <link rel="icon" href="{{ asset('images/favicon.ico') }}">
+    <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    <style nonce="{{ Vite::cspNonce() }}">
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            color: var(--color-main);
+            font-size: clamp(14px, 1.1vw, 20px);
+            font-weight: bold;
+            background: var(--color-bg);
+            box-shadow: 0 3px 12px rgb(90 60 30 / 7%);
+            padding: 10px 20px;
+            position: relative;
+            z-index: 10;
+        }
+        header h1 {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            column-gap: 24px;
+            row-gap: 5px;
+        }
+        header h1 .lesson {
+            display: flex;
+            flex-wrap: wrap; /* 1行に入らないときは、授業名と時限を2行にする（2行にしても入らないときだけ、中で折り返す） */
+            align-items: flex-end;
+            gap: 2px 7px;    /* 行の間 2px・横の間 7px */
+        }
+        header h1 .lesson-name { font-size: 1.3em; }
+        header > div:nth-child(2) {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            white-space: nowrap;
+        }
+        .main {
+            padding-top: 20px;
+        }
+
+        .camera-container {
+            display: grid;
+            justify-content: center;
+            gap: 10px;
+            padding-block: 20px;
+            color: var(--color-main);
+        }
+        #status {
+            text-align: center;
+            font-size: 1.08em;
+            font-weight: bolder;
+        }
+        .camera-container > div:nth-child(3) {
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        /* カメラの上に重ねる案内（すりガラス）。face-checkin.js の showNotice() が出し入れする */
+        .camera-notice {
+            position: absolute; inset: 0; /* カメラの少し内側で、全体にかぶせる */
+            display: flex; align-items: center; justify-content: center;
+            padding: 3% 4%;
+            color: var(--color-font); text-align: center;
+            pointer-events: none;
+            /* すりガラス */
+            background-color: rgba(255, 255, 255, 0.25);
+            backdrop-filter: blur(23px);
+            -webkit-backdrop-filter: blur(23px);
+        }
+        .camera-notice[hidden] {
+            display: none;
+        }
+        .camera-notice > div {
+            background-color: var(--color-main);
+            color: var(--color-white);
+            display: flex; flex-direction: column; gap: 0.4em;
+            padding: max(30px, calc(var(--camera-w) / 18)) max(20px, calc(var(--camera-w) / 18));
+            border-radius: 20px;
+            box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.1);;
+        }
+        /* 顔認証の間は、顔が見えるように上に細く出す（下は文字の高さまで）
+           顔の向きや傾きが見えるように、すりガラス（ぼかしと白い膜）は付けない。文字の枠（> div）の色はそのまま */
+        .camera-notice.is-top {
+            bottom: auto;
+            background-color: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+        /* 文字の大きさはカメラの幅（--camera-w）に合わせる。HTML の文字なので、拡大してもぼやけない */
+        .camera-notice-title {
+            font-size: min(2em, calc(var(--camera-w) / 18)); font-weight: bold; line-height: 1.3; text-wrap: balance;
+        }
+        .camera-notice-sub {
+            font-size: min(1.2em, calc(var(--camera-w) / 30)); line-height: 1.4; text-wrap: balance;
+        }
+        .camera-notice-sub:empty {
+            display: none;
+        }
+
+        .status-container {
+            display: grid;
+            gap: 15px;
+            padding-block: 20px 40px;
+        }
+
+        .read-status {
+            margin-top: 20px;
+            padding: 16px 20px;
+            background-color: var(--color-sub);
+            color: color-mix(in srgb, var(--color-font), transparent 20%);
+        }
+        .read-status h2 {
+            font-weight: bold;
+            padding-bottom: 2px;
+        }
+
+        /* 回線が切れていて、端末に保存している受付の数（face-checkin.js が書き換える） */
+        .pending-status {
+            margin-top: 6px;
+            font-weight: bold;
+            color: var(--color-error-font, #c0392b);
+        }
+
+        /* 記録されなかった受付の一覧（face-checkin.js が開く。見た目の枠は、メッセージのモーダルと同じ .flash-modal） */
+        .failed-status button {
+            margin-left: 8px;
+        }
+        .failed-list {
+            display: grid;
+            gap: 12px;
+            padding: 24px;
+            max-width: min(640px, 92vw);
+        }
+        .failed-list ul {
+            max-height: 50vh;
+            overflow-y: auto;
+            padding-left: 1.2em;
+            list-style: disc;
+        }
+
+        /* パスワードを聞く画面（見た目の枠は、メッセージのモーダルと同じ .flash-modal） */
+        .unlock-form {
+            display: grid;
+            gap: 14px;
+            padding: 28px 24px 24px;
+        }
+        .unlock-form h2 {
+            font-weight: bold;
+            color: var(--color-main);
+        }
+        .unlock-form .note {
+            font-size: 0.85em;
+            color: color-mix(in srgb, var(--color-font), transparent 20%);
+        }
+        .unlock-form .input-error:empty {
+            display: none;
+        }
+        .unlock-form .button-group {
+            justify-content: flex-end;
+        }
+        /* 学籍番号・キーワードのどちらにも当てはまらない断り（受付時間外・受講者でない など） */
+        .unlock-form .form-error:empty {
+            display: none;
+        }
+        .unlock-form .form-error {
+            color: var(--color-accent);
+            font-size: 0.9em;
+        }
+
+        @media (max-width: 1100px) {
+            .company-banner {
+                display: inline-flex;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        {{-- 授業（例：ITパスポート対策　12/16（水）1限　受付 9:00〜9:10）。受付時間は、先生が出席URLごとに決めた時間 --}}
+        <h1 id="lessonTitle">
+                <span class="lesson"><span class="lesson-name">{{ $subject->name }}</span><span>{{ $link->lessonLabel() }}　受付 {{ $link->timeLabel() }}</span></span>
+        </h1>
+    </header>
+
+    <main class="main">
+        <div class="content-wrapper">
+
+            {{-- data-*-url … remote-checkin.js が送る先 --}}
+            <div id="remote-checkin" data-identify-url="{{ route('remote.identify', ['remoteLink' => $link->token]) }}" data-checkin-url="{{ route('remote.checkin', ['remoteLink' => $link->token]) }}">
+                <div class="camera-container">
+                    {{-- 受付時間の外でも、学籍番号とキーワードは入れられる（送ったときにサーバーが断る。時刻は端末ではなくサーバーで決める） --}}
+                    <p id="status">
+                        @if ($ended)
+                            受付は終わりました（{{ $link->timeLabel() }}）。出席は先生に伝えてください。
+                        @elseif (! $open)
+                            受付は {{ $link->timeLabel() }} です。
+                        @else
+                            学籍番号とキーワードを入れてください。
+                        @endif
+                    </p>
+
+                    {{-- カメラ映像の上に、canvas（顔の枠）と、すりガラスの案内（「顔を左に向けてください」や、記録した生徒の名前）を重ねる。案内の中身は remote-checkin.js の showNotice() が入れる --}}
+                    <div class="camera">
+                        <video id="video" autoplay muted playsinline></video>
+                        <canvas id="overlay"></canvas>
+                        <div class="camera-notice" id="notice" hidden>
+                            <div>
+                                <p class="camera-notice-title" id="noticeTitle"></p>
+                                <p class="camera-notice-sub" id="noticeSub"></p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- 学籍番号とキーワードが合ったあとで押せる（顔が写らなかった・一致しなかったときの、やり直しにも使う） --}}
+                    <div>
+                        <button class="btn" id="startBtn" type="button" disabled>カメラで照合</button>
+                        <button class="btn" id="identifyBtn" type="button" hidden>学籍番号を入れ直す</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    {{-- 学籍番号とキーワード（画面を開いたら remote-checkin.js が開く。Esc では閉じない） --}}
+    <dialog id="identifyDialog" class="flash-modal">
+        <form id="identifyForm" class="unlock-form" autocomplete="off" novalidate>
+            <h2>{{ $subject->name }}の出席</h2>
+            <p class="note">学籍番号と、授業の中で先生が伝えたキーワードを入れてください。そのあと、カメラで顔を確かめます。</p>
+            <div>
+                <div class="input">
+                    <label for="student_number">学籍番号</label>
+                    <input id="student_number" name="student_number" maxlength="50" autocapitalize="off" spellcheck="false" required>
+                </div>
+                <p class="input-error" id="studentNumberError"></p>
+            </div>
+            <div>
+                <div class="input">
+                    <label for="keyword">キーワード</label>
+                    <input id="keyword" name="keyword" maxlength="100" autocapitalize="off" spellcheck="false" required>
+                </div>
+                <p class="input-error" id="keywordError"></p>
+            </div>
+            <p class="form-error" id="identifyError" role="alert"></p>
+            <button class="btn" id="identifySubmit">送信</button>
+        </form>
+    </dialog>
+
+    @include('partials.script-check')
+    @vite('resources/js/remote-checkin.js')
+    @if (session('status') || session('error'))
+        <dialog id="flash-modal" @class(['flash-modal', 'is-error' => session('error')])>
+            <div class="flash-modal-content" tabindex="-1" autofocus>
+                <form method="dialog">
+                    <button class="flash-modal-close" aria-label="閉じる">×</button>
+                </form>
+                @if (session('status'))
+                    <p>{{ session('status') }}</p>
+                @endif
+                @if (session('error'))
+                    <p>{{ session('error') }}</p>
+                @endif
+            </div>
+        </dialog>
+        <script nonce="{{ Vite::cspNonce() }}">
+            document.addEventListener('DOMContentLoaded', () => {
+                const flashModal = document.getElementById('flash-modal');
+
+                // ページを開いたらすぐに表示する（showModal で開くと、背景が暗くなり Esc キーでも閉じられる）
+                flashModal.showModal();
+
+                // 背景を押したら閉じる（背景を押すと、中身ではなく dialog 自体がクリックされたことになる）
+                flashModal.addEventListener('click', (e) => {
+                    if (e.target === flashModal) {
+                        flashModal.close();
+                    }
+                });
+            });
+        </script>
+    @endif
+
+</body>
+</html>

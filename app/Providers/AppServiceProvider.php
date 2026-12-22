@@ -322,6 +322,18 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('card-match', fn (Request $request) => Limit::perMinute(self::perMinute('card_match'))
             ->by('admin:'.$request->user('admin')?->getAuthIdentifier()));
 
+        // 出席URLの学籍番号とキーワード（だれでも送れる）：学籍番号ごと（1人の生徒のキーワードを総当たりで試されないように）と、接続元ごと
+        //   学籍番号は、入れられたとおりではなく、全角・半角と大文字・小文字をそろえて数える（書き方を変えて枠を増やされないように）
+        RateLimiter::for('remote-identify', fn (Request $request): array => [
+            Limit::perMinute(self::perMinute('remote_identify'))
+                ->by('remote-identify:'.mb_strtolower(trim(mb_convert_kana($request->string('student_number')->toString(), 'as')))),
+            Limit::perMinute(self::perMinute('remote_identify_ip'))->by('remote-identify-ip:'.$request->ip()),
+        ]);
+
+        // 出席URLの顔認証：接続元ごと
+        RateLimiter::for('remote-checkin', fn (Request $request) => Limit::perMinute(self::perMinute('remote_checkin'))
+            ->by('remote-checkin:'.$request->ip()));
+
         // CSP の違反の知らせ（だれでも送れる）：接続元ごと（ログをあふれさせないように）
         RateLimiter::for('csp-report', fn (Request $request) => Limit::perMinute(self::perMinute('csp_report'))
             ->by('csp-report:'.$request->ip()));

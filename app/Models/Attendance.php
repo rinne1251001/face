@@ -30,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $request_id 端末が送る冪等キー（同じ受付の再送を見分ける）
  * @property int|null $camera_id 教室のカメラで記録した（先生の受付の画面・手動の記録なら null）
  * @property int|null $recorded_by_teacher_id 先生の受付の画面で記録した（カメラ・手動の記録なら null。手動の記録の先生は teacher_id）
+ * @property int|null $remote_link_id 出席URLで記録した（どの出席URLか。カメラ・先生の受付・手動の記録なら null）
  */
 class Attendance extends Model
 {
@@ -50,6 +51,7 @@ class Attendance extends Model
         'request_id',
         'camera_id',
         'recorded_by_teacher_id',
+        'remote_link_id',
     ];
 
     /** @return array<string, string> */
@@ -63,6 +65,7 @@ class Attendance extends Model
             'time_source' => TimeSource::class,
             'client_captured_at' => 'immutable_datetime',
             'needs_review' => 'boolean',
+            'remote_link_id' => 'integer',
         ];
     }
 
@@ -97,6 +100,13 @@ class Attendance extends Model
     public function recordedByTeacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class, 'recorded_by_teacher_id');
+    }
+
+    // 記録した出席URL（カメラ・先生の受付の画面・手動の記録は null）
+    /** @return BelongsTo<RemoteLink, $this> */
+    public function remoteLink(): BelongsTo
+    {
+        return $this->belongsTo(RemoteLink::class);
     }
 
     // 顔認証の照合ログ（手動・入校証のみの記録は null）

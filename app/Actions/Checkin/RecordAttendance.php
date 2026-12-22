@@ -20,7 +20,7 @@ use App\Services\Checkin\OccurredAt;
 //
 // 判定に使った時刻の根拠（time_source・client_captured_at・needs_review）も一緒に残す（OccurredAt）
 //   端末の時刻で判定した境目の打刻にも、確認が必要の印を付ける（OccurredAt::needsReviewFor()）
-// どの端末で記録したか（教室のカメラ camera_id ／ 先生の受付の画面 recorded_by_teacher_id）も残す（監査のため）
+// どの端末で記録したか（教室のカメラ camera_id ／ 先生の受付の画面 recorded_by_teacher_id ／ 出席URL remote_link_id）も残す（監査のため）
 //
 // 先生が手動で変えた・消した記録の送り直しは、記録し直さない（attendance_changes に、その受付の request_id が残っている）
 //   1回目の送信はサーバーに届いて記録されたが、返事が端末に届かずに端末にたまり、そのあいだに先生が誤認識に気づいて
@@ -34,8 +34,8 @@ final class RecordAttendance
 {
     /**
      * @param  list<LessonSlot>  $slots  受付時間の中だと確かめた授業
-     * @param  AttendanceMethod  $method  記録の方法（Face / CardFace / Card。手動の Manual は ApplyManualChanges が使う）
-     * @param  array{camera_id: int}|array{teacher_id: int}  $source  記録した端末（教室のカメラ、または先生の受付の画面）
+     * @param  AttendanceMethod  $method  記録の方法（Face / CardFace / Card / Url。手動の Manual は ApplyManualChanges が使う）
+     * @param  array{camera_id: int}|array{teacher_id: int}|array{remote_link_id: int}  $source  記録した端末（教室のカメラ、先生の受付の画面、または出席URL）
      * @param  int|null  $matchLogId  顔認証の照合ログ（入校証のみのときは null）
      */
     public function handle(
@@ -151,14 +151,15 @@ final class RecordAttendance
     /**
      * どの端末で記録したか（attendances に入れる値）
      *
-     * @param  array{camera_id: int}|array{teacher_id: int}  $source
-     * @return array{camera_id: int|null, recorded_by_teacher_id: int|null}
+     * @param  array{camera_id: int}|array{teacher_id: int}|array{remote_link_id: int}  $source
+     * @return array{camera_id: int|null, recorded_by_teacher_id: int|null, remote_link_id: int|null}
      */
     private static function deviceAttributes(array $source): array
     {
         return [
             'camera_id' => $source['camera_id'] ?? null,
             'recorded_by_teacher_id' => $source['teacher_id'] ?? null,
+            'remote_link_id' => $source['remote_link_id'] ?? null,
         ];
     }
 

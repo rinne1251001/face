@@ -157,6 +157,10 @@ return [
         'face_match' => (int) env('RATE_LIMIT_FACE_MATCH', 60),                       // 照合テスト：管理者ごと
         'card_match' => (int) env('RATE_LIMIT_CARD_MATCH', 120),                      // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
         'csp_report' => (int) env('RATE_LIMIT_CSP_REPORT', 30),                       // CSP の違反の知らせ（POST /csp-report。だれでも送れる）：接続元ごと
+        // 出席URL（/remote/{token}。だれでも送れる）。教室では生徒みんなが学校の同じ接続元から送ることがあるので、接続元ごとの枠は大きめ
+        'remote_identify' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY', 10),             // 学籍番号とキーワード：学籍番号ごと（キーワードを総当たりで試されないように）
+        'remote_identify_ip' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_IP', 200),      // 学籍番号とキーワード：接続元ごと（学籍番号を替えながら試されないように）
+        'remote_checkin' => (int) env('RATE_LIMIT_REMOTE_CHECKIN', 200),              // 顔認証：接続元ごと
     ],
 
     // パスワードの間違い（App\Services\Auth\LoginAttempts）。どちらかを超えたら、decay_seconds 秒たつまで受け付けない

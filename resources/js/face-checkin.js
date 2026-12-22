@@ -33,6 +33,7 @@ import {
     analyze, averageEmbedding, sleep, esc, MODEL_VERSION,
 } from './face-engine.js';
 import { CardWatcher } from './felica-reader.js';
+import { ACTION_TIMEOUT, ACTION_CHECKS } from './face-actions.js';
 import {
     configure as configureStore, dayOf, outbox, failed, challengeStore, deleteCheckinStore,
 } from './checkin-outbox.js';
@@ -86,18 +87,7 @@ const CHALLENGE_POOL = Math.max(1, Number(root.dataset.challengePool) || 60); //
 const CHALLENGE_LOW = Math.min(CHALLENGE_POOL, Math.max(3, Math.floor(CHALLENGE_POOL * 2 / 3))); // 残りがこれより少なくなったら、CHALLENGE_POOL 個までもらい足す
 const CHALLENGE_REFILL_ROUNDS = 5; // 1回のもらい足しで、サーバーに何回まで聞くか（1回に batch 個ずつ発行される）
 const CHALLENGE_MARGIN = 60000; // 期限までこれ以上（ミリ秒）残っている値だけ使う
-const ACTION_TIMEOUT = 7000;    // 求めた動作を待つ時間（ミリ秒）
-const ACTION_YAW = 18;          // 左右に向けたとみなす角度（度。正面の判定 face-quality.js の maxYaw 20° と同じくらい）
-const ACTION_PITCH = 12;        // うなずいたとみなす角度（度）
-// 角度の向き：Human の yaw・pitch の符号と、画面の左右（カメラの映像は鏡のように表示している）の対応
-//   教室のカメラで1回ためして、案内と逆なら -1 にする
-const YAW_SIGN = 1;
-const PITCH_SIGN = 1;
-const ACTION_CHECKS = {
-    turn_left: { label: '顔をゆっくり左に向けてください', done: (q) => q.yaw * YAW_SIGN <= -ACTION_YAW },
-    turn_right: { label: '顔をゆっくり右に向けてください', done: (q) => q.yaw * YAW_SIGN >= ACTION_YAW },
-    nod: { label: 'ゆっくりうなずいてください', done: (q) => q.pitch * PITCH_SIGN >= ACTION_PITCH },
-};
+// 求めた動作の待ち時間と、できたかの確かめ方は face-actions.js（出席URLの画面と同じ基準）
 
 // 顔認証だけのとき：サーバーの結果ごとの、顔の枠に出す文字と色（r はサーバーの返事。status_label は「出席」か「遅刻」）
 const RESULT_VIEW = {

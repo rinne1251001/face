@@ -64,6 +64,7 @@
                 ['label' => '分析', 'url' => route('teacher.analyses.index')],
                 ['label' => '設定', 'url' => route('teacher.settings.index')],
                 ['label' => '授業', 'url' => route('teacher.subjects.index')],
+                ['label' => '出席URL', 'url' => route('teacher.remote-links.index')],
             ];
  
             // ユーザーメニュー（PC右側・スマホヘッダー）

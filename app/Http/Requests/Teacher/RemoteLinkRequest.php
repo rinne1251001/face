@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Requests\Teacher;
+
+use App\Models\RemoteLink;
+use App\Models\Subject;
+use App\Models\Teacher;
+use App\Services\Checkin\SubjectLessonCache;
+use App\Services\SchoolPeriods;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
+
+// 出席URLの発行・編集（Teacher\RemoteLinkController の store・update）に送られてくる値のチェック
+//   ・授業は、自分が担当している授業だけ
+//   ・その日のその時限に、この授業があること（曜日・祝日・休校・授業の期間・クラスの授業変更。出席受付と同じ SubjectLessonCache）
+//   ・1コマ（授業・日付・時限）に1本
+//   ・受付時間（opens_at 〜 closes_at）は先生が自由に決める（教室のカメラの受付時間とは別）。終わりは始まりより後
+//   ・この出席URLで記録した出席があるときは、授業・日付・時限を変えられない（記録が別のコマの出席URLにつながってしまうため）
+//     受付時間とキーワードは変えられる
+//   編集のときに、ほかの先生の授業の出席URLでないかは、ルートの ->can('update', 'remoteLink')（RemoteLinkPolicy）で確かめ済み
+class RemoteLinkRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user('teacher') instanceof Teacher;
+    }
+
+    /** @return array<string, list<mixed>> */
+    public function rules(SchoolPeriods $periods): array
+    {
+        return [
+            'subject_id' => ['required', 'integer', Rule::exists('subjects', 'id')],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'period' => ['required', 'integer', Rule::in(array_keys($periods->periods))],
+            'opens_at' => ['required', 'date_format:H:i'],
+            'closes_at' => ['required', 'date_format:H:i', 'after:opens_at'],
+            'keyword' => ['required', 'string', 'max:'.RemoteLink::KEYWORD_MAX],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'closes_at.after' => '受付の終わりは、始まりより後の時刻にしてください。',
+            'period.in' => 'この時限は、学校の時限の設定にありません。',
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function attributes(): array
+    {
+        return [
+            'subject_id' => '授業',
+            'date' => '日付',
+            'period' => '時限',
+            'opens_at' => '受付の始まり',
+            'closes_at' => '受付の終わり',
+            'keyword' => 'キーワード',
+        ];
+    }
+
+    /**
+     * ほかのルールを通ったあとで、担当の授業か・授業があるコマか・1コマに1本か・記録があるのにコマを変えていないかを確かめる
+     *
+     * @return list<callable(Validator): void>
+     */
+    public function after(SubjectLessonCache $lessons): array
+    {
+        return [
+            function (Validator $validator) use ($lessons): void {
+                if ($validator->errors()->isNotEmpty()) {
+                    return;
+                }
+
+                $subject = Subject::query()->findOrFail($this->integer('subject_id'));
+                $teacher = $this->user('teacher');
+                if (! $teacher instanceof Teacher || ! $teacher->teachesSubject($subject)) {
+                    $validator->errors()->add('subject_id', 'この授業の担当ではありません。');
+
+                    return;
+                }
+
+                $date = $this->string('date')->toString();
+                $period = $this->integer('period');
+                if (! in_array($period, $lessons->periodsOn($subject, CarbonImmutable::parse($date)), true)) {
+                    $validator->errors()->add('period', 'この日のこの時限に、この授業はありません（曜日・祝日・休校・授業の期間・授業変更を確かめてください）。');
+
+                    return;
+                }
+
+                $current = $this->currentLink();
+                $taken = RemoteLink::query()
+                    ->where('subject_id', $subject->id)
+                    ->where('date', $date)
+                    ->where('period', $period)
+                    ->when($current !== null, fn ($query) => $query->whereKeyNot($current?->id))
+                    ->exists();
+                if ($taken) {
+                    $validator->errors()->add('period', 'このコマの出席URLは、もう発行されています。一覧から編集してください。');
+
+                    return;
+                }
+
+                $moved = $current !== null
+                    && ($current->subject_id !== $subject->id || $current->date !== $date || $current->period !== $period);
+                if ($moved && $current->attendances()->exists()) {
+                    $validator->errors()->add('period', 'この出席URLで記録した出席があるため、授業・日付・時限は変えられません（受付時間とキーワードは変えられます）。');
+                }
+            },
+        ];
+    }
+
+    /**
+     * 保存する値
+     *
+     * @return array{subject_id: int, date: string, period: int, opens_at: string, closes_at: string, keyword: string}
+     */
+    public function linkAttributes(): array
+    {
+        return [
+            'subject_id' => $this->integer('subject_id'),
+            'date' => $this->string('date')->toString(),
+            'period' => $this->integer('period'),
+            'opens_at' => $this->string('opens_at')->toString(),
+            'closes_at' => $this->string('closes_at')->toString(),
+            'keyword' => $this->string('keyword')->trim()->toString(),
+        ];
+    }
+
+    // 編集している出席URL（発行のときは null）
+    private function currentLink(): ?RemoteLink
+    {
+        $link = $this->route('remoteLink');
+
+        return $link instanceof RemoteLink ? $link : null;
+    }
+}

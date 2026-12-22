@@ -15,6 +15,7 @@ class ProductionDefaultsTest extends TestCase
         'RATE_LIMIT_LOGIN', 'RATE_LIMIT_PASSWORD', 'RATE_LIMIT_CHECKIN', 'RATE_LIMIT_CHECKIN_QUEUED', 'RATE_LIMIT_CHECKIN_TOTAL',
         'RATE_LIMIT_CAMERA_CHECKIN', 'RATE_LIMIT_CAMERA_CHECKIN_QUEUED', 'RATE_LIMIT_CAMERA_CHECKIN_TOTAL',
         'RATE_LIMIT_CAMERA_LESSONS', 'RATE_LIMIT_FACE_MATCH', 'RATE_LIMIT_CARD_MATCH', 'RATE_LIMIT_CSP_REPORT',
+        'RATE_LIMIT_REMOTE_IDENTIFY', 'RATE_LIMIT_REMOTE_IDENTIFY_IP', 'RATE_LIMIT_REMOTE_CHECKIN',
     ];
 
     public function test_rate_limits_default_to_production_values(): void
@@ -37,6 +38,9 @@ class ProductionDefaultsTest extends TestCase
             'face_match' => 60,
             'card_match' => 120,
             'csp_report' => 30,
+            'remote_identify' => 10,
+            'remote_identify_ip' => 200,
+            'remote_checkin' => 200,
         ], config('school.rate_limits'));
     }
 

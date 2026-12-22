@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $action
  * @property int|null $camera_id
  * @property int|null $teacher_id
+ * @property int|null $remote_link_id 出席URLで発行した値（その出席URLでしか使えない）
  * @property string|null $login_key 発行したログインの目印（ChallengeIssuer::loginKey()。まだ使われていない値を、ログインごとに数える・失効させる）
  * @property CarbonImmutable $issued_at
  * @property CarbonImmutable $expires_at
@@ -31,7 +32,7 @@ class CheckinChallenge extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'login_key', 'issued_at', 'expires_at', 'request_id', 'used_at'];
+    protected $fillable = ['nonce', 'action', 'camera_id', 'teacher_id', 'remote_link_id', 'login_key', 'issued_at', 'expires_at', 'request_id', 'used_at'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -39,6 +40,7 @@ class CheckinChallenge extends Model
         return [
             'camera_id' => 'integer',
             'teacher_id' => 'integer',
+            'remote_link_id' => 'integer',
             'issued_at' => 'immutable_datetime',
             'expires_at' => 'immutable_datetime',
             'used_at' => 'immutable_datetime',
