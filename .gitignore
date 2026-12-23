@@ -1,5 +1,6 @@
 *.lnk
 *.log
+face.Ink
 .DS_Store
 .env
 .env.backup

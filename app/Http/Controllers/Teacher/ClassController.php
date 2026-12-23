@@ -26,7 +26,9 @@ use App\Models\Subject;
 use App\Services\LessonClosing;
 use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
+use App\Services\TakingPeriod;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -74,31 +76,25 @@ class ClassController extends Controller
         $date = $request->filled('date') ? self::day($request->string('date')->toString()) : $today; // ?date= の形は DateQueryRequest で確かめてある
         $dayOfWeek = $date->dayOfWeekIso;
 
-        // 表の行（クラスの生徒）・授業・列（授業 × 時限）
-        [$students, $subjects, $columns, $away] = $this->tableFor($schoolClass, $date);
-
-        // 「生徒ID-授業ID-時限」 => 出席記録
-        $attendances = Attendance::query()
-            ->where('date', $date->toDateString())
-            ->whereIn('student_id', $students->pluck('id'))
-            ->whereIn('subject_id', $subjects->pluck('id'))
-            ->get()
-            ->keyBy(fn ($a) => "{$a->student_id}-{$a->subject_id}-{$a->period}");
+        // 表の行（クラスの生徒）・授業・列（授業 × 時限）・出席記録
+        [
+            'students' => $students, 'subjects' => $subjects, 'columns' => $columns, 'cells' => $cells,
+            'attendances' => $attendances, 'held' => $held, 'offTimetable' => $offTimetable, 'away' => $away,
+        ] = $this->tableFor($schoolClass, $date);
 
         // 記録がない生徒を「欠席」と表示するコマ（「授業ID-時限」の一覧）
         //   受付が終わっていて、出欠の記録が（このクラス以外の生徒も含めて）1件以上あるコマ
         //   記録が1件もないコマは、受付をしていないとみなして「未記録」のまま（出席一覧・分析と同じ）
         //   受付が終わったか：カメラ・先生の受付と、出席URL（あれば）の受付が、どちらも終わった（LessonClosing。その日の出席URLは1回で読む）
         $closing->preload($subjects->map(fn (Subject $subject): int => $subject->id)->all(), $date, $date);
-        $closedLessons = Attendance::query()
-            ->where('date', $date->toDateString())
-            ->whereIn('subject_id', $subjects->pluck('id'))
-            ->distinct()
-            ->get(['subject_id', 'period'])
-            ->filter(fn (Attendance $a): bool => $closing->hasClosed($a->subject_id, $date, $a->period, $now))
-            ->map(fn ($a) => "{$a->subject_id}-{$a->period}")
-            ->values()
-            ->all();
+        $closedLessons = [];
+        foreach ($subjects as $subject) {
+            foreach ($held[$subject->id] ?? [] as $period) {
+                if ($closing->hasClosed($subject->id, $date, $period, $now)) {
+                    $closedLessons[] = "{$subject->id}-{$period}";
+                }
+            }
+        }
 
         // 出欠を変更できる日か（未来の日と、読み取り専用の年度（クラスの年度・その日の年度）は変更できない）
         $lockedYear = collect([$schoolClass->academicYear, AcademicYear::containing($date)])
@@ -124,6 +120,8 @@ class ClassController extends Controller
             'columns' => $columns, // ← これがなかったので $columns が未定義になっていた
             'attendances' => $attendances,
             'closedLessons' => $closedLessons,
+            'cells' => $cells, // 出欠を出すセル（「生徒ID-授業ID-時限」 => true）
+            'offTimetable' => $offTimetable, // いまの時間割にないが、出欠の記録があるので出しているコマ
             // 確認が必要な打刻（回線が切れていて、あとから届いたもの など）の ID。表のセルにも印を付ける
             //   「確認済みにする」では、この ID を送る（画面を開いたあとで届いた打刻まで、確認済みにしないため）
             'reviewIds' => $attendances->filter(fn (Attendance $attendance): bool => $attendance->needs_review)->pluck('id')->values()->all(),
@@ -143,8 +141,8 @@ class ClassController extends Controller
         $this->ensureEditable($schoolClass->academicYear, $today);
         $this->ensureDateEditable($date, $today);
 
-        // 表に出ている記録（このクラスの生徒 × この日に授業がある、受講している授業）だけ
-        [$students, $subjects] = $this->tableFor($schoolClass, $date);
+        // 表に出ている記録（このクラスの生徒 × 表の列に出ている授業）だけ
+        ['students' => $students, 'subjects' => $subjects] = $this->tableFor($schoolClass, $date);
         $count = $confirmReviews->handle(
             Attendance::query()
                 ->where('date', $date->toDateString())
@@ -173,18 +171,8 @@ class ClassController extends Controller
         $this->ensureDateEditable($date, $today);
 
         // 変更してよいセル：この日の表に出ているもの（このクラスの生徒 × その生徒が受講する授業 × このクラスの時限）
-        //   選択授業の列には授業がいくつか入っているので、その生徒が受けている授業のセルだけ
-        [$students, , $columns] = $this->tableFor($schoolClass, $date);
-        $allowed = [];
-        foreach ($students as $student) {
-            foreach ($columns as ['subjects' => $columnSubjects, 'period' => $period]) {
-                foreach ($columnSubjects as $subject) {
-                    if ($student->subjects->contains('id', $subject->id)) {
-                        $allowed["{$student->id}-{$subject->id}-{$period}"] = true;
-                    }
-                }
-            }
-        }
+        //   選択授業の列には授業がいくつか入っているので、その生徒が受けている授業のセルだけ。出欠の記録があるセルも、表に出しているので変えてよい
+        ['cells' => $allowed] = $this->tableFor($schoolClass, $date);
 
         $changes = [];
         foreach ($request->statuses() as $studentId => $bySubject) {
@@ -217,25 +205,46 @@ class ClassController extends Controller
     }
 
     // 表の行・授業・列（画面の表示と、変更してよいセルの確認の両方で使う）
-    //   students … クラスの生徒（出席番号の順）。それぞれが受講している、その日の年度の授業（subjects）も読み込む
-    //   subjects … このクラスの誰かが受講していて、その日に授業があるもの
+    //   出欠の記録があるコマは、いまの時間割・受講生になくても出す（担当授業の出席一覧と同じ。Teacher\AttendanceController::rosterFor()）
+    //     ・いまの時間割にない時限（あとから曜日や時限を変えた）… その日にその授業を受けていた生徒のセルを、全員分出す
+    //       （記録が1件でもあるコマは行われた授業なので、このクラスの全員が欠席だったときも出す。分析の数え方と同じ）
+    //     ・受けていないコマの記録（受講をやめた日の、やめる前の打刻・登録の間違いとして外した生徒の打刻 など）… 記録があるセルだけを出す
+    //   students … クラスの生徒（出席番号の順）
+    //   subjects … 表の列に出ている授業
     //   columns  … 表の列（時限の順）。1列は [period（時限）, elective（選択授業の列か）, subjects（その列の授業）]
     //              ・クラスの授業：「授業 × 時限」で1列ずつ（3〜5限の授業なら3列）。subjects は1つ
     //              ・選択授業：同じ時限のものを1列にまとめる（見出しは「選択授業」。どの授業かは、生徒のセルに出す）
+    //   cells    … 出欠を出す（変えてよい）セル。「生徒ID-授業ID-時限」 => true
+    //              （年度の途中で受講を始めた・やめた授業は、受けていた日だけ。TakingPeriod）
+    //   attendances … 表の生徒の、その日の出欠の記録。「生徒ID-授業ID-時限」 => 記録
+    //   held     … その日に出欠の記録があるコマ（ほかのクラスの生徒の分も含む）。授業ID => 時限の一覧
+    //   offTimetable … いまの時間割にないが、記録があるので出しているコマ（「国語 1限」の形。画面で知らせる）
     //   away     … その日に休学中・退学済みの生徒（表に出さない。出欠も変えられない）
     //   読み込む授業は、その日を含む年度の分だけ（ほかの年度の授業は、その日に授業がないので読まない）。
     //   授業ごとのクラスは SubjectClassMap（SQL 1本）で求める（授業ごとに受講生と在籍を読み込まない）
-    /** @return array{0: Collection<int, Student>, 1: Collection<int, Subject>, 2: Collection<int, array{period: int, elective: bool, subjects: Collection<int, Subject>}>, 3: Collection<int, Student>} */
+    /**
+     * @return array{
+     *     students: Collection<int, Student>,
+     *     subjects: Collection<int, Subject>,
+     *     columns: Collection<int, array{period: int, elective: bool, subjects: Collection<int, Subject>}>,
+     *     cells: array<string, true>,
+     *     attendances: Collection<string, Attendance>,
+     *     held: array<int, list<int>>,
+     *     offTimetable: list<string>,
+     *     away: Collection<int, Student>,
+     * }
+     */
     private function tableFor(SchoolClass $schoolClass, CarbonImmutable $date): array
     {
         $yearId = AcademicYear::containing($date)?->id;
+        $day = $date->toDateString();
 
-        // クラスの生徒と、それぞれがその日の年度に受講している授業
+        // クラスの生徒と、それぞれがその日の年度に受けたことがある授業（途中でやめた授業も。その日の記録が残っているかもしれないため）
         $students = $schoolClass->students()
             ->with([
-                'subjects' => fn ($query) => $query->where('subjects.academic_year_id', $yearId),
-                'subjects.schedules',
-                'subjects.academicYear',
+                'takenSubjects' => fn (BelongsToMany $query) => $query->where('subjects.academic_year_id', $yearId),
+                'takenSubjects.schedules',
+                'takenSubjects.academicYear',
             ])
             ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER) // 出席番号を数値に変換して並べる（9 → 11 の順）
             ->orderBy('attend_number')                        // 同じ数値（9 と 09 など）は文字の順
@@ -246,20 +255,72 @@ class ClassController extends Controller
         [$away, $students] = $students->partition(fn (Student $student) => in_array($student->id, $awayIds, true));
         $students = $students->values();
 
-        // このクラスの誰かが受講している授業（1つの授業を1つのモデルにまとめてから、クラスの一覧を入れる）
-        // （flatMap->subjects と同じ意味。こう書くと、中身が Subject だと PHPStan に伝わる）
-        $subjects = $this->classMap->apply(
-            $students->flatMap(fn (Student $student) => $student->subjects)->unique('id')->values(),
-        );
-        // その日に授業があるものに絞る
-        $subjects = $subjects->filter(fn (Subject $subject) => $subject->periodsOn($date) !== [])->values();
+        // 表の生徒の、その日の出欠の記録
+        $attendances = Attendance::query()
+            ->where('date', $day)
+            ->whereIn('student_id', $students->pluck('id'))
+            ->get();
 
-        // 「授業 × 時限」の一覧（3〜5限の授業なら3つ）
-        // （クラスの授業変更で、このクラスが受けない時限は出さない）
-        $lessons = $subjects
-            ->flatMap(fn ($subject) => collect($subject->periodsOn($date))
-                ->filter(fn ($period) => in_array($schoolClass->id, $subject->classIdsOn($date, $period), true))
-                ->map(fn ($period) => ['subject' => $subject, 'period' => $period]));
+        // このクラスの誰かが受けたことがある授業と、受講の記録はないが出欠の記録がある授業
+        // （1つの授業を1つのモデルにまとめてから、その日に受けるクラスの一覧を入れる）
+        // （flatMap->takenSubjects と同じ意味。こう書くと、中身が Subject だと PHPStan に伝わる）
+        $subjects = $students->flatMap(fn (Student $student) => $student->takenSubjects)->unique('id');
+        $others = $attendances->pluck('subject_id')->unique()->diff($subjects->pluck('id'));
+        if ($others->isNotEmpty()) {
+            $subjects = $subjects->concat(Subject::query()->whereKey($others)->where('academic_year_id', $yearId)->with(['schedules', 'academicYear'])->get());
+        }
+        $subjects = $this->classMap->apply($subjects->values(), $date);
+
+        // その日に受けている生徒（授業ID => [生徒ID, …]）
+        $takers = [];
+        foreach ($students as $student) {
+            foreach ($student->takenSubjects as $subject) {
+                if (TakingPeriod::covers([TakingPeriod::of($subject->getRelation('pivot'))], $day)) {
+                    $takers[$subject->id][] = $student->id;
+                }
+            }
+        }
+
+        // その日に記録がある生徒（授業ID => 時限 => [生徒ID, …]）
+        $recorded = [];
+        foreach ($attendances as $attendance) {
+            $recorded[$attendance->subject_id][$attendance->period][] = $attendance->student_id;
+        }
+
+        // その日に記録がある時限（授業ID => [時限, …]。ほかのクラスの生徒の分も含む）
+        $held = [];
+        foreach (Attendance::query()->where('date', $day)->whereIn('subject_id', $subjects->pluck('id'))->distinct()->get(['subject_id', 'period']) as $lesson) {
+            $held[$lesson->subject_id][] = $lesson->period;
+        }
+
+        // 「授業 × 時限」の一覧（3〜5限の授業なら3つ）と、出欠を出すセル
+        /** @var list<array{subject: Subject, period: int}> $lessons */
+        $lessons = [];
+        $cells = [];
+        $offTimetable = [];
+        foreach ($subjects as $subject) {
+            $timetable = $subject->periodsOn($date);
+            $periods = array_unique([...$timetable, ...($held[$subject->id] ?? [])]);
+            foreach ($periods as $period) {
+                $planned = in_array($period, $timetable, true);
+                // このクラスが受けるコマか（時間割にあるコマは、クラスの授業変更で受けない時限を除く。時間割にないコマは、受けている生徒がいれば）
+                $takes = $planned
+                    ? in_array($schoolClass->id, $subject->classIdsOn($date, $period), true)
+                    : isset($takers[$subject->id]);
+                $studentIds = [...($takes ? $takers[$subject->id] ?? [] : []), ...($recorded[$subject->id][$period] ?? [])];
+                if (! $takes && $studentIds === []) {
+                    continue;
+                }
+
+                $lessons[] = ['subject' => $subject, 'period' => $period];
+                foreach ($studentIds as $studentId) {
+                    $cells["{$studentId}-{$subject->id}-{$period}"] = true;
+                }
+                if (! $planned) {
+                    $offTimetable[] = "{$subject->name} {$period}限";
+                }
+            }
+        }
 
         // クラスの授業（授業の画面の「クラス」で、このクラスを選んだ授業）。それ以外は「選択授業」
         $classSubjectIds = $schoolClass->subjects()->pluck('subjects.id')->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)->all();
@@ -267,7 +328,7 @@ class ClassController extends Controller
         // 表の列：時限の順。同じ時限の中は、クラスの授業（授業名の順）→ 選択授業（1列にまとめる）
         /** @var list<array{period: int, elective: bool, subjects: Collection<int, Subject>}> $columns */
         $columns = [];
-        foreach ($lessons->groupBy('period')->sortKeys() as $period => $items) {
+        foreach (collect($lessons)->groupBy('period')->sortKeys() as $period => $items) {
             [$classLessons, $electives] = $items->partition(fn (array $item) => in_array($item['subject']->id, $classSubjectIds, true));
             foreach ($classLessons->sortBy(fn (array $item) => $item['subject']->name) as $item) {
                 $columns[] = ['period' => (int) $period, 'elective' => false, 'subjects' => collect([$item['subject']])];
@@ -281,6 +342,15 @@ class ClassController extends Controller
             }
         }
 
-        return [$students, $subjects, collect($columns), $away->values()];
+        return [
+            'students' => $students,
+            'subjects' => collect($lessons)->map(static fn (array $lesson): Subject => $lesson['subject'])->unique('id')->values(),
+            'columns' => collect($columns),
+            'cells' => $cells,
+            'attendances' => $attendances->toBase()->keyBy(static fn (Attendance $attendance): string => "{$attendance->student_id}-{$attendance->subject_id}-{$attendance->period}"),
+            'held' => $held,
+            'offTimetable' => $offTimetable,
+            'away' => $away->values(),
+        ];
     }
 }

@@ -117,7 +117,7 @@
         <div class="page-header">
             <h1>{{ $subject->name }}の出席</h1>
             {{-- 今日この授業があれば、受付中か次に受付が始まる時限の受付画面へ（受付画面で時限を切り替えられる） --}}
-            @if ($hasLesson && $isToday)
+            @if ($hasLesson && $isToday && $checkinPeriod !== null)
                 <div>
                     <a class="btn" href="{{ route('teacher.checkin.show', [$subject, 'period' => $checkinPeriod]) }}">出席を取る</a>
                 </div>
@@ -147,6 +147,10 @@
 
         {{-- その日に授業がなければ、ここまで（名簿などは出さない） --}}
         @if ($hasLesson)
+            {{-- あとから時間割を変えたときなど：いまの時間割にはないが、出欠の記録がある時限 --}}
+            @if ($offTimetable !== [])
+                <p class="mt-12">※ {{ implode('・', $offTimetable) }}限は、いまの時間割（{{ $subject->schedule_label }}{{ $dayNote ? "／この日は{$dayNote}" : '' }}）にはありませんが、出欠の記録があるため表示しています。</p>
+            @endif
             <div class="table-container hc-list mt-4">
                 {{-- 時限ごとの人数と、顔認証の受付時間 --}}
                 <table>

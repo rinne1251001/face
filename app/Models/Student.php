@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Models\Concerns\ReadsClock;
 use App\Observers\FaceIndexObserver;
 use App\Observers\RosterObserver;
+use App\Services\TakingPeriod;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
@@ -53,11 +54,20 @@ class Student extends Model
         return $this->is_active ? $this->deactivates_on?->subDay() : null;
     }
 
-    // 受講する授業（1つ以上）
+    // 受講する授業（1つ以上。いまも受けている授業。受講をやめた授業は入らない。受講の期間は TakingPeriod）
+    //   足す・外すのは App\Actions\Roster\ChangeTaking（attach()・detach()・sync() は使わない）
     /** @return BelongsToMany<Subject, $this> */
     public function subjects(): BelongsToMany
     {
-        return $this->belongsToMany(Subject::class);
+        return $this->belongsToMany(Subject::class)->wherePivot('ends_on', TakingPeriod::NO_END);
+    }
+
+    // 受けたことがある授業（受講をやめた授業も。やめてまた始めた授業は2回出る）
+    //   ある日に受けていた授業だけにするときは TakingPeriod::whereTaking() を付ける
+    /** @return BelongsToMany<Subject, $this> */
+    public function takenSubjects(): BelongsToMany
+    {
+        return $this->belongsToMany(Subject::class)->withPivot('starts_on', 'ends_on');
     }
 
     /** @return HasMany<FaceSample, $this> */
@@ -70,6 +80,18 @@ class Student extends Model
     public function attendances(): HasMany
     {
         return $this->hasMany(Attendance::class);
+    }
+
+    // この生徒の名前が残っている記録があるか（あれば削除しない。だれのタッチ・照合だったかが、わからなくなるため）
+    //   出席の記録・出欠の変更の記録・入校証のタッチ・照合ログ（いちばん近かった生徒。2番目に近かっただけなら、記録とはみなさない）
+    //   タッチの記録と照合ログは、保持期間を過ぎると消える（config/school.php の retention）
+    //   データベースでも、外部キーを restrictOnDelete にしてあるので、画面を通らない削除も断られる（出欠の変更の記録には、外部キーがない）
+    public function hasRecords(): bool
+    {
+        return $this->attendances()->exists()
+            || AttendanceChange::query()->where('student_id', $this->id)->exists()
+            || $this->cardReads()->exists()
+            || MatchLog::query()->where('student_id', $this->id)->exists();
     }
 
     // 入校証（紛失したものも含む）

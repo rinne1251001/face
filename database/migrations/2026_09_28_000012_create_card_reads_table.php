@@ -13,8 +13,8 @@ return new class extends Migration
             $table->id();
             // どのカードか（タッチの記録があるカードは削除できない。使わないカードは is_active を false にする）
             $table->foreignId('student_card_id')->constrained()->restrictOnDelete();
-            // タッチした時点でカードを持っていた生徒（あとでカードを付け替えても、記録は当時の生徒のまま）
-            $table->foreignId('student_id')->nullable()->constrained()->nullOnDelete();
+            // タッチした時点でカードを持っていた生徒（あとでカードを付け替えても、記録は当時の生徒のまま。タッチの記録がある生徒は削除できない）
+            $table->foreignId('student_id')->nullable()->constrained()->restrictOnDelete();
             // どの端末でタッチしたか（監査のため。記録があるカメラ・先生は削除できない）
             //   camera_id              … 教室のカメラでタッチした（先生の受付の画面・管理者のタッチなら null）
             //   recorded_by_teacher_id … 先生の受付の画面でタッチした（カメラ・管理者のタッチなら null）

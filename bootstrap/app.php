@@ -4,7 +4,6 @@ use App\Exceptions\ServerBusy;
 use App\Http\Controllers\Security\CspReportController;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TriggerRecordPruning;
-use App\Http\Middleware\UnpackLargeTables;
 use App\Http\Middleware\UseCameraSessionCookie;
 use App\Support\OldInput;
 use Illuminate\Foundation\Application;
@@ -37,8 +36,6 @@ return Application::configure(basePath: dirname(__DIR__))
         // セキュリティのためのレスポンスヘッダー（CSP・埋め込みの禁止・カメラと USB の使用・HSTS など。config/security.php）
         //   web グループではなく全体に入れる（ルートがない URL の 404 や、/up の返事にも付けるため）
         $middleware->append(SecurityHeaders::class);
-        // 1つの JSON にまとめて送られた大きな表を、ふつうの項目に戻す（空白を除く TrimStrings などより前に動くように、いちばん先に入れる）
-        $middleware->prepend(UnpackLargeTables::class);
         // カメラの画面（/camera/...）だけ、別のセッションのクッキーにする（セッションを始めるより前に動かす）
         $middleware->prependToGroup('web', UseCameraSessionCookie::class);
         // ふつうのリクエストをきっかけに、保持期間を過ぎた記録を1日1回消す（cron がなくても消せるように）

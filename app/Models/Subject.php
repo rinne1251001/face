@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Observers\TimetableObserver;
 use App\Services\SchoolCalendar;
+use App\Services\TakingPeriod;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
@@ -50,7 +51,9 @@ class Subject extends Model
         return $this->belongsTo(AcademicYear::class);
     }
 
-    // 受講生（student_subject の行すべて）
+    // 受講生（いまも受けている生徒。受講をやめた生徒は入らない。student_subject の ends_on を決めていない行）
+    //   ある日に受けている生徒は LessonRoster、やめた生徒も含めた全員は everStudents()（受講の期間は TakingPeriod）
+    //   足す・外すのは App\Actions\Roster\ChangeTaking（attach()・detach()・sync() は使わない）
     //   受付・出席一覧・人数・分析で「受講生」として扱うのは、このうち授業の年度に在籍している生徒だけ
     //     1つの授業の生徒を読むとき … $subject->students()->enrolledIn($subject->academic_year_id)（Student::scopeEnrolledIn()）
     //     授業の一覧で数えるとき   … withCount(['students' => Subject::enrolledStudentsOnly()])
@@ -58,7 +61,14 @@ class Subject extends Model
     /** @return BelongsToMany<Student, $this> */
     public function students(): BelongsToMany
     {
-        return $this->belongsToMany(Student::class);
+        return $this->belongsToMany(Student::class)->wherePivot('ends_on', TakingPeriod::NO_END);
+    }
+
+    // この授業を受けたことがある生徒（受講をやめた生徒も。やめてまた始めた生徒は2回出る）
+    /** @return BelongsToMany<Student, $this> */
+    public function everStudents(): BelongsToMany
+    {
+        return $this->belongsToMany(Student::class)->withPivot('starts_on', 'ends_on');
     }
 
     /**

@@ -6,7 +6,6 @@ namespace App\Actions\Roster;
 
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
-use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\SubjectScheduleRoom;
 use App\Services\TimetableVersion;
@@ -15,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 // クラスの画面（Admin\SchoolClassController の追加・編集）から、クラスが受ける授業と、授業ごとの教室を保存する
 //   授業の画面の「クラス」と同じもの（school_class_subject）を、クラスの側から変える。授業の画面で保存したときと同じ形にそろえる
 //     ・受ける授業にした … このクラスの生徒を、その授業の受講生にする。時間割の曜日ごとに「教室と担当教師」のクラスの行を作る
-//     ・受けなくした   … このクラスの生徒を、その授業の受講生から外す（出席記録は消えない）。クラスの行と、生徒ごとの教室も消す
+//     ・受けなくした   … このクラスの生徒は、その授業の受講をやめる（それまでの出欠は残る。ChangeTaking）。クラスの行と、生徒ごとの教室も消す
 //     ・そのまま       … 受講生は変えない（授業の画面の「生徒入力」で外した生徒を、戻してしまわないように）
 //   授業ごとの教室 … 曜日ごとの、このクラスの行の教室（「指定なし」なら空。そのときは授業の「教室だけの行」→ ホームルームの教室 の順。LessonPlaces）
 //   クラスの行が変わると、教室のカメラが受け付ける授業も変わるので、時間割の版を上げる（TimetableVersion）
@@ -26,7 +25,10 @@ final readonly class SyncClassSubjects
     // 受講生ごとの教室（授業・生徒・曜日 => 教室）。SyncSubjectStudents・SyncStudentSubjects と同じ表
     private const STUDENT_ROOMS = 'subject_student_rooms';
 
-    public function __construct(private TimetableVersion $version) {}
+    public function __construct(
+        private TimetableVersion $version,
+        private ChangeTaking $taking,
+    ) {}
 
     /**
      * 受ける授業と、授業ごとのクラスの行の教室を保存する
@@ -44,11 +46,7 @@ final readonly class SyncClassSubjects
         $studentIds = self::ints(Enrollment::query()->where('school_class_id', $schoolClass->id)->pluck('student_id')->all());
 
         $this->removeFrom($schoolClass, $detached, $studentIds);
-        if ($studentIds !== []) {
-            foreach (Subject::query()->whereIn('id', $attached)->get() as $subject) {
-                $subject->students()->syncWithoutDetaching($studentIds);
-            }
-        }
+        $this->taking->start($attached, $studentIds);
         $rowsChanged = $this->saveClassRows($schoolClass, $subjectIds, $rooms);
 
         if ($attached !== [] || $detached !== [] || $rowsChanged) {
@@ -69,9 +67,7 @@ final readonly class SyncClassSubjects
             return;
         }
         if ($studentIds !== []) {
-            foreach (Subject::query()->whereIn('id', $subjectIds)->get() as $subject) {
-                $subject->students()->detach($studentIds);
-            }
+            $this->taking->stop($subjectIds, $studentIds);
             DB::table(self::STUDENT_ROOMS)->whereIn('subject_id', $subjectIds)->whereIn('student_id', $studentIds)->delete();
         }
         SubjectScheduleRoom::query()

@@ -15,11 +15,19 @@ return new class extends Migration
             $table->primary(['school_class_id', 'teacher_id']);
         });
 
-        // 生徒が受講する授業（1つ以上）
+        // 生徒が受講する授業（1つ以上）と、受講の期間（App\Services\TakingPeriod）
+        //   starts_on … 受講を始める日（この日から受ける）。1970-01-01 は「年度の最初から」
+        //   ends_on   … 受講の最後の日（この日まで受ける）。9999-12-31 は「終わりを決めていない（いまも受けている）」
+        //   受講をやめるときは、行を消さずに ends_on を入れる（やめるまでの出欠を、表にも集計にも残すため）
+        //   null にしないで日付を入れておくのは、「いまも受けている行は、1人・1授業に1行まで」を主キーで守るため
+        //   （null どうしは一意制約に引っかからない）。やめたあとで、また受け始めたら、2行になる
         Schema::create('student_subject', function (Blueprint $table) {
             $table->foreignId('student_id')->constrained()->cascadeOnDelete();
             $table->foreignId('subject_id')->constrained()->cascadeOnDelete();
-            $table->primary(['student_id', 'subject_id']);
+            $table->date('starts_on')->default('1970-01-01');
+            $table->date('ends_on')->default('9999-12-31');
+            $table->primary(['student_id', 'subject_id', 'ends_on']);
+            $table->index(['subject_id', 'ends_on']); // その授業の、その日の受講生を探す（受付・出席一覧）
         });
 
         // 受講生ごとの教室（授業の画面の「生徒入力」で、曜日ごとに選ぶ。その曜日の「教室と担当教師」の行の教室から選ぶ）

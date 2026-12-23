@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\DB;
  * 受ける条件（takes()。すべて満たすとき）
  *   1. その日に、この授業のその時限がある（祝日・休校・授業の期間の外・全クラスが授業変更でやめた時限は、ない）
  *   2. この授業の受講生で、授業の年度に在籍している（student_subject と enrollments。在籍がない生徒は、受講生でも受けない）
+ *      その日が、受講の期間の中（年度の途中で受講を始めた・やめた生徒は、受けていた日だけ。TakingPeriod）
  *   3. その日に、休学中でも退学済みでもない（StudentLeave）
  *   4. クラスの条件（classTakes()）
  *        ・クラス未定の生徒（授業の年度に在籍していて、クラスが決まっていない）は、いつも受ける
@@ -37,7 +38,7 @@ use Illuminate\Support\Facades\DB;
 final readonly class LessonRoster
 {
     // キャッシュの中身の形を変えたら上げる
-    private const FORMAT = 2; // 2 … 授業の年度に在籍している受講生だけにした
+    private const FORMAT = 3; // 3 … その日が受講の期間の中の生徒だけにした
 
     public function __construct(
         private LockedCache $cache,
@@ -149,6 +150,7 @@ final readonly class LessonRoster
     /**
      * 受講生・クラス・その日に休学中か を、SQL 1回で読む
      *   授業の年度に在籍している受講生だけ（join。在籍がない生徒は、student_subject に行があっても入れない）
+     *   その日が受講の期間の中の生徒だけ（TakingPeriod::whereTaking()）
      *   クラスは、この授業の年度の在籍で決まる（クラスが決まっていなければ null）
      *   休学中か は、その日にかかっている休学・退学の期間があるか（StudentLeave::whereCovers()。索引で探せる書き方）
      *
@@ -161,7 +163,7 @@ final readonly class LessonRoster
             $day,
         )->limit(1);
 
-        $rows = DB::table('student_subject')
+        $rows = TakingPeriod::whereTaking(DB::table('student_subject'), $day)
             ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
                 ->on('enrollments.student_id', '=', 'student_subject.student_id')
                 ->where('enrollments.academic_year_id', '=', $subject->academic_year_id))

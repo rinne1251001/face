@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 
 // 生徒の画面（Admin\StudentController の追加・編集）から、受講する授業と、授業ごとの教室を保存する
 //   どちらも、その年度の分だけを入れ替える（ほかの年度の受講・教室は残す）
+//   外した授業は、行を消さずに、受講の最後の日を入れる（ChangeTaking。それまでの出欠は、表にも集計にも残る）
 //   生徒の行・在籍の保存と同じトランザクションの中で呼ぶ（ここではトランザクションを始めない）
 //   授業の画面からの保存（受けるクラス・受講生・受講生ごとの教室）は SyncSubjectStudents
 final readonly class SyncStudentSubjects
@@ -19,7 +20,10 @@ final readonly class SyncStudentSubjects
     // 受講生ごとの教室（授業・生徒・曜日 => 教室）。生徒の画面の「受講する授業」の教室の列と、授業の画面の「生徒入力」で選ぶ
     private const ROOMS = 'subject_student_rooms';
 
-    public function __construct(private TimetableVersion $version) {}
+    public function __construct(
+        private TimetableVersion $version,
+        private ChangeTaking $taking,
+    ) {}
 
     /**
      * 受講する授業と、授業ごとの教室を、この年度の分だけ入れ替える
@@ -56,13 +60,15 @@ final readonly class SyncStudentSubjects
         return $rooms;
     }
 
-    // 受講する授業を、この年度の分だけ入れ替える
-    // （$student->subjects()->sync() だと、ほかの年度の授業まで外れて、去年の受講の記録が消えてしまう）
+    // 受講する授業を、この年度の分だけ入れ替える（ほかの年度の授業は、やめたことにしない）
     /** @param  array<int, int>  $subjectIds */
     private function syncSubjects(Student $student, AcademicYear $year, array $subjectIds): void
     {
-        $student->subjects()->detach($year->subjects()->whereNotIn('id', $subjectIds)->pluck('id'));
-        $student->subjects()->syncWithoutDetaching($subjectIds);
+        $current = array_values($student->subjects()->where('subjects.academic_year_id', $year->id)->pluck('subjects.id')
+            ->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)
+            ->all());
+        $this->taking->stop(array_values(array_diff($current, $subjectIds)), [$student->id]);
+        $this->taking->start(array_values(array_diff($subjectIds, $current)), [$student->id]);
         $this->version->bumpRoster(); // 受講生が変わると、教室ごとの授業のキャッシュも変わる（ClassroomLessonCache）
     }
 

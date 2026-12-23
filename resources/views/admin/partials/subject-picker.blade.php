@@ -53,6 +53,12 @@
             role="combobox" aria-controls="subject-results" aria-expanded="false" aria-autocomplete="list">
         <ul id="subject-results" role="listbox" aria-label="検索結果"></ul>
     </div>
+    @if ($pickerVerb === '受講')
+        <p class="hint">
+            もう出欠を取り始めている授業は、追加すると今日から、外すときのうまで受講したことになります（受講する前の授業は欠席に数えません。それまでの出欠は残ります）。
+            受講の開始日は、授業の編集の「生徒入力」で変えられます。
+        </p>
+    @endif
 
     <div class="table-container subject-table">
         <table>
@@ -89,6 +95,7 @@
 @pushOnce('styles')
     <style nonce="{{ Vite::cspNonce() }}">
         .subject-picker .optional-note { color: var(--color-font-light); font-size: 12px; margin-left: 4px; font-weight: normal; }
+        .subject-picker .hint { color: var(--color-font-light); font-size: .85em; padding: 6px 2px 0; }
         /* 検索欄と表のあいだ */
         .subject-table { margin-top: 10px; }
         .subject-table td:first-child { width: 1%; text-align: center; }

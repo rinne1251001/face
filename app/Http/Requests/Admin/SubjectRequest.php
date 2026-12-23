@@ -10,6 +10,7 @@ use App\Http\Requests\Concerns\RequiresFormEnd;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\Subject;
+use App\Services\TakingPeriod;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
@@ -68,6 +69,13 @@ class SubjectRequest extends FormRequest
             'student_ids.*' => ['integer', 'distinct'],
             // 受講生ごとの教室（生徒ID => 曜日 => 教室ID）。中身は下の studentRoomRows() で確かめる
             'student_rooms' => ['nullable', 'array'],
+            // 受講を始める日（生徒ID => 日付。空なら年度の最初から）。その授業の年度の中だけ
+            'student_starts' => ['nullable', 'array'],
+            'student_starts.*' => ['nullable', 'date_format:Y-m-d', "after_or_equal:{$first}", "before_or_equal:{$last}"],
+            // 画面を開いたときの受講生（JSON の [生徒ID, …]）。これを送ってこないのは、更新する前に開いた古い画面
+            'students_before' => ['required_with:students_listed', 'nullable', 'json'],
+            // 外した生徒は、最初から受講していなかったことにする（登録の間違い）
+            'students_never' => ['nullable', 'boolean'],
         ];
 
         // チェックした曜日の時限・教室・担当教師だけをチェックする（チェックしていない曜日の分は使わない）
@@ -96,6 +104,10 @@ class SubjectRequest extends FormRequest
             'end_date.before_or_equal' => "終了日は、{$year->label}（{$range}）の中から選んでください。",
             'schedules.*.rooms.*.school_class_id.in' => ':attributeは、上の「クラス」で選んだクラスにしてください。',
             'schedules.*.rooms.*.teacher_id.in' => ':attributeは、上の「担当教師」で選んだ教師から選んでください。',
+            'student_starts.*.date_format' => '受講の開始日は、日付を入れてください。',
+            'student_starts.*.after_or_equal' => "受講の開始日は、{$year->label}（{$range}）の中から選んでください。",
+            'student_starts.*.before_or_equal' => "受講の開始日は、{$year->label}（{$range}）の中から選んでください。",
+            'students_before.required_with' => '画面が古いため、保存しませんでした。ページを再読み込みしてから、もう一度変更してください。',
             'student_ids.exists' => "受講生に、{$year->label}に在籍していない生徒がいます。「生徒入力」の表で、その生徒のチェックを外してください。",
         ];
     }
@@ -116,6 +128,9 @@ class SubjectRequest extends FormRequest
             'student_ids' => '受講生',
             'student_ids.*' => '受講生',
             'student_rooms' => '受講生の教室',
+            'student_starts' => '受講の開始日',
+            'student_starts.*' => '受講の開始日',
+            'students_before' => '受講生',
         ];
         foreach (Subject::DAYS as $day => $label) {
             $attributes["schedules.$day.period_start"] = "{$label}曜日の開始時限";
@@ -143,7 +158,7 @@ class SubjectRequest extends FormRequest
     }
 
     // チェックを通った値を、保存する形（SubjectInput）にそろえる
-    //   受講生 … 「生徒入力」の欄から送られてきたときだけ（students_listed）。[ids => 生徒IDの配列, rooms => 受講生ごとの教室の行]
+    //   受講生 … 「生徒入力」の欄から送られてきたときだけ（students_listed）。中身は SubjectInput::$students
     public function toInput(): SubjectInput
     {
         $data = $this->safe();
@@ -170,6 +185,9 @@ class SubjectRequest extends FormRequest
             $studentIds = array_values(array_unique(self::numericIds($data->input('student_ids', []))));
             $students = [
                 'ids' => $studentIds,
+                'starts' => $this->studentStarts(Arr::wrap($data->input('student_starts')), $studentIds),
+                'before' => self::numericIds(json_decode($this->string('students_before')->toString(), true)),
+                'never' => $this->boolean('students_never'),
                 'rooms' => self::studentRoomRows(Arr::wrap($data->input('student_rooms')), $studentIds, $schedules),
             ];
         }
@@ -194,6 +212,28 @@ class SubjectRequest extends FormRequest
         $days = array_map('intval', array_filter((array) $this->input('days'), 'is_numeric'));
 
         return array_values(array_filter(array_keys(Subject::DAYS), static fn (int $day): bool => in_array($day, $days, true)));
+    }
+
+    /**
+     * 受講を始める日を、保存する値にそろえる（空・年度の最初の日なら FROM_START。送られてこなかった生徒は入れない → ChangeTaking が決める）
+     *
+     * @param  array<mixed>  $input  生徒ID => 日付
+     * @param  list<int>  $studentIds
+     * @return array<int, string>
+     */
+    private function studentStarts(array $input, array $studentIds): array
+    {
+        $first = $this->year()->start_date->toDateString();
+        $enrolled = array_fill_keys($studentIds, true);
+
+        $starts = [];
+        foreach ($input as $studentId => $day) {
+            if (is_numeric($studentId) && isset($enrolled[(int) $studentId])) {
+                $starts[(int) $studentId] = is_string($day) && $day > $first ? $day : TakingPeriod::FROM_START;
+            }
+        }
+
+        return $starts;
     }
 
     // 受講生ごとの教室を、保存する行にそろえる

@@ -94,10 +94,11 @@ class MatchLogStatsTest extends TestCase
         $this->assertSame(0, (int) DB::table(MatchLogStats::PAIRS)->sum('high'));
     }
 
-    // 生徒を消すと、照合ログと同じように、その生徒の集計もなくなる
+    // 生徒を消すと、その生徒の集計もなくなる（照合ログがある生徒は削除できないので、照合ログが消えたあとで消す）
     public function test_deleted_student_disappears_from_aggregates(): void
     {
         $this->stats()->refresh();
+        MatchLog::query()->where('student_id', $this->b->id)->delete();
         $this->b->delete();
 
         $this->assertSame([$this->a->id], $this->stats()->students()->pluck('student_id')->map(fn (mixed $id): int => (int) $id)->all());

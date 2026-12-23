@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Admin;
 
+use App\Http\Middleware\UnpackLargeTables;
 use App\Models\AcademicYear;
 use App\Models\Enrollment;
 use App\Models\Student;
 use App\Models\Subject;
 use Database\Factories\ClassroomFactory;
 use Database\Factories\DepartmentFactory;
+use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\BuildsSchool;
 use Tests\TestCase;
@@ -41,7 +44,7 @@ class LargeFormTest extends TestCase
         $edit = route('admin.subjects.edit', $subject);
 
         $this->from($edit)->put(route('admin.subjects.update', $subject), [
-            'name' => '変えた名前', 'grade' => 1, 'students_listed' => '1', 'student_ids' => [$students[0]->id],
+            'name' => '変えた名前', 'grade' => 1, 'students_listed' => '1', 'students_before' => '[]', 'student_ids' => [$students[0]->id],
         ])->assertRedirect($edit)
             ->assertSessionHas('error', fn (string $message): bool => str_contains($message, '途中で切れていたため、保存していません'))
             ->assertSessionMissing('_old_input');
@@ -74,7 +77,7 @@ class LargeFormTest extends TestCase
         $students = Student::query()->whereKey(collect(range(1, 420))->map(fn (): int => $this->studentOf()->id))->pluck('id')->all();
 
         $this->put(route('admin.subjects.update', $subject), [
-            'name' => $subject->name, 'grade' => 1, 'days' => ['1', '3'], 'students_listed' => '1',
+            'name' => $subject->name, 'grade' => 1, 'days' => ['1', '3'], 'students_listed' => '1', 'students_before' => '[]',
             'large_tables' => $this->tablesJson([
                 'schedules' => array_fill_keys([1, 3], ['period_start' => '1', 'period_end' => '2', 'rooms' => [['school_class_id' => '', 'classroom_id' => (string) $room->id, 'teacher_id' => '']]]),
                 'student_ids' => array_map(strval(...), $students),
@@ -142,8 +145,8 @@ class LargeFormTest extends TestCase
     public function test_broken_json_is_refused_and_only_tables_are_unpacked(): void
     {
         $subject = $this->wednesdaySubject();
-        $this->studentOf($subject);
-        $form = ['name' => $subject->name, 'grade' => 1, 'students_listed' => '1', 'form_end' => '1'];
+        $student = $this->studentOf($subject);
+        $form = ['name' => $subject->name, 'grade' => 1, 'students_listed' => '1', 'students_before' => "[{$student->id}]", 'form_end' => '1'];
 
         foreach (['{"student_ids":{"0":"1"', 'null', ['x']] as $broken) {
             $this->put(route('admin.subjects.update', $subject), ['large_tables' => $broken] + $form)->assertSessionHas('error');
@@ -154,13 +157,29 @@ class LargeFormTest extends TestCase
         $this->assertSame($subject->name, Subject::query()->whereKey($subject->id)->value('name'));
     }
 
+    // JSON を戻すのは、ログインした管理者の、3つの画面の保存だけ（ほかの URL・ログインしていない人の送信では、読まずに捨てる）
+    public function test_json_is_unpacked_only_on_the_three_screens_after_login(): void
+    {
+        $routes = collect(app('router')->getRoutes()->getRoutes())
+            ->filter(static fn (Route $route): bool => in_array(UnpackLargeTables::class, app('router')->gatherRouteMiddleware($route), true));
+        $this->assertEqualsCanonicalizing(['admin.students.bulk.store', 'admin.subjects.store', 'admin.subjects.update', 'admin.years.store'], $routes->map(static fn (Route $route): ?string => $route->getName())->values()->all());
+        foreach ($routes as $route) {
+            $middleware = app('router')->gatherRouteMiddleware($route);
+            $this->assertLessThan(array_search(UnpackLargeTables::class, $middleware, true), array_search(Authenticate::class.':admin', $middleware, true));
+        }
+
+        $this->app->make('auth')->guard('admin')->logout();
+        $this->post(route('admin.years.store'), ['large_tables' => $this->tablesJson(['subjects' => [['name' => 'x']]])])->assertRedirect(route('admin.login'));
+        $this->assertNull(request()->input('subjects'));
+    }
+
     // 画面：印はフォームのいちばん最後にあり、まとめる表の名前が合っている
     public function test_screens_send_the_end_mark_last(): void
     {
         DepartmentFactory::new()->create(['years' => 2]);
         $subject = $this->wednesdaySubject();
         $screens = [
-            [route('admin.subjects.edit', $subject), 'schedules student_ids student_rooms'],
+            [route('admin.subjects.edit', $subject), 'schedules student_ids student_starts student_rooms'],
             [route('admin.students.bulk.create', ['year' => 2026]), 'students subject_ids'],
             [route('admin.years.create'), 'adjustments teachers classes subjects'],
         ];

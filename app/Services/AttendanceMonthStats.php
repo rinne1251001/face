@@ -16,7 +16,7 @@ use Psr\Clock\ClockInterface;
  * 取っておいた集計を使うのは、次の2つが集計したときと同じときだけ（違えば AttendanceStats が数え直して、入れ替える）
  *   ・revision  … 先生が前の月の出欠を変えると +1 される（touch()。ApplyManualChanges が、変更と同じトランザクションの中で呼ぶ）
  *   ・signature … 出欠の記録のほかに、数え方に関わるもの（signature()）
- *                 受講生とそのクラス・その月の休学と退学の期間・時間割の版（授業変更・休校など。TimetableVersion）
+ *                 受講生とそのクラス・受講の期間・その月の休学と退学の期間・時間割の版（授業変更・休校など。TimetableVersion）
  *                 受講生を足した・クラスを替えた・休学をさかのぼって登録した ときも、古い集計は使われない
  *
  * 集計しているあいだに出欠が変わったとき：集計の前に読んだ revision を built_revision に入れるので、
@@ -27,7 +27,7 @@ final readonly class AttendanceMonthStats
 {
     private const TABLE = 'attendance_month_stats';
 
-    private const FORMAT = 1; // payload の形・数え方を変えたら上げる（signature に入れるので、前の集計は使われなくなる）
+    private const FORMAT = 2; // 2 … 受講の期間（TakingPeriod）の中のコマだけを、欠席に数える。payload の形・数え方を変えたら上げる（signature に入れるので、前の集計は使われなくなる）
 
     private const SETTLE_HOURS = 1;
 
@@ -71,15 +71,17 @@ final readonly class AttendanceMonthStats
      * 出欠の記録のほかに、その月の数え方に関わるものの印
      *
      * @param  array<int, int|null>  $classOf  受講生 => クラス
+     * @param  array<int, list<array{0: string, 1: string}>>  $taking  受講生 => 受講の期間（TakingPeriod）
      * @param  array<int, list<array{0: string, 1: string|null}>>  $away  受講生 => 休学・退学の期間（StudentLeave::periodsFor()）
      * @param  list<string>  $months
      * @return array<string, string> 月 => 印
      */
-    public function signatures(array $classOf, array $away, array $months): array
+    public function signatures(array $classOf, array $taking, array $away, array $months): array
     {
         ksort($classOf);
+        ksort($taking);
         ksort($away);
-        $base = json_encode([self::FORMAT, $this->timetable->current(), $classOf], JSON_THROW_ON_ERROR);
+        $base = json_encode([self::FORMAT, $this->timetable->current(), $classOf, $taking], JSON_THROW_ON_ERROR);
 
         $signatures = [];
         foreach ($months as $month) {

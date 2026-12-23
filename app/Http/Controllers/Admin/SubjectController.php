@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Actions\Roster\SyncSubjectStudents;
 use App\Actions\Subjects\SubjectInput;
+use App\Exceptions\RosterChanged;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Controller;
@@ -19,6 +20,7 @@ use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\Teacher;
 use App\Queries\SubjectSearch;
+use App\Support\OldInput;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -35,6 +37,8 @@ class SubjectController extends Controller
 {
     use SortsList; // applySort()
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
+
+    private const NAMES_IN_MESSAGE = 5; // 受講生が変わっていたときのメッセージに、名前を何人まで出すか
 
     public function __construct(private readonly SyncSubjectStudents $syncStudents) {}
 
@@ -150,7 +154,27 @@ class SubjectController extends Controller
         $year = $request->year(); // 授業の年度
         $input = $request->toInput();
 
-        $counts = DB::transaction(function () use ($subject, $input): array {
+        try {
+            $counts = $this->save($subject, $input);
+        } catch (RosterChanged $changed) {
+            return $this->backToChangedRoster($request, $subject, $changed);
+        }
+
+        return redirect()->route('admin.subjects.show', [$subject, 'year' => $year->year])
+            ->with('status', '保存しました。'.$this->studentsMessage($counts));
+    }
+
+    /**
+     * 授業の編集を保存する。[受講生になった人数, 受講生から外れた人数] を返す
+     *
+     * @return array{0: int, 1: int}
+     *
+     * @throws RosterChanged 画面を開いたあとで、受講生が変わっていた（何も保存しない）
+     */
+    private function save(Subject $subject, SubjectInput $input): array
+    {
+        return DB::transaction(function () use ($subject, $input): array {
+            $this->syncStudents->ensureNotChanged($subject, $input->students);
             $subject->update($input->attributes);
             $subject->teachers()->sync($input->teacherIds); // 担当教師（一覧にない教師は外れる）
             // 曜日・時限は、いったん全部消して作り直す（出席記録は「授業・日付・時限」で残っているので消えない）
@@ -160,9 +184,36 @@ class SubjectController extends Controller
 
             return $this->syncStudents->handle($subject, $input->classIds, $input->students);
         });
+    }
 
-        return redirect()->route('admin.subjects.show', [$subject, 'year' => $year->year])
-            ->with('status', '保存しました。'.$this->studentsMessage($counts));
+    /**
+     * 画面を開いたあとで受講生が変わっていたとき：保存しないで、さっきの入力のまま、授業の画面に戻す
+     *   「生徒入力」の表だけは、いまの受講生に合わせる（増えた生徒はチェックを付けて入れ、外れた生徒はチェックを外す。
+     *   この画面で付け外しした分は、そのまま）。次に保存するときは、いまの受講生と比べる（students_before）
+     */
+    private function backToChangedRoster(SubjectRequest $request, Subject $subject, RosterChanged $changed): RedirectResponse
+    {
+        $input = $request->except(OldInput::DONT_FLASH);
+        $ids = array_diff(array_map('intval', array_filter(Arr::wrap($input['student_ids'] ?? []), 'is_numeric')), $changed->removed);
+        $input['student_ids'] = array_values(array_unique([...$ids, ...$changed->added]));
+        $input['student_starts'] = array_intersect_key($this->syncStudents->startsForForm($subject), array_flip($changed->added))
+            + Arr::wrap($input['student_starts'] ?? []);
+        $input['students_before'] = json_encode($changed->current, JSON_THROW_ON_ERROR);
+
+        $names = static function (array $ids): string {
+            $names = Student::query()->whereKey(array_slice($ids, 0, self::NAMES_IN_MESSAGE))->orderBy('student_number')->pluck('name')->all();
+
+            return implode('・', array_map(strval(...), array_filter($names, is_string(...)))).(count($ids) > self::NAMES_IN_MESSAGE ? ' ほか'.(count($ids) - self::NAMES_IN_MESSAGE).'人' : '');
+        };
+        $what = array_filter([
+            $changed->added === [] ? null : "増えた生徒：{$names($changed->added)}",
+            $changed->removed === [] ? null : "外れた生徒：{$names($changed->removed)}",
+        ]);
+
+        return back()->withInput($input)->withErrors([
+            'student_ids' => '画面を開いたあとで、ほかの画面から受講生が変わったため、保存しませんでした（'.implode('、', $what).'）。'
+                .'「生徒入力」の表を、いまの受講生に合わせました。確かめてから、もう一度保存してください。',
+        ]);
     }
 
     public function destroy(Subject $subject): RedirectResponse
@@ -255,6 +306,12 @@ class SubjectController extends Controller
             'studentOptions' => $this->studentOptions($year, $subject), // 検索の候補（クラスの生徒を表に入れるのにも使う）
             'selectedStudentIds' => array_values(array_unique($studentIds)),
             'studentRooms' => $this->studentRoomsForForm($subject, $hasOld), // 受講生ごとの教室
+            'studentStarts' => $this->studentStartsForForm($subject, $hasOld), // 受講を始める日（生徒ID => 日付。年度の最初からなら ''）
+            'defaultStart' => $this->syncStudents->defaultStartForForm($subject), // これから足す生徒の、受講を始める日の初期値
+            // 画面を開いたときの受講生（入力エラーで戻ってきたときは、最初に開いたときのまま。その間の変更にも気づけるように）
+            'studentsBefore' => $hasOld && is_string(old('students_before'))
+                ? old('students_before')
+                : json_encode($subject->exists ? $subject->students()->pluck('students.id')->all() : [], JSON_THROW_ON_ERROR),
         ];
     }
 
@@ -309,6 +366,24 @@ class SubjectController extends Controller
         }
 
         return $rooms;
+    }
+
+    // 受講を始める日（生徒ID => 日付。年度の最初からなら ''）。入力エラーで戻ってきたときは、さっきの入力
+    /** @return array<int, string> */
+    private function studentStartsForForm(Subject $subject, bool $hasOld): array
+    {
+        if (! $hasOld) {
+            return $subject->exists ? $this->syncStudents->startsForForm($subject) : [];
+        }
+
+        $starts = [];
+        foreach (Arr::wrap(old('student_starts')) as $studentId => $day) {
+            if (is_numeric($studentId)) {
+                $starts[(int) $studentId] = is_string($day) ? $day : '';
+            }
+        }
+
+        return $starts;
     }
 
     // 画面に出す「教室と担当教師」の行（曜日 => 行の配列）

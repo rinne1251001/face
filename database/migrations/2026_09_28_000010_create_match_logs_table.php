@@ -14,7 +14,7 @@ return new class extends Migration
             $table->id();
             // 端末が送る冪等キー（同じ受付の再送で照合ログを増やさない。管理者の照合テストなどは null）
             $table->uuid('request_id')->nullable()->unique();
-            $table->foreignId('student_id')->nullable()->constrained('students')->nullOnDelete(); // 最も近かった人物
+            $table->foreignId('student_id')->nullable()->constrained('students')->restrictOnDelete(); // 最も近かった人物（照合ログがある生徒は削除できない）
             // 2番目に近かった人物（margin は、最も近かった人物との類似度の差。そっくり一覧で「誰と誰が間違われたか」に使う）
             $table->foreignId('second_student_id')->nullable()->constrained('students')->nullOnDelete();
             // 1位と2位の生徒の組み合わせ（小さいID-大きいID。2位がいなければ「1位-」。保存するときに MatchLog::pairKeyOf() が入れる）

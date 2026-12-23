@@ -18,7 +18,7 @@ use Carbon\CarbonInterface;
 final readonly class SubjectLessonCache
 {
     // キャッシュの中身の形を変えたら上げる
-    private const FORMAT = 1;
+    private const FORMAT = 2; // 2 … その日に受けている受講生のクラスにした（受講の期間。TakingPeriod）
 
     public function __construct(
         private LockedCache $cache,
@@ -49,7 +49,7 @@ final readonly class SubjectLessonCache
 
         return $this->cache->remember($key, $this->ttlSeconds, function () use ($subject, $date): array {
             $subject->loadMissing(['academicYear', 'schedules']);
-            $this->classMap->apply(collect([$subject]));
+            $this->classMap->apply(collect([$subject]), $date);
 
             $classIds = [];
             foreach ($subject->plannedPeriodsOn($date) as $period) {

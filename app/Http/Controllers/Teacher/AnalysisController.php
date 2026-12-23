@@ -19,6 +19,7 @@ use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use App\Services\LessonPlaces;
 use App\Services\SubjectClassMap;
+use App\Services\TakingPeriod;
 use App\Services\WeekTimetable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -144,19 +145,28 @@ class AnalysisController extends Controller
 
         $isHomeroom = StudentPolicy::isHomeroomTeacher($teacher, $student, $year->id);
         $enrollment = $student->enrollments()->where('academic_year_id', $year->id)->with('schoolClass.teachers')->first();
-        $subjects = $student->subjects()
+        //   途中で受講をやめた授業も、受けていた間の出欠があるので入れる（やめてまた始めた授業は1つにまとめる。新しい期間のほう）
+        $subjects = $student->takenSubjects()
             ->where('subjects.academic_year_id', $year->id)
             ->when(! $isHomeroom, fn ($q) => $q->whereHas('teachers', fn ($t) => $t->whereKey($teacher->id)))
             ->with(['schedules.rooms', 'academicYear']) // academicYear … カレンダーで、授業の期間（前期・後期など）を調べるため。rooms … 教室名
             ->orderBySchedule()
-            ->get();
+            ->orderByDesc('student_subject.ends_on')
+            ->get()
+            ->unique('id')
+            ->values();
+        // 受講をやめた授業（授業ID => 最後の日）。表の授業名に添えて、カレンダーには出さない
+        $endedOn = $subjects
+            ->mapWithKeys(static fn (Subject $subject): array => [$subject->id => TakingPeriod::of($subject->getRelation('pivot'))[1]])
+            ->reject(static fn (string $day): bool => $day === TakingPeriod::NO_END)
+            ->all();
         $records = $stats->forSubjects($subjects)->where('student_id', $student->id)->values();
 
         // 生徒の1週間のカレンダー（出席率と同じ授業：担任ならすべての授業、担任でなければ自分の担当授業だけ）
         //   クラスが決まっていれば、そのクラスが受ける時限だけ（クラスの授業変更でやめた時限は出さない）。未定なら、授業の時限すべて
         $calendar = $this->calendarWeek($request, $year); // 表示する週（今年度のあいだだけ）
         //   授業名の下には、この生徒の教室を出す（生徒ごとに選んだ教室 → なければクラスの教室。LessonPlaces::forStudent()）
-        $week = $timetable->build($calendar['monday'], $classMap->apply($subjects), $enrollment?->school_class_id, $places->forStudent($student, $enrollment?->school_class_id));
+        $week = $timetable->build($calendar['monday'], $classMap->apply($subjects->reject(static fn (Subject $subject): bool => isset($endedOn[$subject->id]))->values()), $enrollment?->school_class_id, $places->forStudent($student, $enrollment?->school_class_id));
         $months = AttendanceStats::monthsSoFar($year, $stats->now());
 
         return view('teacher.analyses.student', [
@@ -168,6 +178,7 @@ class AnalysisController extends Controller
             'enrollment' => $enrollment, // 今年度の在籍（在籍していなければ null）
             'ownSubjectsOnly' => ! $isHomeroom, // 自分の担当授業の分だけを出しているか（画面に断り書きを出す）
             'subjects' => $subjects,
+            'endedOn' => $endedOn, // 途中で受講をやめた授業の、最後の日
             'months' => $months,
             'overall' => AttendanceStats::rate($records),
             'periodRows' => $this->periodRows($records, $months),

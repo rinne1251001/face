@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Roster\ChangeTaking;
 use App\Actions\Roster\SyncStudentSubjects;
 use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\ResolvesStudentYear;
@@ -335,7 +336,7 @@ class StudentController extends Controller
     // 一斉追加の保存（1人でもエラーがあれば、誰も登録しない）
     // 学科と学年は全員共通。クラスと出席番号は、行ごとに入れても空（未定）のままでもよい
     //   入力のチェック（行ごとの出席番号・表の中の重複も）と年度（読み取り専用なら 403）は StudentBulkRequest
-    public function bulkStore(StudentBulkRequest $request, FaceIndexVersion $faceVersion, TimetableVersion $timetable): RedirectResponse
+    public function bulkStore(StudentBulkRequest $request, FaceIndexVersion $faceVersion, TimetableVersion $timetable, ChangeTaking $taking): RedirectResponse
     {
         $year = $request->year();
         $rows = $request->students();
@@ -353,7 +354,7 @@ class StudentController extends Controller
         //     ・照合の対象から外す生徒の deactivated_at（Student::booted() が入れていた）
         //     ・照合の索引の版を上げる（FaceIndexObserver::created() がしていた。1回の登録で1回だけ）
         //     ・名簿の版を上げる（RosterObserver::saved() がしていた。1回の登録で1回だけ）
-        DB::transaction(function () use ($year, $rows, $departmentId, $grade, $subjectIds, $isActive, $now, $faceVersion, $timetable): void {
+        DB::transaction(function () use ($year, $rows, $departmentId, $grade, $subjectIds, $isActive, $now, $faceVersion, $timetable, $taking): void {
             foreach (array_chunk($rows, self::BULK_CHUNK) as $chunk) {
                 Student::query()->insert(array_map(static fn (array $row): array => [
                     'name' => $row['name'],
@@ -387,12 +388,14 @@ class StudentController extends Controller
                 ], $chunk));
             }
 
-            // 受講する授業（新しい生徒なので、ほかの年度の授業は付いていない。全員に同じ授業）
+            // 受講する授業（新しい生徒なので、前の受講の期間はない。全員に同じ授業）
+            //   もう出欠を取り始めている授業は、今日から受ける（編入生に、受けていないコマの欠席を付けないため。ChangeTaking::changeDays()）
             if ($subjectIds !== []) {
+                $starts = $taking->changeDays($subjectIds);
                 $pairs = [];
                 foreach ($ids as $studentId) {
                     foreach ($subjectIds as $subjectId) {
-                        $pairs[] = ['student_id' => $studentId, 'subject_id' => $subjectId];
+                        $pairs[] = ['student_id' => $studentId, 'subject_id' => $subjectId, 'starts_on' => $starts[$subjectId]];
                     }
                 }
                 foreach (array_chunk($pairs, self::BULK_CHUNK) as $chunk) {
@@ -459,30 +462,38 @@ class StudentController extends Controller
                 .'の記録があるため、削除できません。照合から外すだけなら「照合の対象にする」のチェックを外してください。');
         }
 
-        // 出席記録がある生徒は削除しない（授業の削除と同じ。出席記録は監査のために残す）
-        //   データベースでも attendances.student_id を restrictOnDelete にしてあるので、ここを通らない削除も断られる
-        //   間違えて登録した生徒（まだ一度も出席を取っていない生徒）だけを削除できる
-        if ($student->attendances()->exists()) {
-            return back()->with('error', "{$student->name} さんには出席記録があるため、削除できません。"
-                .'照合から外すだけなら「照合の対象にする」のチェックを外してください。');
-        }
-
         // 生徒を消してから（顔データ・在籍・受講授業は外部キー制約で一緒に削除される）、
         // 確定したあとで顔写真のファイルとフォルダを消す。DB 側で失敗したときに、写真だけが消えた生徒が残らないように
         // （照合の索引（FaceIndex）は、Student の observer が版を上げる）
         // 写真は、行に入っているパスで消す（生体データ用の鍵（FACE_DATA_KEY）を変えて、フォルダ名の求め方が変わっていても消せるように。FaceImageStore）
-        $paths = array_values(array_filter(
-            $student->faceSamples()->pluck('image_path')->all(),
-            static fn (mixed $path): bool => is_string($path) && $path !== '',
-        ));
-        DB::transaction(function () use ($student, $images, $paths): void {
+        //
+        // 出席・出欠の変更・入校証のタッチ・照合ログがある生徒は削除しない（だれの記録だったかが、わからなくなるため。Student::hasRecords()）
+        //   間違えて登録した生徒（まだ一度も使っていない生徒）だけを削除できる。教師・カメラ・入校証の削除と同じ
+        // 行をロックしてから調べて、同じトランザクションで消す
+        //   （記録を書く側は、外部キーの確認でこの行のロックを待つ。調べたあと・消す前に、新しい記録が入ることはない）
+        $deleted = DB::transaction(static function () use ($student, $images): bool {
+            Student::query()->whereKey($student->id)->lockForUpdate()->firstOrFail(['id']);
+            if ($student->hasRecords()) {
+                return false;
+            }
+
+            $paths = array_values(array_filter(
+                $student->faceSamples()->pluck('image_path')->all(),
+                static fn (mixed $path): bool => is_string($path) && $path !== '',
+            ));
             $studentId = $student->id;
             $student->delete();
             DB::afterCommit(static function () use ($images, $paths, $studentId): void {
                 $images->delete($paths);
                 $images->deleteStudent($studentId);
             });
+
+            return true;
         });
+        if (! $deleted) {
+            return back()->with('error', "{$student->name} さんには、出席・入校証のタッチ・顔の照合の記録があるため、削除できません。"
+                .'照合から外すだけなら「照合の対象にする」のチェックを外してください。');
+        }
 
         return redirect()->route('admin.students.index', ['year' => $year->year])->with('status', '削除しました。');
     }

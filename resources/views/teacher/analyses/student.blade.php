@@ -93,7 +93,8 @@
                             <tbody>
                                 @forelse($subjects as $subject)
                                     <tr>
-                                        <td>{{ $subject->name }}</td>
+                                        {{-- 途中で受講をやめた授業は、最後の日を添える（出席率は、受けていた間の分） --}}
+                                        <td>{{ $subject->name }}@isset($endedOn[$subject->id])<span class="note">（{{ \Carbon\CarbonImmutable::parse($endedOn[$subject->id])->format('n/j') }}まで受講）</span>@endisset</td>
                                         @include('teacher.analyses.partials.rate-cell', ['cell' => $subjectRows[$subject->id]['overall']])
                                         @foreach (array_keys($months) as $month)
                                             @include('teacher.analyses.partials.rate-cell', ['cell' => $subjectRows[$subject->id]['months'][$month]])

@@ -10,6 +10,7 @@ use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use App\Http\Middleware\LimitCheckinTime;
 use App\Http\Middleware\RestrictAdminIps;
+use App\Http\Middleware\UnpackLargeTables;
 use Illuminate\Support\Facades\Route;
 
 // 実験用ページは開発環境だけ
@@ -44,7 +45,8 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
 
         // 生徒
         Route::get('students/bulk', [Admin\StudentController::class, 'bulkCreate'])->name('students.bulk.create');
-        Route::post('students/bulk', [Admin\StudentController::class, 'bulkStore'])->name('students.bulk.store');
+        // UnpackLargeTables … 1つの JSON にまとめて送られた大きな表を、ふつうの項目に戻す（項目の多い、この画面と、授業の登録・編集、年度更新だけ）
+        Route::post('students/bulk', [Admin\StudentController::class, 'bulkStore'])->name('students.bulk.store')->middleware(UnpackLargeTables::class);
         Route::resource('students', Admin\StudentController::class);
         // 年度の途中の休学・退学（生徒の編集画面の下から登録・取り消し）
         Route::post('students/{student}/leaves', [Admin\StudentLeaveController::class, 'store'])->name('students.leaves.store');
@@ -61,7 +63,7 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
 
         // クラス・授業・教室・教師・学科
         Route::resource('classes', Admin\SchoolClassController::class)->parameters(['classes' => 'schoolClass']);
-        Route::resource('subjects', Admin\SubjectController::class);
+        Route::resource('subjects', Admin\SubjectController::class)->middlewareFor(['store', 'update'], UnpackLargeTables::class);
         Route::resource('rooms', Admin\ClassroomController::class);
         Route::resource('teachers', Admin\TeacherController::class);
         Route::resource('departments', Admin\DepartmentController::class);  // 修業年限は、年度更新の卒業の判定に使う
@@ -100,7 +102,7 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
         // 年度（一覧と年度更新）
         Route::get('years', [Admin\AcademicYearController::class, 'index'])->name('years.index');
         Route::get('years/create', [Admin\AcademicYearController::class, 'create'])->name('years.create');
-        Route::post('years', [Admin\AcademicYearController::class, 'store'])->name('years.store');
+        Route::post('years', [Admin\AcademicYearController::class, 'store'])->name('years.store')->middleware(UnpackLargeTables::class);
         // 過去の年度の「編集を許可」と「読み取り専用に戻す」
         Route::post('years/{academicYear}/unlock', [Admin\AcademicYearController::class, 'unlock'])->name('years.unlock');
         Route::post('years/{academicYear}/lock', [Admin\AcademicYearController::class, 'lock'])->name('years.lock');

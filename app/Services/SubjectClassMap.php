@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\Subject;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +15,9 @@ use Illuminate\Support\Facades\DB;
  * 授業 → その授業を受けている生徒のクラス（Subject::classIds() と同じ値）を、SQL 1本でまとめて求める
  *   受講生のモデルと在籍（students.enrollments）を読み込まずに済む（授業が多い画面で、何万ものモデルを作らない）
  *   生徒のクラスは、その授業の年度の在籍で決まる。クラスが未定の生徒は数えない（classIds() と同じ）
+ *   どの生徒を数えるか（$on）
+ *     日付を渡す … その日に受けている生徒（受付・出席の表。年度の途中で受講を始めた・やめた生徒は、受けていた日だけ。TakingPeriod）
+ *     null       … いまも受けている生徒（カレンダー・名簿。Subject::students() と同じ）
  */
 final class SubjectClassMap
 {
@@ -20,7 +25,7 @@ final class SubjectClassMap
      * @param  array<array-key, int>  $subjectIds  キーは問わない（中で重複を除いて並べ直す）
      * @return array<int, list<int>> 授業ID => クラスID の一覧（小さい順。受講生のいない授業は空の配列）
      */
-    public function forIds(array $subjectIds): array
+    public function forIds(array $subjectIds, ?CarbonInterface $on = null): array
     {
         $subjectIds = array_values(array_unique(array_map('intval', $subjectIds)));
         if ($subjectIds === []) {
@@ -29,7 +34,7 @@ final class SubjectClassMap
 
         $map = array_fill_keys($subjectIds, []);
         foreach (array_chunk($subjectIds, 1000) as $chunk) {
-            DB::table('student_subject')
+            self::taking($on)
                 ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
                 ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
                     ->on('enrollments.student_id', '=', 'student_subject.student_id')
@@ -55,11 +60,11 @@ final class SubjectClassMap
      * @param  array<array-key, int>  $subjectIds
      * @return array<int, true> 授業ID => true（いない授業は入れない）
      */
-    public function withUnassigned(array $subjectIds): array
+    public function withUnassigned(array $subjectIds, ?CarbonInterface $on = null): array
     {
         $found = [];
         foreach (array_chunk(array_values(array_unique($subjectIds)), 1000) as $chunk) {
-            foreach (DB::table('student_subject')
+            foreach (self::taking($on)
                 ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
                 ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
                     ->on('enrollments.student_id', '=', 'student_subject.student_id')
@@ -78,7 +83,7 @@ final class SubjectClassMap
     }
 
     /**
-     * これらのクラスの生徒が受講している授業（授業ID）。生徒のクラスは、その授業の年度の在籍で決まる
+     * これらのクラスの生徒がいまも受講している授業（授業ID）。生徒のクラスは、その授業の年度の在籍で決まる
      *
      * @param  array<array-key, int>  $classIds  キーは問わない（中で重複を除いて並べ直す）
      * @return list<int>
@@ -89,7 +94,7 @@ final class SubjectClassMap
             return [];
         }
 
-        return array_values(DB::table('student_subject')
+        return array_values(self::taking(null)
             ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
             ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
                 ->on('enrollments.student_id', '=', 'student_subject.student_id')
@@ -110,13 +115,23 @@ final class SubjectClassMap
      * @param  TSubjects  $subjects
      * @return TSubjects
      */
-    public function apply(Collection $subjects): Collection
+    public function apply(Collection $subjects, ?CarbonInterface $on = null): Collection
     {
-        $map = $this->forIds($subjects->map(static fn (Subject $subject): int => $subject->id)->all());
+        $map = $this->forIds($subjects->map(static fn (Subject $subject): int => $subject->id)->all(), $on);
         foreach ($subjects as $subject) {
             $subject->useClassIds($map[$subject->id] ?? []);
         }
 
         return $subjects;
+    }
+
+    // 数える受講生（いちばん上の説明の $on）
+    private static function taking(?CarbonInterface $on): QueryBuilder
+    {
+        $rows = DB::table(TakingPeriod::TABLE);
+
+        return $on === null
+            ? $rows->where(TakingPeriod::TABLE.'.ends_on', TakingPeriod::NO_END)
+            : TakingPeriod::whereTaking($rows, $on->toDateString());
     }
 }

@@ -40,7 +40,7 @@ final readonly class StudentRooms
 
     /**
      * その日の、授業ごとの「教室を選んだ受講生」（教室と、授業の年度のクラス）
-     *   受講生でなくなった生徒・授業の年度に在籍していない生徒は入れない（受付の対象にしない。LessonRoster と同じ）
+     *   その日に受講していない生徒・授業の年度に在籍していない生徒は入れない（受付の対象にしない。LessonRoster と同じ）
      *
      * @param  list<int>  $subjectIds
      * @return array<int, array<int, array{room_id: int, class_id: int|null}>> 授業ID => 生徒ID => 教室とクラス（クラス未定なら null）
@@ -54,7 +54,7 @@ final readonly class StudentRooms
 
         $rooms = [];
         foreach (array_chunk($subjectIds, 1000) as $chunk) {
-            DB::table(self::TABLE)
+            TakingPeriod::whereTaking(DB::table(self::TABLE), $date->toDateString())
                 ->join('subjects', 'subjects.id', '=', self::TABLE.'.subject_id')
                 ->join('student_subject', static fn (JoinClause $join): JoinClause => $join
                     ->on('student_subject.subject_id', '=', self::TABLE.'.subject_id')

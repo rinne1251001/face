@@ -30,7 +30,7 @@ use Illuminate\Validation\ValidationException;
  *     kiosk   … 教室のカメラの画面のパスワード確認（CameraUnlock。ログインIDは「teacher:先生のID」「camera:カメラのID」）
  *               教室の端末は生徒も触れるので、ここでの間違いでログイン画面（teacher・camera）は止めない
  *               ログイン画面で止まっているかは、数えずに確かめる（ensureNotLocked()）
- *   接続元は $request->ip()。リバースプロキシの後ろに置くときは、bootstrap/app.php の trustProxies を設定する
+ *   接続元は $request->ip()。リバースプロキシの後ろに置くときは、.env の TRUSTED_PROXIES に、プロキシの IP を書く（config/trustedproxy.php）
  *   （でないと、すべての接続元がプロキシの IP になり、ログインID＋接続元の数え方がログインIDごとと同じになる）
  */
 final readonly class LoginAttempts

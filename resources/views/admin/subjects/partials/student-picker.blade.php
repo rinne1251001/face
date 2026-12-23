@@ -5,15 +5,23 @@
      ・授業がある曜日ごとに、時間割入力の「教室と担当教師」の行で選んだ教室から、その生徒の教室を選べる
        最初に入る教室（自動）：そのクラスの行の教室 → なければ、その曜日の教室が1つだけならその教室 → それもなければ「指定なし」
        自動で入った教室は、時間割入力で教室を変えると一緒に変わる。手で選んだ教室（「指定なし」も）は、そのまま
-     送信するもの：students_listed（この表がある印）、student_ids[]（チェックした生徒）、student_rooms[生徒ID][曜日]（選んだ教室）
+     ・受講の開始日：年度の途中から受ける生徒は、その日を入れる（それより前のコマは、欠席に数えない）。空なら年度の最初から
+       これから足す生徒には、$defaultStart を最初に入れておく（もう出欠を取り始めている授業なら今日、まだなら空）
+     ・チェックを外した生徒は、受講をやめる（それまでの出欠は残る）。「登録の間違い」にチェックを付けると、最初から受けていなかったことにする
+     送信するもの：students_listed（この表がある印）、student_ids[]（チェックした生徒）、student_starts[生徒ID]（受講の開始日）、
+                   student_rooms[生徒ID][曜日]（選んだ教室）、students_before（画面を開いたときの受講生）、students_never（登録の間違い）
      使う変数（SubjectController::formData()）
        $studentOptions     … 検索の候補 [{ id, name, furigana, number, class_id, class }]（クラスの順 → 学籍番号の順）
        $selectedStudentIds … 最初からチェックを付けて出す生徒（いまの受講生。入力エラーで戻ってきたときは、さっきの入力）
        $studentRooms       … 受講生ごとの教室（生徒ID => 曜日 => 教室ID）
+       $studentStarts      … 受講を始めた日（生徒ID => 日付。年度の最初からなら ''）
+       $defaultStart       … これから足す生徒の、受講の開始日の初期値（年度の最初からなら ''）
+       $studentsBefore     … 画面を開いたときの受講生（JSON）。保存するときに、いまの受講生と違えば断る（SyncSubjectStudents）
      この画面の #class-chips（クラス）と #schedule-list（曜日と教室）を読むので、授業の画面でだけ使う --}}
 <div class="input student-picker">
     {{-- この表から送ったことの印（これがない保存では、受講生はいままでどおりクラスで決める） --}}
     <input type="hidden" name="students_listed" value="1">
+    <input type="hidden" name="students_before" autocomplete="off" value="{{ $studentsBefore }}">
 
     <label for="student-search">受講生 <span class="optional-note">クラスを選ぶと、そのクラスの生徒が全員入ります。チェックを外した生徒は受講生になりません</span></label>
     <div class="input-search">
@@ -26,21 +34,34 @@
         教室は、時間割入力の「教室と担当教師」で選んだ教室から、曜日ごとに選べます。
         クラスの生徒にはそのクラスの教室が、教室が1つだけの曜日はその教室が、最初から入ります（変えられます）。
     </p>
+    <p class="hint">
+        受講の開始日は、年度の途中から受ける生徒だけ入れます（空なら年度の最初から）。開始日より前の授業は、欠席に数えません。
+        @if ($defaultStart !== '')
+            この授業はもう出欠を取り始めているため、追加した生徒には今日の日付が入ります。チェックを外した生徒は、きのうまで受講したことになり、それまでの出欠は残ります。
+        @endif
+    </p>
 
     <div class="table-container student-table">
         <table>
             <thead>
                 {{-- 曜日ごとの教室の列は、時間割入力でチェックした曜日に合わせて、下の JS が足す --}}
-                <tr><th>受講</th><th>名前</th><th>学籍番号</th><th>クラス</th></tr>
+                <tr><th>受講</th><th>名前</th><th>学籍番号</th><th>クラス</th><th>受講の開始日</th></tr>
             </thead>
             {{-- 行は下の JS が作る（クラスの生徒を入れたり外したりするのと、曜日の列を合わせるため） --}}
             <tbody id="student-rows">
                 {{-- 行が1つもないときだけ出る（CSS の tbody:has(tr[data-id])） --}}
-                <tr class="empty-row"><td colspan="4">まだ受講生がいません。上の「クラス」を選ぶか、検索して追加してください</td></tr>
+                <tr class="empty-row"><td colspan="5">まだ受講生がいません。上の「クラス」を選ぶか、検索して追加してください</td></tr>
             </tbody>
         </table>
     </div>
     <p class="student-count">受講生 <span id="student-count">0</span>人</p>
+    @if ($subject->exists && $defaultStart !== '')
+        <label class="checkbox">
+            <input type="checkbox" name="students_never" value="1" @checked(old('students_never'))>
+            <svg><use href="#check" /></svg>
+            チェックを外した生徒は、登録の間違いとして、最初から受講していなかったことにする
+        </label>
+    @endif
 </div>
 
 @pushOnce('styles')
@@ -61,6 +82,8 @@
         /* 曜日ごとの教室（時間割入力の教室の選択欄と同じ枠） */
         .student-table select { border: 1.5px solid #ececf1; border-radius: 5px; padding: 4px 6px; max-width: 100%; }
         .student-table select:is(:hover, :focus) { border-color: var(--color-main); }
+        .student-table input[type="date"] { border: 1.5px solid #ececf1; border-radius: 5px; padding: 3px 6px; width: auto; }
+        .student-table input[type="date"]:is(:hover, :focus) { border-color: var(--color-main); }
         .student-count { margin-top: 6px; text-align: right; font-size: .9em; font-weight: bold; color: var(--color-main); }
     </style>
 @endPushOnce
@@ -84,7 +107,10 @@
             const byId = new Map(students.map((s) => [s.id, s]));
             const order = new Map(students.map((s, i) => [s.id, i])); // 行を、この順に並べるための番号
             const dayNames = @json(\App\Models\Subject::DAYS); // { 1: '月', 2: '火', … }
-            const FIXED_COLUMNS = 4; // 受講・名前・学籍番号・クラス（このあとに曜日ごとの教室の列が続く）
+            const FIXED_COLUMNS = 5; // 受講・名前・学籍番号・クラス・受講の開始日（このあとに曜日ごとの教室の列が続く）
+            // 受講を始めた日（生徒ID => 日付。年度の最初からなら ''）。ここにない生徒は、これから足す生徒（defaultStart を入れておく）
+            const starts = new Map(Object.entries(@json($studentStarts)).map(([id, day]) => [Number(id), day]));
+            const defaultStart = @json($defaultStart);
             // 生徒ID => { 曜日: 教室ID }（手で選んだ教室と、保存してあった教室。'' は手で「指定なし」を選んだ印）
             //   ここにない生徒・曜日は「自動」（autoRoom()。時間割入力で教室を変えると、一緒に変わる）
             //   曜日の列を作り直しても消えないように、ここで覚えておく
@@ -165,7 +191,14 @@
                     td.append(content);
                     return td;
                 };
-                tr.append(cell(label), name, cell(student.number), cell(student.class || '未定'));
+                const start = document.createElement('input');
+                start.type = 'date';
+                start.name = `student_starts[${student.id}]`;
+                start.min = @json($year->start_date->toDateString());
+                start.max = @json($year->end_date->toDateString());
+                start.value = starts.get(student.id) ?? defaultStart;
+                start.setAttribute('aria-label', `${student.name}の受講の開始日`);
+                tr.append(cell(label), name, cell(student.number), cell(student.class || '未定'), cell(start));
                 return tr;
             }
 
@@ -229,11 +262,11 @@
                 refresh();
             }
 
-            // 受講生の人数と、チェックを外した生徒の教室（受講生にしない生徒の教室は送らないので、選べなくする）
+            // 受講生の人数と、チェックを外した生徒の開始日・教室（受講生にしない生徒の分は送らないので、選べなくする）
             function refresh() {
                 rows.querySelectorAll('tr[data-id]').forEach((tr) => {
                     const enrolled = boxOf(tr).checked;
-                    tr.querySelectorAll('select').forEach((select) => { select.disabled = !enrolled; });
+                    tr.querySelectorAll('select, input[type="date"]').forEach((field) => { field.disabled = !enrolled; });
                 });
                 if (countEl) countEl.textContent = checkedIds().length;
             }

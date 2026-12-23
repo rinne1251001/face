@@ -18,7 +18,7 @@ use Symfony\Component\HttpFoundation\Response;
  *   ・* … どこからでも開ける（絞らないことを、わざと書いて選ぶ）
  *   ・空 … 本番（APP_ENV=production）では、だれも開けない（書き忘れたまま、インターネットから開ける状態にしないように）
  *          開発・テストの環境では、これまでどおり絞らない
- *   リバースプロキシの後ろでは、bootstrap/app.php の trustProxies を設定しないと、プロキシの IP で判定される
+ *   リバースプロキシの後ろでは、.env の TRUSTED_PROXIES にプロキシの IP を書かないと（config/trustedproxy.php）、プロキシの IP で判定される
  */
 final class RestrictAdminIps
 {

@@ -114,6 +114,11 @@
             @elseif ($subjects->isEmpty())
                 <p class="mt-12">この日（{{ $dayLabel }}曜日）に、このクラスの生徒が受講する授業はありません。</p>
             @else
+                {{-- あとから時間割を変えたときなど：いまの時間割にはないが、出欠の記録があるコマ --}}
+                @if ($offTimetable !== [])
+                    <p class="mt-12">※ {{ implode('・', $offTimetable) }}は、いまの時間割にはありませんが、出欠の記録があるため表示しています。</p>
+                @endif
+
                 {{-- 遅れて届いた打刻（回線が切れていて、端末にためておいたもの）。端末の時刻で判定しているので、先生が確かめる --}}
                 @if ($reviewIds !== [])
                     <form class="review-note" method="POST" action="{{ route('teacher.classes.attendance.review', $schoolClass) }}">
@@ -166,7 +171,7 @@
                                     @foreach ($columns as ['subjects' => $columnSubjects, 'period' => $period, 'elective' => $elective])
                                         <td>
                                             {{-- この列で、この生徒が受けている授業（クラスの授業の列なら0か1つ。選択授業の列なら、その生徒が選んだ授業） --}}
-                                            @forelse ($columnSubjects->filter(fn ($subject) => $student->subjects->contains('id', $subject->id)) as $subject)
+                                            @forelse ($columnSubjects->filter(fn ($subject) => isset($cells["{$student->id}-{$subject->id}-{$period}"])) as $subject)
                                                 @if ($elective)
                                                     <span class="elective-name">
                                                         @if (in_array($subject->id, $mySubjectIds, true))

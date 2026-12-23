@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use Closure;
+use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
+use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -15,7 +17,10 @@ use Symfony\Component\HttpFoundation\Response;
  *   画面（resources/views/admin/partials/form-end.blade.php）が、大きな表を FIELD という1項目の JSON にまとめる
  *     {"student_ids": {"0": "12", "1": "15"}, "student_rooms": {"12": {"1": "3"}}} … 項目の名前の [ ] の中が、そのままキーになる
  *   戻したあとは、FormRequest も「前回の入力」（old()）も、表をそのまま送ったときと同じように読める
- *   ・空白を除く（TrimStrings）・空の文字を null にする（ConvertEmptyStringsToNull）より前に動かす（bootstrap/app.php）
+ *   ・使うのは、項目の多い3つの画面の保存だけ（授業の登録・編集、生徒の一斉追加、年度更新）。routes/web.php で、そのルートにだけ付ける
+ *     大きな JSON を読むとメモリを多く使うので、ログインの確認（auth:admin）のあとで動かす（ログインしていない人には使わせない）
+ *   ・空白を除く（TrimStrings）・空の文字を null にする（ConvertEmptyStringsToNull）は、全体のミドルウェアとしてもう済んでいるので、
+ *     戻した表のために、ここでもう一度する
  *   ・表（配列）だけを受け取る。_token・_method などの1つの値は、この JSON では変えられない
  *   ・JSON を読めないときは、フォームの最後の印（END）を外す。途中で切れたのと同じ扱いになり、保存しない（RequiresFormEnd）
  */
@@ -26,6 +31,11 @@ final readonly class UnpackLargeTables
     public const END = 'form_end'; // フォームのいちばん最後の項目（最後まで届いた印）
 
     private const DEPTH = 10; // JSON の入れ子の深さの上限（いまの表は、深くても5段）
+
+    public function __construct(
+        private TrimStrings $trimStrings,
+        private ConvertEmptyStringsToNull $emptyToNull,
+    ) {}
 
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
@@ -47,6 +57,7 @@ final readonly class UnpackLargeTables
             $request->request->remove(self::END);
         }
 
-        return $next($request);
+        /** @var Response */
+        return $this->trimStrings->handle($request, fn (Request $request): mixed => $this->emptyToNull->handle($request, $next));
     }
 }

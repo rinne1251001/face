@@ -70,9 +70,9 @@ class ClassroomLessons
             ->orderBy('name')
             ->get()
             ->filter(fn (Subject $subject) => $subject->plannedPeriodsOn($date) !== []
-                || $subject->lessonChangesOn($date)->contains('to_subject_id', $subject->id)));
+                || $subject->lessonChangesOn($date)->contains('to_subject_id', $subject->id)), $date);
         $subjectIds = array_values($subjects->map(static fn (Subject $subject): int => $subject->id)->all());
-        $unassigned = $this->classMap->withUnassigned($subjectIds);
+        $unassigned = $this->classMap->withUnassigned($subjectIds, $date);
         $chosen = $this->studentRooms->on($date, $subjectIds); // 生徒ごとに教室を選んでいる受講生
 
         $homerooms = $this->homerooms($year);

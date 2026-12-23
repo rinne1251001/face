@@ -24,7 +24,7 @@ use Carbon\CarbonImmutable;
 final readonly class ClassroomLessonCache
 {
     // キャッシュの中身の形を変えたら上げる（古い形のキャッシュを読まないように、キーに入れる）
-    private const FORMAT = 6; // 6 … 生徒ごとに選んだ教室（student_rooms）を足した
+    private const FORMAT = 7; // 7 … その日に受けている受講生だけで求める（受講の期間。TakingPeriod）
 
     public function __construct(
         private LockedCache $cache,

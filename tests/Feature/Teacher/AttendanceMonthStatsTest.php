@@ -96,7 +96,7 @@ class AttendanceMonthStatsTest extends TestCase
     public function test_totals_counted_before_a_concurrent_change_are_not_saved(): void
     {
         $stats = app(AttendanceMonthStats::class);
-        $signature = $stats->signatures([], [], ['2026-11'])['2026-11'];
+        $signature = $stats->signatures([], [], [], ['2026-11'])['2026-11'];
 
         $stats->touch([$this->subject->id], CarbonImmutable::parse('2026-11-18')); // 集計（revision なし＝null）を読んだあとの変更
         $stats->save($this->subject->id, '2026-11', $signature, null, [[$this->a->id, 3, 1, 9, 0, 0, 0]], 9);
