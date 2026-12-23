@@ -15,6 +15,8 @@
                            自動で入った教室は、クラスを選び直すと一緒に変わる。手で選んだ教室（「指定なし」も）は、そのまま
      $subjectRooms       … 保存してある教室（授業ID => 曜日 => 教室ID。$withRooms のときだけ使う）
                            教室ID の代わりに '' なら、手で「指定なし」にしたのと同じ（自動の教室を入れない。クラスの画面で、教室のない行に使う）
+     $subjectsBefore     … 画面を開いたときの、授業と教室（JSON。OpenedSubjects::toJson()。生徒・クラスの編集の画面だけ）
+                           ほかの画面で足した授業を、知らせずに外してしまわないように、この画面で変えた分だけを保存する
      $classSelect        … 生徒のクラスの選択欄の id（自動の教室に使う。省略すると 'school_class_id'。その欄がない画面では、クラスの行の教室は自動で入らない）
      $subjects に schedules.rooms.classroom を読み込んでおく（$withRooms のとき。StudentController::subjectsOf()）
      1つのページに1つだけ置く（入力欄・表の id が決まっているため。CSS と JS は1回だけ出す） --}}
@@ -46,6 +48,10 @@
         {{-- 教室の列がある印（これがない保存では、教室は変えない） --}}
         <input type="hidden" name="subject_rooms_listed" value="1">
     @endif
+    @isset($subjectsBefore)
+        {{-- 画面を開いたときの、授業と教室（編集の画面）。保存するときに、この画面で変えた分だけを反映する --}}
+        <input type="hidden" name="subjects_before" id="subjects-before" autocomplete="off" value="{{ $subjectsBefore }}">
+    @endisset
     <label for="subject-search">{{ $label ?? '受講する授業（'.$year->label.'・未定なら空のまま）' }} @isset($note)<span class="optional-note">{{ $note }}</span>@endisset</label>
     <div class="input-search">
         {{-- name を付けないので、検索の文字そのものは送信されない --}}
@@ -377,6 +383,19 @@
                 classSelect?.addEventListener('change', () => rows.querySelectorAll('tr[data-id]').forEach(renderRooms));
                 // 最初の表示（Blade で並べた行に、教室のマスを足す）
                 rows.querySelectorAll('tr[data-id]').forEach(renderRooms);
+
+                // 画面を開いたときに出していた教室を、subjects_before にも入れる（まだ保存していない「自動」の教室は、ここで決まるため）
+                //   入れておかないと、この画面で変えていない自動の教室を「変えた」とみなして、ほかの画面で選んだ教室を上書きしてしまう
+                const beforeInput = document.getElementById('subjects-before');
+                if (beforeInput) {
+                    const before = JSON.parse(beforeInput.value);
+                    rows.querySelectorAll('.room-cell select').forEach((select) => {
+                        const id = Number(select.closest('tr').dataset.id);
+                        if (!before.ids.includes(id)) return; // この画面で足した授業（入力エラーで戻ってきたとき）
+                        (before.rooms[id] ??= {})[select.dataset.day] ??= select.value;
+                    });
+                    beforeInput.value = JSON.stringify(before);
+                }
             }
         });
     </script>

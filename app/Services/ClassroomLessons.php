@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\AcademicYear;
 use App\Models\SchoolClass;
 use App\Models\Subject;
+use App\Models\SubjectSchedule;
 use App\Services\Checkin\LessonSlot;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -134,11 +135,27 @@ class ClassroomLessons
      */
     public function roomIds(Subject $subject, CarbonInterface $date, int $period, ?int $classId, Collection $homerooms): array
     {
-        // その日の時間割の行（その日の時間割にない時限なら空）
+        // その日の時間割（その日の時間割にない時限なら null）
         $schedule = $subject->scheduleOn($date);
-        $todayRows = $schedule !== null && in_array($period, $schedule->periods(), true)
-            ? $schedule->rooms
-            : collect();
+
+        return $this->weeklyRoomIds(
+            $subject,
+            $schedule !== null && in_array($period, $schedule->periods(), true) ? $schedule : null,
+            $classId,
+            $homerooms,
+        );
+    }
+
+    // ある授業の、毎週の時間割のある曜日の、あるクラスの教室（roomIds() の決め方のうち、日付によらないところ）
+    //   $schedule が null … 毎週の時間割にない時限（変則授業など）。いちばん上の 3 から探す
+    //   授業の詳細の受講生の一覧（LessonPlaces::forTakers()）は、日付ではなく曜日ごとに出すので、これを使う
+    /**
+     * @param  Collection<int, int|null>  $homerooms  クラスID => ホームルームの教室ID
+     * @return list<int>
+     */
+    public function weeklyRoomIds(Subject $subject, ?SubjectSchedule $schedule, ?int $classId, Collection $homerooms): array
+    {
+        $todayRows = $schedule === null ? collect() : $schedule->rooms;
         // この授業の、ほかの曜日の行
         $otherRows = $subject->schedules->flatMap(fn ($schedule) => $schedule->rooms);
 

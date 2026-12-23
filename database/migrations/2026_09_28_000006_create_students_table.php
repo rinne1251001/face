@@ -51,10 +51,23 @@ return new class extends Migration
             // 「この年度の◯年生」を探すときに使う
             $table->index(['academic_year_id', 'grade']);
         });
+
+        // 前にいたクラス（年度の途中でクラスを替えた生徒だけ。いまのクラスは enrollments にある）
+        //   過去の日の出欠を、その日のクラスで判定するため（App\Services\PastClass。変えるのは App\Actions\Roster\ChangeClass）
+        Schema::create('past_classes', function (Blueprint $table) {
+            $table->foreignId('enrollment_id')->constrained()->cascadeOnDelete();
+            // 前にいた生徒がいるクラスは削除できない（いつ、どのクラスにいたかが、わからなくなるため）
+            $table->foreignId('school_class_id')->constrained()->restrictOnDelete();
+            $table->string('attend_number', 20)->nullable(); // そのときの出席番号（担任のクラスの表の並び順）
+            $table->date('starts_on'); // このクラスの初日（年度の最初からなら 1970-01-01。TakingPeriod::FROM_START）
+            $table->date('ends_on');   // このクラスの最後の日
+            $table->primary(['enrollment_id', 'ends_on']);
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('past_classes');
         Schema::dropIfExists('enrollments');
         Schema::dropIfExists('students');
     }

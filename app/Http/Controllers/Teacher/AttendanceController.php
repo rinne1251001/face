@@ -18,11 +18,13 @@ use App\Http\Requests\Teacher\ReviewAttendanceRequest;
 use App\Http\Requests\Teacher\SubjectAttendanceRequest;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
+use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Services\CheckinWindow;
 use App\Services\LessonClosing;
 use App\Services\LessonRoster;
+use App\Services\PastClass;
 use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -308,29 +310,45 @@ class AttendanceController extends Controller
         }
 
         return [
-            'students' => $this->studentsInTableOrder($subject, array_keys($takes)),
+            'students' => $this->studentsInTableOrder($subject, $date, array_keys($takes)),
             'periods' => $periods,
             'takes' => $takes,
-            'away' => $this->studentsInTableOrder($subject, array_keys($awayIds)),
+            'away' => $this->studentsInTableOrder($subject, $date, array_keys($awayIds)),
         ];
     }
 
     // 生徒を、表の順（クラス名の順 → 学籍番号の順。クラスが未定の生徒は最後）に読む
     //   この授業の年度の在籍（クラス）も一緒に読み込む（画面の $student->enrollmentFor($year) で使う。SQL は増えない）
+    //   クラスは、その日のクラスにする（年度の途中でクラスを替えた生徒は、替える前の日なら前のクラス。PastClass）
     /**
      * @param  list<int>  $ids
      * @return Collection<int, Student>
      */
-    private function studentsInTableOrder(Subject $subject, array $ids): Collection
+    private function studentsInTableOrder(Subject $subject, CarbonImmutable $date, array $ids): Collection
     {
         if ($ids === []) {
             return new Collection;
         }
 
-        return Student::query()
+        $students = Student::query()
             ->whereKey($ids)
             ->with(['enrollments' => fn ($e) => $e->where('academic_year_id', $subject->academic_year_id)->with('schoolClass')])
-            ->get()
+            ->get();
+
+        // クラスを替えた生徒がいれば、読み込んだ在籍のクラスを、その日のクラスに差し替える（画面に出すだけ。保存はしない）
+        $past = PastClass::ofStudents($ids, $subject->academic_year_id);
+        if ($past !== []) {
+            $onDay = PastClass::classesOn(array_fill_keys(array_keys($past), null), $past, $date->toDateString());
+            $classes = SchoolClass::query()->whereKey(array_values(array_filter($onDay)))->get()->keyBy('id');
+            foreach ($students as $student) {
+                $class = $classes->get($onDay[$student->id] ?? 0);
+                if ($class !== null) {
+                    $student->enrollments->first()?->setRelation('schoolClass', $class);
+                }
+            }
+        }
+
+        return $students
             ->sortBy(fn (Student $student) => [
                 $student->enrollments->first()?->schoolClass->name ?? "\u{FFFF}", // 読み込んだのはこの年度の在籍だけ
                 $student->student_number,

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Roster\OpenedSubjects;
+use App\Actions\Roster\SubjectChanges;
 use App\Actions\Roster\SyncClassSubjects;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
@@ -19,6 +21,7 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Services\LessonPlaces;
+use App\Services\PastClass;
 use App\Services\WeekTimetable;
 use App\Support\Like;
 use Illuminate\Http\RedirectResponse;
@@ -152,7 +155,7 @@ class SchoolClassController extends Controller
         $schoolClass = DB::transaction(function () use ($year, $data, $teacherIds, $subjectIds, $subjectRooms): SchoolClass {
             $schoolClass = $year->schoolClasses()->create($data);
             $schoolClass->teachers()->sync($teacherIds); // 担任
-            $this->syncSubjects->handle($schoolClass, $subjectIds, $subjectRooms); // 受講する授業と、授業ごとの教室
+            $this->syncSubjects->handle($schoolClass, $subjectIds, $subjectRooms, new OpenedSubjects); // 受講する授業と、授業ごとの教室
 
             return $schoolClass;
         });
@@ -246,16 +249,20 @@ class SchoolClassController extends Controller
         $teacherIds = $request->teacherIds();
         $subjectIds = $request->subjectIds();
         $subjectRooms = $request->subjectRooms();
+        $opened = $request->openedSubjects();
 
-        DB::transaction(function () use ($schoolClass, $data, $teacherIds, $subjectIds, $subjectRooms): void {
+        $changes = DB::transaction(function () use ($schoolClass, $data, $teacherIds, $subjectIds, $subjectRooms, $opened): SubjectChanges {
+            // 受講する授業（この画面でチェックを外した授業は外れる）と、授業ごとの教室
+            //   授業の行を先にロックするので、クラスの行を変える前に呼ぶ（授業の画面の保存と、お互いに待ち合わないように）
+            $changes = $this->syncSubjects->handle($schoolClass, $subjectIds, $subjectRooms, $opened);
             $schoolClass->update($data);
             // 担任（チェックを外した教師は外れる。クラスは1つの年度にしかないので、ほかの年度の受け持ちには影響しない）
             $schoolClass->teachers()->sync($teacherIds);
-            // 受講する授業（チェックを外した授業は外れる）と、授業ごとの教室
-            $this->syncSubjects->handle($schoolClass, $subjectIds, $subjectRooms);
+
+            return $changes;
         });
 
-        return redirect()->route('admin.classes.show', [$schoolClass, 'year' => $year->year])->with('status', '保存しました。');
+        return redirect()->route('admin.classes.show', [$schoolClass, 'year' => $year->year])->with('status', '保存しました。'.$changes->message());
     }
 
     public function destroy(SchoolClass $schoolClass): RedirectResponse
@@ -266,6 +273,11 @@ class SchoolClassController extends Controller
         // 生徒がいるクラスは削除できない（削除すると、生徒のクラスが「未定」に戻ってしまうため）
         if ($schoolClass->students()->exists()) {
             return back()->with('error', "「{$schoolClass->name}」には生徒が所属しているため削除できません。先に生徒のクラスを変更してください。");
+        }
+
+        // 前にいた生徒がいるクラスも削除できない（その生徒の、過去の日の出欠を判定できなくなるため）
+        if (DB::table(PastClass::TABLE)->where('school_class_id', $schoolClass->id)->exists()) {
+            return back()->with('error', "「{$schoolClass->name}」には、年度の途中までこのクラスだった生徒がいるため削除できません。");
         }
 
         $schoolClass->delete(); // 教師の受け持ち設定は外部キー制約で一緒に削除される
@@ -313,6 +325,13 @@ class SchoolClassController extends Controller
                 ? Arr::wrap(old('subject_ids', []))
                 : ($schoolClass->exists ? $schoolClass->subjects()->pluck('subjects.id')->all() : [])),
             'subjectRooms' => $this->subjectRoomsForForm($schoolClass, $subjects, $hasOld), // 授業ごとの、このクラスの行の教室
+            // 画面を開いたときの、受講する授業と教室（入力エラーで戻ってきたときは、最初に開いたときのまま。その間の変更を戻さないように）
+            'subjectsBefore' => $hasOld && is_string(old('subjects_before'))
+                ? old('subjects_before')
+                : OpenedSubjects::toJson(
+                    self::intIds($schoolClass->exists ? $schoolClass->subjects()->pluck('subjects.id')->all() : []),
+                    $this->subjectRoomsForForm($schoolClass, $subjects, false),
+                ),
             // ---- ここから下は JavaScript に渡す（@json）。担任の欄で、名前・ログインIDで検索する候補 ----
             'teacherOptions' => $teachers->map(fn (Teacher $teacher): array => [
                 'id' => $teacher->id,

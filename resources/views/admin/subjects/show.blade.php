@@ -52,6 +52,46 @@
                     </tr>
                 </table>
             </div>
+
+            <hr>
+
+            {{-- 受講生（学科・学年・クラス・出席番号は、授業の年度の在籍の値。教室は、教室のカメラで受け付ける教室） --}}
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>名前</th>
+                            <th>教室</th>
+                            <th>学科</th>
+                            <th>学年</th>
+                            <th>クラス</th>
+                            <th>出席番号</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse ($enrollments as $enrollment)
+                            <tr>
+                                <td><a href="{{ route('admin.students.show', [$enrollment->student, 'year' => $subject->academicYear->year]) }}">{{ $enrollment->student->name }}</a></td>
+                                <td>
+                                    {{-- 曜日で教室が違うときは、教室ごとに1行（LessonPlaces::forTakers()） --}}
+                                    @foreach ($roomsOf($enrollment) as $room)
+                                        <div>{{ $room }}</div>
+                                    @endforeach
+                                </td>
+                                <td>{{ $enrollment->department->name }}</td>
+                                <td>{{ $enrollment->grade }}年</td>
+                                <td>{{ $enrollment->schoolClass?->name ?? '未定' }}</td>
+                                <td>{{ $enrollment->attend_number ?? '未定' }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="6">この授業には、まだ受講生がいません。</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
         </div>
     </main>
 @endsection

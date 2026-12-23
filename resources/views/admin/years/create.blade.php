@@ -322,8 +322,8 @@
                         'classrooms' => $classrooms,
                     ])
                     <div class="btn-container">
-                        <label class="prev" for="step3">前へ</label>
-                        <label class="next" for="step5">次へ</label>
+                        <label class="btn-white" for="step3">前へ</label>
+                        <label class="btn" for="step5">次へ</label>
                     </div>
                 </div>
 

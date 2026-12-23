@@ -8,6 +8,7 @@ use App\Enums\AttendanceStatus;
 use App\Enums\CheckinMode;
 use App\Enums\TimeSource;
 use App\Models\Attendance;
+use App\Models\AttendanceChange;
 use App\Models\Camera;
 use App\Models\CardRead;
 use App\Models\Student;
@@ -139,6 +140,44 @@ class LateCheckinTest extends TestCase
         $this->assertSame('08:45', $attendance->checked_at?->format('H:i'));
         $this->assertSame(AttendanceStatus::Present, $attendance->status);
         $this->assertTrue($attendance->needs_review);
+    }
+
+    // 8:55 にかざした打刻が端末にたまり、9:05 にかざし直した分が先に届いた：遅刻のまま「要確認」を付けて、食い違いを残す
+    public function test_earlier_touch_arriving_after_a_later_one_is_flagged_for_review(): void
+    {
+        $this->at('09:05:00');
+        $this->touch('09:05:00', '09:05:00')->assertOk()->assertJsonPath('result', 'recorded');
+        $this->at('09:20:00');
+        $requestId = (string) Str::uuid();
+        $this->touch('08:55:00', '09:20:00', $requestId)->assertOk()->assertJsonPath('result', 'already');
+
+        $attendance = Attendance::query()->sole();
+        $this->assertSame([AttendanceStatus::Late, '09:05', true], [$attendance->status, $attendance->checked_at?->format('H:i'), $attendance->needs_review]);
+        $this->assertSame('この記録（09:05:00）より先の打刻が、あとから届きました（かざした・写した時刻 08:55:00）。出欠が合っているか確かめてください。', $attendance->reviewNote());
+        $conflict = AttendanceChange::query()->sole();
+        $this->assertSame(['conflict', 'late', 'present', 'card', $requestId], [$conflict->action, $conflict->before_status, $conflict->after_status, $conflict->before_method, $conflict->request_id]);
+
+        // 先生が確認済みにしたあとで、同じ打刻が送り直されても、印は戻らない
+        $attendance->update(['needs_review' => false]);
+        $this->touch('08:55:00', '09:20:00', $requestId)->assertOk()->assertJsonPath('result', 'already');
+        $this->assertFalse(Attendance::query()->sole()->needs_review);
+        $this->assertSame(1, AttendanceChange::query()->count());
+    }
+
+    // 1分ほどの遅れでも、出席・遅刻の境目をまたいで順番が入れ替わったら「要確認」にする。あとでかざした打刻・同じ出欠の打刻では、付けない
+    public function test_only_an_earlier_touch_with_another_status_is_flagged(): void
+    {
+        $this->at('09:01:10');
+        $this->touch('09:01:10', '09:01:10')->assertJsonPath('result', 'recorded'); // 遅刻
+        $this->touch('09:01:00', '09:01:10')->assertJsonPath('result', 'already');  // 先の打刻だが、同じ遅刻
+        $this->at('09:01:30');
+        $this->touch('09:01:30', '09:01:30')->assertJsonPath('result', 'already');  // あとの打刻
+        $this->assertFalse(Attendance::query()->sole()->needs_review);
+
+        $this->at('09:01:40');
+        $this->touch('09:00:30', '09:01:40')->assertJsonPath('result', 'already');  // 9:00 の打刻（出席）が、70秒遅れて届いた
+        $this->assertTrue(Attendance::query()->sole()->needs_review);
+        $this->assertSame(1, AttendanceChange::query()->count());
     }
 
     // 受講者でない・一時停止中で断ったときも、受付の監査ログに残る（名前と IDm は残さない）

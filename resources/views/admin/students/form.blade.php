@@ -148,6 +148,28 @@
                             @foreach ($errors->get('school_class_id') as $message)
                                 <p class="input-error">{{ $message }}</p>
                             @endforeach
+
+                            {{-- クラスを替えたとき：いつから新しいクラスか。前の日までの出欠は、前のクラスで判定する（Roster\ChangeClass）
+                                 クラスを選び直したとき（と、前のクラスがあるとき）だけ出す。出していないときは送らない（disabled） --}}
+                            @if ($classHistory !== null)
+                                @php
+                                    $classMoved = (string) old('school_class_id', $enrollment->school_class_id) !== (string) $enrollment->school_class_id;
+                                    $showSince = $classMoved || $classHistory['past'] !== [];
+                                @endphp
+                                <div class="input" id="class-since" style="margin-top: 10px;" @if (! $showSince) hidden @endif
+                                    data-class="{{ $enrollment->school_class_id }}" data-since="{{ $classHistory['since'] }}"
+                                    data-default="{{ $classHistory['default'] }}" data-keep="{{ $classHistory['past'] !== [] ? '1' : '0' }}">
+                                    <label for="class_since">このクラスになった日 <span class="note">空なら、年度の最初から（入力の間違いを直すとき）</span></label>
+                                    <input type="date" id="class_since" name="class_since" min="{{ $classHistory['min'] }}" max="{{ $classHistory['max'] }}"
+                                        value="{{ old('class_since', $classMoved ? $classHistory['default'] : $classHistory['since']) }}" @disabled(! $showSince)>
+                                    @if ($classHistory['past'] !== [])
+                                        <small>前のクラス：{{ collect($classHistory['past'])->map(fn ($past) => "{$past['name']}（{$past['until']}まで）")->implode('・') }}</small>
+                                    @endif
+                                </div>
+                                @foreach ($errors->get('class_since') as $message)
+                                    <p class="input-error">{{ $message }}</p>
+                                @endforeach
+                            @endif
                         </div>
                         <div>
                             <div class="input">
@@ -183,7 +205,7 @@
                 </fieldset>
 
                 {{-- 入力エラーは、それぞれの欄の下に出す。どの欄のものでもないエラーがあれば、ここに出す --}}
-                @foreach (collect($errors->getMessages())->reject(fn ($messages, $key) => in_array(\Illuminate\Support\Str::before($key, '.'), ['name', 'furigana', 'student_number', 'department_id', 'grade', 'school_class_id', 'attend_number', 'subject_ids'], true))->flatten() as $message)
+                @foreach (collect($errors->getMessages())->reject(fn ($messages, $key) => in_array(\Illuminate\Support\Str::before($key, '.'), ['name', 'furigana', 'student_number', 'department_id', 'grade', 'school_class_id', 'class_since', 'attend_number', 'subject_ids'], true))->flatten() as $message)
                     <p class="input-error">{{ $message }}</p>
                 @endforeach
 
@@ -363,6 +385,20 @@
 
 @push('scripts')
     <script nonce="{{ Vite::cspNonce() }}">
+        // 「このクラスになった日」：クラスを選び直したら出して、初期値（もう出欠を取り始めていれば今日）を入れる。元のクラスに戻したら、元の日付にする
+        document.addEventListener('DOMContentLoaded', () => {
+            const box = document.getElementById('class-since');
+            const select = document.getElementById('school_class_id');
+            if (!box || !select) return;
+            const input = box.querySelector('input');
+            select.addEventListener('change', () => {
+                const moved = select.value !== box.dataset.class;
+                box.hidden = !moved && box.dataset.keep !== '1';
+                input.disabled = box.hidden; // 出していないときは送らない
+                input.value = moved ? box.dataset.default : box.dataset.since;
+            });
+        });
+
         // 休学・退学の欄：退学のときは「最終日」を使わない（退学日から先ずっと）
         document.addEventListener('DOMContentLoaded', () => {
             const type = document.getElementById('leave-type');

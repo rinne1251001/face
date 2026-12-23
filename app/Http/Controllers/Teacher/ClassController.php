@@ -18,12 +18,12 @@ use App\Http\Requests\Teacher\ClassAttendanceRequest;
 use App\Http\Requests\Teacher\ReviewAttendanceRequest;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
-use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Services\LessonClosing;
+use App\Services\PastClass;
 use App\Services\SchoolCalendar;
 use App\Services\SubjectClassMap;
 use App\Services\TakingPeriod;
@@ -209,7 +209,7 @@ class ClassController extends Controller
     //     ・いまの時間割にない時限（あとから曜日や時限を変えた）… その日にその授業を受けていた生徒のセルを、全員分出す
     //       （記録が1件でもあるコマは行われた授業なので、このクラスの全員が欠席だったときも出す。分析の数え方と同じ）
     //     ・受けていないコマの記録（受講をやめた日の、やめる前の打刻・登録の間違いとして外した生徒の打刻 など）… 記録があるセルだけを出す
-    //   students … クラスの生徒（出席番号の順）
+    //   students … その日にこのクラスにいた生徒（出席番号の順。年度の途中でクラスを替えた生徒は、いた間の日だけ。PastClass）
     //   subjects … 表の列に出ている授業
     //   columns  … 表の列（時限の順）。1列は [period（時限）, elective（選択授業の列か）, subjects（その列の授業）]
     //              ・クラスの授業：「授業 × 時限」で1列ずつ（3〜5限の授業なら3列）。subjects は1つ
@@ -239,16 +239,20 @@ class ClassController extends Controller
         $yearId = AcademicYear::containing($date)?->id;
         $day = $date->toDateString();
 
-        // クラスの生徒と、それぞれがその日の年度に受けたことがある授業（途中でやめた授業も。その日の記録が残っているかもしれないため）
-        $students = $schoolClass->students()
+        // その日のクラスの生徒と、それぞれがその日の年度に受けたことがある授業（途中でやめた授業も。その日の記録が残っているかもしれないため）
+        $numbers = PastClass::membersOn($schoolClass, $day); // 生徒ID => 出席番号
+        $students = Student::query()
+            ->whereKey(array_keys($numbers))
             ->with([
                 'takenSubjects' => fn (BelongsToMany $query) => $query->where('subjects.academic_year_id', $yearId),
                 'takenSubjects.schedules',
                 'takenSubjects.academicYear',
             ])
-            ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER) // 出席番号を数値に変換して並べる（9 → 11 の順）
-            ->orderBy('attend_number')                        // 同じ数値（9 と 09 など）は文字の順
-            ->get();
+            ->orderBy('id')
+            ->get()
+            // 出席番号を数値にして並べる（9 → 11 の順。未定の生徒は先頭）。同じ数値（9 と 09 など）は文字の順
+            ->sortBy(static fn (Student $student): array => [(int) $numbers[$student->id], (string) $numbers[$student->id]])
+            ->values();
 
         // その日に休学中・退学済みの生徒は、表から外す（その生徒だけが受ける選択授業の列も出さない）
         $awayIds = StudentLeave::awayOn($date, array_values($students->map(static fn (Student $student): int => $student->id)->all()));

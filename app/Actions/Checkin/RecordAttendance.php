@@ -28,6 +28,9 @@ use Illuminate\Support\Facades\DB;
 // 先生が手動で付けた出欠と食い違う打刻が、遅れて届いたとき（端末にためておいた受付。TimeSource::ClientDelayed）は、
 //   出欠は変えずに「要確認」の印を付け、attendance_changes に食い違いとして残す（flagConflict()）
 //   例：回線が切れていて「欠席」にした生徒の、朝かざした打刻が、あとから届いた。黙って捨てると、先生は気づけない
+// 先にかざした打刻が、あとでかざした打刻より遅れて届いて、出欠が食い違うときも、同じようにする
+//   例：8:55 にかざした打刻が端末にたまり、9:05 に別の端末でかざし直した分が「遅刻」で先に記録された
+//   端末の時刻は端末の申告なので、自動では「出席」に直さない（どちらが正しいかは、先生が決める）
 //
 // 先生が手動で変えた・消した記録の送り直しは、記録し直さない（attendance_changes に、その受付の request_id が残っている）
 //   1回目の送信はサーバーに届いて記録されたが、返事が端末に届かずに端末にたまり、そのあいだに先生が誤認識に気づいて
@@ -101,7 +104,7 @@ final class RecordAttendance
                 $attendance->request_id === $requestId => 'recorded',
                 default => 'existing',
             };
-            if ($kind === 'existing' && $occurred->source === TimeSource::ClientDelayed) {
+            if ($kind === 'existing' && self::conflicts($attendance, $status, $occurred)) {
                 $attendance = $this->flagConflict($attendance, $status, $occurred, $requestId);
             }
             $rows[] = ['key' => $key, 'kind' => $kind, 'slot' => $slot, 'attendance' => $attendance];
@@ -145,20 +148,31 @@ final class RecordAttendance
     }
 
     /**
-     * 先生が手動で付けた出欠と、遅れて届いた打刻が食い違うときに、「要確認」の印と、食い違いの記録を付ける
+     * 記録済みの出欠と、いま届いた打刻が食い違うか（先生に確かめてもらうか）
+     *   ・先生が手動で付けた出欠 … 端末にためておいて、遅れて届いた打刻（ClientDelayed）が食い違うとき
+     *     （その場でかざした打刻なら、「記録済み」の返事を本人が見ているので、印は付けない）
+     *   ・ほかの打刻の記録     … その打刻より先にかざした・写した打刻が、あとから届いて食い違うとき
+     *     （少しの遅れでも、出席・遅刻の境目をまたいでいることがあるので、遅れの長さは問わない）
+     */
+    private static function conflicts(Attendance $current, AttendanceStatus $punched, OccurredAt $occurred): bool
+    {
+        return $current->status !== $punched
+            && ($current->method === AttendanceMethod::Manual
+                ? $occurred->source === TimeSource::ClientDelayed
+                : $current->checked_at?->greaterThan($occurred->at) === true);
+    }
+
+    /**
+     * 記録済みの出欠と、遅れて届いた打刻が食い違うとき（conflicts()）に、「要確認」の印と、食い違いの記録を付ける
      *   出欠・記録の方法・先生は変えない（どちらが正しいかは、先生が決める）
      *   同じ受付の送り直しでは、もう一度は付けない（先生が確認済みにしたあとで届いても、印を戻さない）
      */
     private function flagConflict(Attendance $attendance, AttendanceStatus $punched, OccurredAt $occurred, string $requestId): Attendance
     {
-        if ($attendance->method !== AttendanceMethod::Manual || $attendance->status === $punched) {
-            return $attendance;
-        }
-
         return DB::transaction(function () use ($attendance, $punched, $occurred, $requestId): Attendance {
             // ロックしてから読み直す（読んでからここまでの間に、先生が変えた・消したことがある）
             $current = Attendance::query()->whereKey($attendance->id)->lockForUpdate()->first();
-            if ($current === null || $current->method !== AttendanceMethod::Manual || $current->status === $punched) {
+            if ($current === null || ! self::conflicts($current, $punched, $occurred)) {
                 return $current ?? $attendance;
             }
 
@@ -181,8 +195,8 @@ final class RecordAttendance
             ]);
             $current->update([
                 'needs_review' => true,
-                // 「要確認」の理由に、かざした・写した時刻を出す（手動の前に顔認証の記録があったときは、その時刻のまま）
-                'client_captured_at' => $current->client_captured_at ?? $occurred->at,
+                // 食い違う打刻の、かざした・写した時刻（「要確認」の理由に出す。Attendance::reviewNote()。いくつも届いたら、いちばん早いもの）
+                'conflict_at' => $current->conflict_at?->lessThan($occurred->at) === true ? $current->conflict_at : $occurred->at,
             ]);
 
             return $current;

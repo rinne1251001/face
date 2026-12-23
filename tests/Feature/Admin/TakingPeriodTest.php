@@ -177,10 +177,12 @@ class TakingPeriodTest extends TestCase
         $class = SchoolClassFactory::new()->create(['academic_year_id' => $this->year->id]);
         $student = $this->studentOf(null, $class->id);
         $form = ['name' => $class->name, 'grade' => 1];
-        $this->put(route('admin.classes.update', $class), $form + ['subject_ids' => [$this->subject->id]])->assertSessionHasNoErrors();
+        $this->put(route('admin.classes.update', $class), $form + ['subject_ids' => [$this->subject->id], 'subjects_before' => '{}'])->assertSessionHasNoErrors()
+            ->assertSessionHas('status', "保存しました。受講する授業に「{$this->subject->name}」（1人）を追加しました。");
         $this->assertSame([[self::TODAY, TakingPeriod::NO_END]], $this->periods($student));
         $this->travel(7)->days();
-        $this->put(route('admin.classes.update', $class), $form)->assertSessionHasNoErrors();
+        $this->put(route('admin.classes.update', $class), $form + ['subjects_before' => json_encode(['ids' => [$this->subject->id]])])->assertSessionHasNoErrors()
+            ->assertSessionHas('status', "保存しました。受講する授業から「{$this->subject->name}」（1人）を外しました。");
         $this->assertSame([[self::TODAY, '2026-12-22']], $this->periods($student));
 
         $new = $this->wednesdaySubject();
@@ -260,7 +262,7 @@ class TakingPeriodTest extends TestCase
     {
         $this->put(route('admin.students.update', [$student, 'year' => 2026]), [
             'name' => $student->name, 'furigana' => 'セイト', 'student_number' => $student->student_number, 'is_active' => '1',
-            'department_id' => $student->enrollments()->sole()->department_id, 'grade' => 1, 'subject_ids' => $subjectIds,
+            'department_id' => $student->enrollments()->sole()->department_id, 'grade' => 1, 'subject_ids' => $subjectIds, 'subjects_before' => json_encode(['ids' => $student->subjects()->pluck('subjects.id')->all()]),
         ])->assertSessionHasNoErrors()->assertRedirect();
     }
 
@@ -276,7 +278,7 @@ class TakingPeriodTest extends TestCase
 
         return $this->put(route('admin.subjects.update', $this->subject), [
             'name' => $name ?? $this->subject->name, 'grade' => 1, 'days' => ['3'], 'schedules' => [3 => ['period_start' => 1, 'period_end' => 1]], 'teacher_ids' => [$this->teacher->id],
-            'students_listed' => '1', 'student_ids' => $ids($checked), 'student_starts' => $starts, 'students_before' => json_encode($ids($opened)), 'students_never' => $never ? '1' : null,
+            'students_listed' => '1', 'student_ids' => $ids($checked), 'student_starts' => $starts, 'students_before' => json_encode($ids($opened)), 'schedules_before' => '{}', 'students_never' => $never ? '1' : null,
             'form_end' => '1',
         ]);
     }

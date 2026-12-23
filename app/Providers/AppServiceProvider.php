@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Http\Controllers\Camera\MatchController as CameraMatchController;
 use App\Http\Requests\Remote\RemoteIdentifyRequest;
+use App\Logging\RedactingLogManager;
 use App\Models\CardRead;
 use App\Models\CheckinChallenge;
 use App\Models\CheckinEmbedding;
@@ -63,6 +64,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // 下の bind は、設定（config）を読んで作るだけの軽いもの。使うたびに作り直す
         // （テストで config を変えたり Storage::fake() にしたりしても、その値で動くように。Octane でも前のリクエストの設定が残らない）
+
+        // ログ。チャンネルを作れなかったときの代わりのログでも、IDm などを伏せて書く（ふだんのチャンネルは config/logging.php の tap）
+        $this->app->singleton('log', fn (Application $app): RedactingLogManager => new RedactingLogManager($app));
 
         // 1回のリクエストの中では同じ SchoolCalendar を使う（同じ日付を何度も調べないように）
         $this->app->scoped(SchoolCalendar::class);

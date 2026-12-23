@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
  *   受講生のモデルと在籍（students.enrollments）を読み込まずに済む（授業が多い画面で、何万ものモデルを作らない）
  *   生徒のクラスは、その授業の年度の在籍で決まる。クラスが未定の生徒は数えない（classIds() と同じ）
  *   どの生徒を数えるか（$on）
- *     日付を渡す … その日に受けている生徒（受付・出席の表。年度の途中で受講を始めた・やめた生徒は、受けていた日だけ。TakingPeriod）
+ *     日付を渡す … その日に受けている生徒（受付・出席の表。年度の途中で受講を始めた・やめた生徒は、受けていた日だけ。TakingPeriod）の、その日のクラス
  *     null       … いまも受けている生徒（カレンダー・名簿。Subject::students() と同じ）
  */
 final class SubjectClassMap
@@ -34,19 +34,17 @@ final class SubjectClassMap
 
         $map = array_fill_keys($subjectIds, []);
         foreach (array_chunk($subjectIds, 1000) as $chunk) {
-            self::taking($on)
-                ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
-                ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
-                    ->on('enrollments.student_id', '=', 'student_subject.student_id')
-                    ->on('enrollments.academic_year_id', '=', 'subjects.academic_year_id'))
-                ->whereIn('student_subject.subject_id', $chunk)
-                ->whereNotNull('enrollments.school_class_id')
-                ->groupBy('student_subject.subject_id', 'enrollments.school_class_id')
+            [$rows, $classId] = self::withClass($on);
+            $rows->whereIn('student_subject.subject_id', $chunk)
+                ->whereRaw("{$classId} is not null")
+                ->distinct()
                 ->orderBy('student_subject.subject_id')
-                ->orderBy('enrollments.school_class_id')
-                ->get(['student_subject.subject_id', 'enrollments.school_class_id'])
+                ->orderBy('class_id')
+                ->select('student_subject.subject_id')
+                ->selectRaw("{$classId} as class_id")
+                ->get()
                 ->each(static function (object $row) use (&$map): void {
-                    $map[(int) $row->subject_id][] = (int) $row->school_class_id;
+                    $map[(int) $row->subject_id][] = (int) $row->class_id;
                 });
         }
 
@@ -64,13 +62,10 @@ final class SubjectClassMap
     {
         $found = [];
         foreach (array_chunk(array_values(array_unique($subjectIds)), 1000) as $chunk) {
-            foreach (self::taking($on)
-                ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
-                ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
-                    ->on('enrollments.student_id', '=', 'student_subject.student_id')
-                    ->on('enrollments.academic_year_id', '=', 'subjects.academic_year_id'))
+            [$rows, $classId] = self::withClass($on);
+            foreach ($rows
                 ->whereIn('student_subject.subject_id', $chunk)
-                ->whereNull('enrollments.school_class_id')
+                ->whereRaw("{$classId} is null")
                 ->distinct()
                 ->pluck('student_subject.subject_id') as $id) {
                 if (is_numeric($id)) {
@@ -123,6 +118,25 @@ final class SubjectClassMap
         }
 
         return $subjects;
+    }
+
+    /**
+     * 数える受講生（taking()）に、授業の年度の在籍をつないだクエリと、クラスの列
+     *   日付があれば、その日のクラス（年度の途中でクラスを替えた生徒は、替える前の日なら前のクラス。PastClass）
+     *
+     * @return array{0: QueryBuilder, 1: literal-string}
+     */
+    private static function withClass(?CarbonInterface $on): array
+    {
+        $rows = self::taking($on)
+            ->join('subjects', 'subjects.id', '=', 'student_subject.subject_id')
+            ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
+                ->on('enrollments.student_id', '=', 'student_subject.student_id')
+                ->on('enrollments.academic_year_id', '=', 'subjects.academic_year_id'));
+
+        return $on === null
+            ? [$rows, 'enrollments.school_class_id']
+            : [PastClass::joinOn($rows, $on->toDateString()), PastClass::CLASS_ID];
     }
 
     // 数える受講生（いちばん上の説明の $on）

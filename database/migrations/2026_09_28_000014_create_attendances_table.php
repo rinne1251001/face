@@ -26,6 +26,8 @@ return new class extends Migration
             //   needs_review       … 先生の確認が必要か（回線が切れていて、あとから届いた打刻）
             $table->string('time_source', 20)->nullable();
             $table->timestamp('client_captured_at', 3)->nullable();
+            //   conflict_at        … この記録と食い違う打刻が、あとから届いた：その打刻の、かざした・写した時刻（RecordAttendance::flagConflict()）
+            $table->timestamp('conflict_at', 3)->nullable();
             $table->boolean('needs_review')->default(false);
             $table->string('status', 20)->default('present');
             $table->string('method', 20);
@@ -60,7 +62,7 @@ return new class extends Migration
             $table->date('date');
             $table->unsignedTinyInteger('period');
             // change … 出欠を変えた（ApplyManualChanges）／ review … 遅れて届いた打刻を確認済みにした（状態は変えていない。ConfirmReviews）
-            // conflict … 手動の出欠と食い違う打刻が、遅れて届いた（状態は変えていない。RecordAttendance）
+            // conflict … 記録済みの出欠と食い違う打刻が、遅れて届いた（状態は変えていない。RecordAttendance）
             $table->string('action', 20)->default('change');
             $table->string('before_status', 20)->nullable(); // null = 変更前は記録がなかった
             $table->string('after_status', 20)->nullable();  // null = 未記録に戻した（記録を消した）

@@ -44,7 +44,7 @@ class LargeFormTest extends TestCase
         $edit = route('admin.subjects.edit', $subject);
 
         $this->from($edit)->put(route('admin.subjects.update', $subject), [
-            'name' => '変えた名前', 'grade' => 1, 'students_listed' => '1', 'students_before' => '[]', 'student_ids' => [$students[0]->id],
+            'name' => '変えた名前', 'grade' => 1, 'students_listed' => '1', 'students_before' => '[]', 'schedules_before' => '{}', 'student_ids' => [$students[0]->id],
         ])->assertRedirect($edit)
             ->assertSessionHas('error', fn (string $message): bool => str_contains($message, '途中で切れていたため、保存していません'))
             ->assertSessionMissing('_old_input');
@@ -77,7 +77,7 @@ class LargeFormTest extends TestCase
         $students = Student::query()->whereKey(collect(range(1, 420))->map(fn (): int => $this->studentOf()->id))->pluck('id')->all();
 
         $this->put(route('admin.subjects.update', $subject), [
-            'name' => $subject->name, 'grade' => 1, 'days' => ['1', '3'], 'students_listed' => '1', 'students_before' => '[]',
+            'name' => $subject->name, 'grade' => 1, 'days' => ['1', '3'], 'students_listed' => '1', 'students_before' => '[]', 'schedules_before' => '{}',
             'large_tables' => $this->tablesJson([
                 'schedules' => array_fill_keys([1, 3], ['period_start' => '1', 'period_end' => '2', 'rooms' => [['school_class_id' => '', 'classroom_id' => (string) $room->id, 'teacher_id' => '']]]),
                 'student_ids' => array_map(strval(...), $students),
@@ -146,7 +146,7 @@ class LargeFormTest extends TestCase
     {
         $subject = $this->wednesdaySubject();
         $student = $this->studentOf($subject);
-        $form = ['name' => $subject->name, 'grade' => 1, 'students_listed' => '1', 'students_before' => "[{$student->id}]", 'form_end' => '1'];
+        $form = ['name' => $subject->name, 'grade' => 1, 'students_listed' => '1', 'students_before' => "[{$student->id}]", 'schedules_before' => '{}', 'form_end' => '1'];
 
         foreach (['{"student_ids":{"0":"1"', 'null', ['x']] as $broken) {
             $this->put(route('admin.subjects.update', $subject), ['large_tables' => $broken] + $form)->assertSessionHas('error');

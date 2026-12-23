@@ -69,7 +69,7 @@
         @if ($reviews->isNotEmpty())
             <section class="my-8">
                 <h2>要確認の打刻（直近{{ $reviewDays }}日）</h2>
-                <p class="muted">あとから届いた打刻、手動の記録と食い違う打刻、入校証だけの打刻などです。出席一覧で出欠を確かめてください。</p>
+                <p class="muted">あとから届いた打刻、記録と食い違う打刻、入校証だけの打刻などです。出席一覧で出欠を確かめてください。</p>
                 <div class="table-container">
                     <table>
                         <thead>

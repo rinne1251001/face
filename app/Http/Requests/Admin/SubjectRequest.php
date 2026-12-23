@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Actions\Subjects\OpenedSubject;
 use App\Actions\Subjects\SubjectInput;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Requests\Concerns\RequiresFormEnd;
@@ -74,6 +75,8 @@ class SubjectRequest extends FormRequest
             'student_starts.*' => ['nullable', 'date_format:Y-m-d', "after_or_equal:{$first}", "before_or_equal:{$last}"],
             // 画面を開いたときの受講生（JSON の [生徒ID, …]）。これを送ってこないのは、更新する前に開いた古い画面
             'students_before' => ['required_with:students_listed', 'nullable', 'json'],
+            // 画面を開いたときの、クラスと、教室と担当教師の行・受講生ごとの教室（JSON。OpenedSubject）。編集のときだけ使う
+            'schedules_before' => [Rule::requiredIf($this->route('subject') instanceof Subject && $this->boolean('students_listed')), 'nullable', 'json'],
             // 外した生徒は、最初から受講していなかったことにする（登録の間違い）
             'students_never' => ['nullable', 'boolean'],
         ];
@@ -108,6 +111,7 @@ class SubjectRequest extends FormRequest
             'student_starts.*.after_or_equal' => "受講の開始日は、{$year->label}（{$range}）の中から選んでください。",
             'student_starts.*.before_or_equal' => "受講の開始日は、{$year->label}（{$range}）の中から選んでください。",
             'students_before.required_with' => '画面が古いため、保存しませんでした。ページを再読み込みしてから、もう一度変更してください。',
+            'schedules_before.required' => '画面が古いため、保存しませんでした。ページを再読み込みしてから、もう一度変更してください。',
             'student_ids.exists' => "受講生に、{$year->label}に在籍していない生徒がいます。「生徒入力」の表で、その生徒のチェックを外してください。",
         ];
     }
@@ -204,6 +208,12 @@ class SubjectRequest extends FormRequest
             classIds: $classIds,
             students: $students,
         );
+    }
+
+    // 画面を開いたときの、クラス・教室と担当教師の行・受講生ごとの教室（送られてこなければ null … 送られてきたとおりに保存する）
+    public function opened(): ?OpenedSubject
+    {
+        return $this->filled('schedules_before') ? OpenedSubject::fromJson($this->string('schedules_before')->toString()) : null;
     }
 
     /** @return list<int> チェックした曜日（数字でない値は除く） */

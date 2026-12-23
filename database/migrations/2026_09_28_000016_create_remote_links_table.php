@@ -37,12 +37,17 @@ return new class extends Migration
             $table->index(['date', 'period']);
         });
 
-        // 照合ログ：出席URLでの照合か（remote_link_id）と、送ってきた端末の IP アドレス・ブラウザ（監査のため。出席URLのときだけ入れる）
+        // 照合ログ：出席URLでの照合か（remote_link_id）と、送ってきた端末の IP アドレス・ブラウザ・目印（監査のため。出席URLのときだけ入れる）
         //   照合ログといっしょに、retention.match_logs_days 日たったら消える
         Schema::table('match_logs', function (Blueprint $table): void {
             $table->foreignId('remote_link_id')->nullable()->after('camera_id')->constrained('remote_links')->nullOnDelete();
             $table->string('ip_address', 45)->nullable()->after('remote_link_id');
             $table->string('user_agent', 255)->nullable()->after('ip_address'); // 長いものは、先頭の 255 文字だけ
+            // 照合した端末の目印（RemoteCheckinRequest::clientInfo()）
+            //   ブラウザが localStorage に持つ乱数（端末ID）を、出席URLごとに HMAC にしたもの（端末ID そのものは残さない）
+            //   出席URLごとに値が変わるので、ほかの授業の記録と突き合わせて、生徒の端末を追いかけることはできない
+            //   同じ出席URLで、同じ端末からほかの生徒も記録したら、どちらの出席にも「要確認」を付ける（RemoteCheckinController）
+            $table->char('device_hash', 64)->nullable()->after('user_agent');
         });
 
         // 使い捨ての値：出席URLで発行した値（その出席URLでしか使えない）
@@ -71,7 +76,7 @@ return new class extends Migration
         });
         Schema::table('match_logs', function (Blueprint $table): void {
             $table->dropConstrainedForeignId('remote_link_id');
-            $table->dropColumn(['ip_address', 'user_agent']);
+            $table->dropColumn(['ip_address', 'user_agent', 'device_hash']);
         });
         Schema::dropIfExists('remote_links');
     }

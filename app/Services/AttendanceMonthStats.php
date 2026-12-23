@@ -27,7 +27,7 @@ final readonly class AttendanceMonthStats
 {
     private const TABLE = 'attendance_month_stats';
 
-    private const FORMAT = 2; // 2 … 受講の期間（TakingPeriod）の中のコマだけを、欠席に数える。payload の形・数え方を変えたら上げる（signature に入れるので、前の集計は使われなくなる）
+    private const FORMAT = 3; // 3 … クラスは、その日のクラスで決める（PastClass）。payload の形・数え方を変えたら上げる（signature に入れるので、前の集計は使われなくなる）
 
     private const SETTLE_HOURS = 1;
 
@@ -70,18 +70,20 @@ final readonly class AttendanceMonthStats
     /**
      * 出欠の記録のほかに、その月の数え方に関わるものの印
      *
-     * @param  array<int, int|null>  $classOf  受講生 => クラス
+     * @param  array<int, int|null>  $classOf  受講生 => いまのクラス
+     * @param  array<int, list<array{0: int, 1: string, 2: string}>>  $past  受講生 => 前のクラスと期間（PastClass::ofStudents()）
      * @param  array<int, list<array{0: string, 1: string}>>  $taking  受講生 => 受講の期間（TakingPeriod）
      * @param  array<int, list<array{0: string, 1: string|null}>>  $away  受講生 => 休学・退学の期間（StudentLeave::periodsFor()）
      * @param  list<string>  $months
      * @return array<string, string> 月 => 印
      */
-    public function signatures(array $classOf, array $taking, array $away, array $months): array
+    public function signatures(array $classOf, array $past, array $taking, array $away, array $months): array
     {
         ksort($classOf);
+        ksort($past);
         ksort($taking);
         ksort($away);
-        $base = json_encode([self::FORMAT, $this->timetable->current(), $classOf, $taking], JSON_THROW_ON_ERROR);
+        $base = json_encode([self::FORMAT, $this->timetable->current(), $classOf, $past, $taking], JSON_THROW_ON_ERROR);
 
         $signatures = [];
         foreach ($months as $month) {

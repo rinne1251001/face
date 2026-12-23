@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Checkin;
 
+use App\Actions\Roster\OpenedSubjects;
 use App\Actions\Roster\SyncStudentSubjects;
 use App\Models\ClassLessonChange;
 use App\Models\SchoolClass;
@@ -107,7 +108,7 @@ class LessonRosterTest extends TestCase
         $this->inB->enrollments()->sole()->update(['school_class_id' => $this->inA->enrollments()->sole()->school_class_id]); // 1T1 へ
         $this->assertTrue($roster->takes($this->inB, $this->subject, $today, 1));
 
-        app(SyncStudentSubjects::class)->handle($this->inA, $this->year, [], null); // 受講をやめた
+        app(SyncStudentSubjects::class)->handle($this->inA, $this->year, [], null, new OpenedSubjects([$this->subject->id])); // 受講をやめた
         $this->assertFalse($roster->takes($this->inA, $this->subject, $today, 1));
     }
 

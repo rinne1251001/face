@@ -114,6 +114,7 @@ return [
             'emoji' => env('LOG_SLACK_EMOJI', ':boom:'),
             'level' => env('LOG_LEVEL', 'critical'),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactSensitiveData）
         ],
 
         'papertrail' => [
@@ -126,6 +127,7 @@ return [
                 'connectionString' => 'tls://'.env('PAPERTRAIL_URL').':'.env('PAPERTRAIL_PORT'),
             ],
             'processors' => [PsrLogMessageProcessor::class],
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactSensitiveData）
         ],
 
         'stderr' => [
@@ -137,6 +139,7 @@ return [
             ],
             'formatter' => env('LOG_STDERR_FORMATTER'),
             'processors' => [PsrLogMessageProcessor::class],
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactSensitiveData）
         ],
 
         'syslog' => [
@@ -144,12 +147,14 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'facility' => env('LOG_SYSLOG_FACILITY', LOG_USER),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactSensitiveData）
         ],
 
         'errorlog' => [
             'driver' => 'errorlog',
             'level' => env('LOG_LEVEL', 'debug'),
             'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class], // IDm などを伏せて書く（App\Logging\RedactSensitiveData）
         ],
 
         'null' => [
@@ -157,6 +162,8 @@ return [
             'handler' => NullHandler::class,
         ],
 
+        // ほかのチャンネルを作れなかったとき（設定の間違いなど）だけ、Laravel が直接使う
+        //   tap は効かないので、IDm などを伏せるのは App\Logging\RedactingLogManager
         'emergency' => [
             'path' => storage_path('logs/laravel.log'),
         ],

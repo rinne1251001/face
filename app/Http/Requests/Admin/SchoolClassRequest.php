@@ -6,6 +6,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Requests\Concerns\ReadsIds;
+use App\Http\Requests\Concerns\ReadsOpenedSubjects;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\SchoolClass;
@@ -19,6 +20,7 @@ use Illuminate\Validation\Rule;
 class SchoolClassRequest extends FormRequest
 {
     use ReadsIds; // validatedIds()
+    use ReadsOpenedSubjects; // openedSubjects()（画面を開いたときの、受講する授業）
     use UsesAcademicYear; // yearOrFail()・ensureEditable()
 
     private ?AcademicYear $resolvedYear = null;
@@ -53,6 +55,7 @@ class SchoolClassRequest extends FormRequest
             'subject_rooms' => ['nullable', 'array'],
             'subject_rooms.*' => ['array'],
             'subject_rooms.*.*' => ['nullable', 'integer', 'exists:classrooms,id'],
+            ...$this->openedSubjectsRules($this->editing() !== null),
         ];
     }
 
@@ -61,6 +64,7 @@ class SchoolClassRequest extends FormRequest
     {
         return [
             'name.unique' => "{$this->year()->label}には、「:input」というクラスが既にあります。",
+            ...$this->openedSubjectsMessages(),
         ];
     }
 

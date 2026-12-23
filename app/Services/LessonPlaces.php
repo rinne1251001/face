@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\Classroom;
+use App\Models\Enrollment;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
@@ -17,6 +18,8 @@ use Illuminate\Support\Collection;
 //   forStudent()  … 生徒のカレンダー：その生徒の教室（生徒ごとに選んだ教室 → なければクラスの教室。生徒の詳細・生徒の分析）
 //   forTeacher()  … 先生のカレンダー：その先生が担当する教室（教師の詳細・担当授業）
 //   teachersIn()  … 教室のカレンダー：その日その教室を担当する先生（教室の詳細・カメラの詳細）
+// カレンダーのほかに、授業の詳細の受講生の一覧に出す教室も、ここで決める
+//   forTakers()   … 受講生ごとの教室（曜日ごと。決め方は forStudent() と同じ）
 //
 // 教室の決め方は、教室のカメラの受付と同じ（クラスの教室は ClassroomLessons::roomIds()。時間割の「教室と担当教師」の行 → ホームルームの教室。
 //   生徒ごとに選んだ教室があれば、それを先に使うことは StudentRooms::roomsFor()）
@@ -25,6 +28,8 @@ use Illuminate\Support\Collection;
 final class LessonPlaces
 {
     private const SEPARATOR = '・'; // 教室・先生が2つ以上のときの区切り
+
+    private const NO_ROOM = '未設定'; // 受講生の一覧で、教室が決まっていないとき
 
     /** @var array<int, string>|null 教室ID => 教室名（最初に使うときに1回だけ読む） */
     private ?array $classroomNames = null;
@@ -64,6 +69,42 @@ final class LessonPlaces
         return fn (Subject $subject, Carbon $date, int $period): ?string => $this->roomNames(
             StudentRooms::roomsFor($own($subject->id, $date), $this->roomIds($subject, $date, $period, $classId)),
         );
+    }
+
+    /**
+     * 授業の詳細の受講生の一覧：その生徒の教室（毎週の時間割の曜日ごと）
+     *   どの曜日も同じ教室なら、教室名だけ（例：「101教室」）。曜日で違うときは、教室ごとに1行（例：「月・水：101教室」「金：PC室」）
+     *   毎週の時間割がない授業（不定期）は、変則授業で使う教室（クラスのホームルームの教室）
+     *
+     * @param  array<int, array<int, int>>  $chosen  生徒ごとに選んだ教室（生徒ID => 曜日 => 教室ID。SyncSubjectStudents::savedRooms()）
+     * @return Closure(Enrollment): list<string> （授業の年度の在籍）=> 画面に出す行（1行以上）
+     */
+    public function forTakers(Subject $subject, array $chosen): Closure
+    {
+        $homerooms = $this->homeroomsOf($subject);
+
+        return function (Enrollment $enrollment) use ($subject, $chosen, $homerooms): array {
+            $classId = $enrollment->school_class_id;
+            if ($subject->schedules->isEmpty()) {
+                return [$this->roomNames($this->lessons->weeklyRoomIds($subject, null, $classId, $homerooms)) ?? self::NO_ROOM];
+            }
+
+            $daysByRoom = []; // 教室名 => 曜日の名前
+            foreach ($subject->schedules as $schedule) {
+                $room = $this->roomNames(StudentRooms::roomsFor(
+                    $chosen[$enrollment->student_id][$schedule->day_of_week] ?? null,
+                    $this->lessons->weeklyRoomIds($subject, $schedule, $classId, $homerooms),
+                ));
+                $daysByRoom[$room ?? self::NO_ROOM][] = Subject::DAYS[$schedule->day_of_week] ?? '?';
+            }
+
+            $lines = [];
+            foreach ($daysByRoom as $room => $days) {
+                $lines[] = count($daysByRoom) === 1 ? (string) $room : implode(self::SEPARATOR, $days)."：{$room}";
+            }
+
+            return $lines;
+        };
     }
 
     /**
@@ -122,9 +163,14 @@ final class LessonPlaces
     /** @return list<int> */
     private function roomIds(Subject $subject, Carbon $date, int $period, ?int $classId): array
     {
-        $this->homerooms[$subject->academic_year_id] ??= $this->lessons->homerooms($subject->academicYear);
+        return $this->lessons->roomIds($subject, $date, $period, $classId, $this->homeroomsOf($subject));
+    }
 
-        return $this->lessons->roomIds($subject, $date, $period, $classId, $this->homerooms[$subject->academic_year_id]);
+    // 授業の年度のクラスの、ホームルームの教室
+    /** @return Collection<int, int|null> */
+    private function homeroomsOf(Subject $subject): Collection
+    {
+        return $this->homerooms[$subject->academic_year_id] ??= $this->lessons->homerooms($subject->academicYear);
     }
 
     // 教室IDを教室名にして、「・」でつなぐ（1つもなければ null … カレンダーには何も出さない）

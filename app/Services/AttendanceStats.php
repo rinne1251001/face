@@ -32,6 +32,7 @@ use Psr\Clock\ClockInterface;
 //     受けるはずの生徒 ＝ 授業の受講生（クラスの授業変更で、そのコマを受けないクラスの生徒は除く。クラス未定の生徒は含める）
 //                        その日に休学中・退学済みの生徒も除く（StudentLeave。記録があれば、その記録は数える）
 //                        受講を始める前・やめたあとのコマも除く（受講の期間。TakingPeriod。記録があれば、その記録は数える）
+//                        クラスは、その日のクラス（年度の途中で替えた生徒は、替える前の日なら前のクラス。PastClass）
 //   ・出席率 ＝（出席 ＋ 遅刻）÷（コマ数 − 公欠）。公欠は、出席にも欠席にも数えない
 //
 // メモリを使いすぎないように（年度の後半ほど記録が増えるので）
@@ -69,6 +70,9 @@ class AttendanceStats
 
     /** @var array<int, array{records: Collection<int, AttendanceRecord>, lessons: int}> 授業ID => その授業の集計（同じ画面の中で何度も計算しないように覚えておく） */
     private array $cache = [];
+
+    /** @var array<int, array{class_of: array<int, int|null>, past: array<int, list<array{0: int, 1: string, 2: string}>>, taking: array<int, list<array{0: string, 1: string}>>}> 授業ID => studentClasses()（同じ画面の中で何度も読まないように覚えておく） */
+    private array $members = [];
 
     private ?CarbonImmutable $now = null; // この集計で使う「いま」（最初に now() を呼んだときに1回だけ取る）
 
@@ -164,8 +168,8 @@ class AttendanceStats
         $now = $this->now();
 
         // 受講生（途中でやめた生徒も）と、そのクラス（この授業の年度の在籍）・受講の期間。classIdsOn() もこれを使う（受講生と在籍のモデルは読み込まない）
-        ['class_of' => $classOf, 'taking' => $taking] = $this->studentClasses($subject);
-        $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
+        ['class_of' => $classOf, 'past' => $past, 'taking' => $taking] = $this->studentClasses($subject);
+        self::useClassesOn($subject, $classOf, $past);
         // 受講生の休学・退学の期間（1年分をまとめて読む。生徒ID => [[初日, 最終日], ...]）
         $away = StudentLeave::periodsFor(array_keys($classOf), $from, $to);
 
@@ -174,7 +178,7 @@ class AttendanceStats
         for ($month = $from->startOfMonth(); $month->lte($to) && $month->format('Y-m') < $this->monthStats->openMonth(); $month = $month->addMonth()) {
             $closed[] = $month->format('Y-m');
         }
-        $signatures = $this->monthStats->signatures($classOf, $taking, $away, $closed);
+        $signatures = $this->monthStats->signatures($classOf, $past, $taking, $away, $closed);
         $saved = $this->monthStats->load($subject->id, $signatures);
         $records = [];
         $lessonsByMonth = []; // 月 => 出欠を取ったコマの数
@@ -206,14 +210,14 @@ class AttendanceStats
         $tally = [];
 
         // 1コマ分の記録（生徒ID => 状態）を数える。受付が終わったコマなら、記録がない受講生を欠席に数える
-        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessonsByMonth, $subject, $classOf, $taking, $away, $today, $now): void {
+        $count = function (string $day, int $period, array $statuses) use (&$tally, &$lessonsByMonth, $subject, $classOf, $past, $taking, $away, $today, $now): void {
             $date = Carbon::parse($day);
             $month = $date->format('Y-m');
             $weekday = $date->dayOfWeekIso;
             $todayDate = $day === $today ? $day : null;
 
             if ($this->closing->hasClosed($subject->id, $date, $period, $now)) {
-                foreach ($this->expectedStudentIds($subject, $date, $period, $classOf, $taking, $away) as $studentId) {
+                foreach ($this->expectedStudentIds($subject, $date, $period, self::useClassesOn($subject, $classOf, $past, $day), $taking, $away) as $studentId) {
                     $statuses[$studentId] ??= 'absent'; // 記録がなければ欠席
                 }
             }
@@ -312,8 +316,11 @@ class AttendanceStats
         }
         [$from, $to] = $range;
 
+        ['class_of' => $classOf, 'past' => $past] = $this->studentClasses($subject);
+        self::useClassesOn($subject, $classOf, $past);
         $days = array_fill_keys($this->recordedDays($subject, $from, $to), true);
         for ($date = $to; $date->gte($from); $date = $date->subDay()) {
+            self::useClassesOn($subject, $classOf, $past, $date->toDateString());
             if ($subject->periodsOn($date) !== []) {
                 $days[$date->toDateString()] = true;
             }
@@ -348,8 +355,8 @@ class AttendanceStats
         $this->closing->preload([$subject->id], $from, $to); // 出席URLの受付時間（受付が終わったかの判定に使う）
 
         // 受講生と、そのクラス・受講の期間・休学と退学の期間（build() と同じ）
-        ['class_of' => $classOf, 'taking' => $taking] = $this->studentClasses($subject);
-        $subject->useClassIds(array_values(array_filter($classOf, static fn (?int $id): bool => $id !== null)));
+        ['class_of' => $classOf, 'past' => $past, 'taking' => $taking] = $this->studentClasses($subject);
+        self::useClassesOn($subject, $classOf, $past);
         $away = StudentLeave::periodsFor(array_keys($classOf), $from, $to);
 
         // 「日付|時限」 => [生徒ID => 状態]
@@ -371,6 +378,7 @@ class AttendanceStats
         $cells = array_fill_keys(array_keys($classOf), []);
         foreach ($days as $day) {
             $date = CarbonImmutable::parse($day);
+            $classesOn = self::useClassesOn($subject, $classOf, $past, $day);
             $periods = $subject->periodsOn($date);
             foreach (array_keys($recorded) as $key) {
                 if (str_starts_with($key, "{$day}|")) {
@@ -385,7 +393,7 @@ class AttendanceStats
                 $key = "{$day}|{$period}";
                 $statuses = $recorded[$key] ?? [];
                 $missingIsAbsent = $statuses !== [] && $this->closing->hasClosed($subject->id, $date, $period, $now);
-                $expected = array_fill_keys($this->expectedStudentIds($subject, $date, $period, $classOf, $taking, $away), true);
+                $expected = array_fill_keys($this->expectedStudentIds($subject, $date, $period, $classesOn, $taking, $away), true);
 
                 foreach (array_keys($classOf) as $studentId) {
                     $cells[$studentId][$key] = $statuses[$studentId] ?? match (true) {
@@ -407,6 +415,7 @@ class AttendanceStats
      *   このクラスの生徒が受けている、その年度の授業（forClass() と同じ授業）について
      *     ・時間割どおりに、このクラスが受ける時限がある日（祝日・休校・振替・変則授業・クラスの授業変更を反映）
      *     ・このクラスの生徒に、出欠の記録がある日（手動で記録しただけの日も）
+     *     ・ほかのクラスの生徒にだけ記録がある日でも、このクラスの生徒を欠席に数えるコマがある日（showsForClass()）
      *   クラスの年度の初めから今日まで（今日の分も含む。年度が終わっていれば、年度の終わりまで）
      *   $from・$to を渡すと、その期間の分だけ（例：表示している週。年度の初め〜今日の外の日は入らない）
      *
@@ -432,8 +441,10 @@ class AttendanceStats
 
         $days = [];
         foreach ($subjects as $subject) {
-            $this->useStudentClasses($subject);
+            ['class_of' => $classOf, 'past' => $past] = $this->studentClasses($subject);
+            self::useClassesOn($subject, $classOf, $past);
             for ($date = $to; $date->gte($from); $date = $date->subDay()) {
+                self::useClassesOn($subject, $classOf, $past, $date->toDateString());
                 if ($this->classPeriodsOn($subject, $class->id, $date) !== []) {
                     $days[$date->toDateString()] = true;
                 }
@@ -451,6 +462,22 @@ class AttendanceStats
                 $days[substr($date instanceof CarbonInterface ? $date->toDateString() : (is_scalar($date) ? (string) $date : ''), 0, 10)] = true;
             });
 
+        // 記録がほかのクラスの生徒にだけあるコマ（あとから時間割の曜日を変えた、全員が欠席だった日など。classLessonCells() と同じ条件）
+        $this->closing->preload(array_values($subjects->map(static fn (Subject $subject): int => $subject->id)->all()), $from, $to);
+        $byId = $subjects->keyBy('id');
+        foreach (Attendance::query()
+            ->toBase()
+            ->whereIn('subject_id', $subjects->modelKeys())
+            ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
+            ->distinct()
+            ->get(['subject_id', 'date', 'period']) as $held) {
+            $day = substr(is_scalar($held->date) ? (string) $held->date : '', 0, 10);
+            $subject = $byId->get(is_numeric($held->subject_id) ? (int) $held->subject_id : 0);
+            if ($subject !== null && ! isset($days[$day]) && $this->expectsClass($subject, CarbonImmutable::parse($day), is_numeric($held->period) ? (int) $held->period : 0, $studentIds)) {
+                $days[$day] = true;
+            }
+        }
+
         $days = array_map('strval', array_keys($days));
         rsort($days);
 
@@ -460,7 +487,8 @@ class AttendanceStats
     /**
      * クラスの「これまでの出席」の表：決めた日の、コマ（時限）ごとの生徒の出欠
      *   授業ごとの出欠（lessonCells()。授業の詳細の表・出席率と同じ決め方）を、このクラスの生徒の分だけ1つの表にまとめる
-     *   コマ … このクラスが受ける時限（classPeriodsOn()）と、このクラスの生徒に記録がある時限
+     *   コマ … このクラスが受ける時限（classPeriodsOn()）と、このクラスの生徒に記録がある時限と、
+     *          ほかのクラスの生徒にだけ記録があって、このクラスの生徒を欠席に数えるコマ（showsForClass()。担任のクラスの表と同じ）
      *   同じコマに2つ以上の授業がある（選択授業など）ときは、生徒ごとに、その生徒が受ける授業の出欠を使う
      *     （2つ以上の授業に出欠があれば、記録がある > 欠席（記録なし）> 未記録 > 受けない の順に強いほう。cellRank()）
      *   どの授業も受けない生徒のセルは CELL_OFF
@@ -482,7 +510,10 @@ class AttendanceStats
 
         foreach ($this->classSubjects($class, $studentIds) as $subject) {
             $lessons = $this->lessonCells($subject, $days);
+            ['class_of' => $classOf, 'past' => $past] = $this->studentClasses($subject);
             foreach ($lessons['days'] as $day) {
+                self::useClassesOn($subject, $classOf, $past, $day['date']->toDateString());
+                $planned = $subject->periodsOn($day['date']);
                 $classPeriods = $this->classPeriodsOn($subject, $class->id, $day['date']);
                 foreach ($day['periods'] as $period) {
                     $key = $day['date']->toDateString().'|'.$period;
@@ -493,9 +524,8 @@ class AttendanceStats
                             $own[$studentId] = $lessons['cells'][$studentId][$key];
                         }
                     }
-                    // このクラスの授業ではないコマ（ほかのクラスだけの時限）は出さない。ただし、このクラスの生徒に記録があれば出す
-                    $hasRecord = array_filter($own, static fn (string $cell): bool => self::cellRank($cell) === self::RANK_RECORDED) !== [];
-                    if (! in_array($period, $classPeriods, true) && ! $hasRecord) {
+                    // このクラスの授業ではないコマ（ほかのクラスだけの時限）は出さない。ただし、このクラスの生徒に記録があるか、欠席に数えるなら出す
+                    if (! in_array($period, $classPeriods, true) && ! self::showsForClass($own, in_array($period, $planned, true))) {
                         continue;
                     }
 
@@ -598,10 +628,55 @@ class AttendanceStats
             ->get();
     }
 
-    // 受講生のクラスを、授業に覚えさせる（Subject::periodsOn()・classIdsOn() が、受講生と在籍を読み込まないように）
-    private function useStudentClasses(Subject $subject): void
+    /**
+     * 受講生のクラスを、授業に覚えさせる（Subject::periodsOn()・classIdsOn() が、受講生と在籍を読み込まないように）
+     *   はじめに日付なしで1回呼び、日ごとに数えるときは、その日のクラスにして呼び直す（年度の途中でクラスを替えた生徒がいなければ、どの日も同じ）
+     *
+     * @param  array<int, int|null>  $classOf  生徒ID => いまのクラスID
+     * @param  array<int, list<array{0: int, 1: string, 2: string}>>  $past  生徒ID => 前のクラスと期間（PastClass::ofStudents()）
+     * @return array<int, int|null> 生徒ID => その日のクラスID
+     */
+    private static function useClassesOn(Subject $subject, array $classOf, array $past, ?string $day = null): array
     {
-        $subject->useClassIds(array_values(array_filter($this->studentClasses($subject)['class_of'], static fn (?int $id): bool => $id !== null)));
+        if ($day !== null && $past === []) {
+            return $classOf; // もう覚えさせてある
+        }
+        $classes = $day === null ? $classOf : PastClass::classesOn($classOf, $past, $day);
+        $subject->useClassIds(array_values(array_filter($classes, static fn (?int $id): bool => $id !== null)));
+
+        return $classes;
+    }
+
+    /**
+     * このクラスが時間割どおりに受ける時限ではないコマを、クラスの「これまでの出席」の表に出すか
+     *   ・このクラスの生徒に、出欠の記録がある
+     *   ・記録はないが、欠席に数えている（出席率に入っているのに、表に出ないことがないように）
+     *   ・いまの時間割にない時限で、このクラスの生徒が受けるはずだった（あとから時間割の曜日や時限を変えた）
+     *
+     * @param  array<int, string>  $cells  このクラスの生徒ID => 出欠（lessonCells()）
+     */
+    private static function showsForClass(array $cells, bool $planned): bool
+    {
+        $rank = $cells === [] ? 0 : max(array_map(self::cellRank(...), $cells));
+
+        return $rank >= self::cellRank(self::CELL_MISSING) || (! $planned && $rank > self::cellRank(self::CELL_OFF));
+    }
+
+    /**
+     * 記録があるコマを、このクラスの生徒が受けるはずだったか（showsForClass() の、記録がないときの条件と同じ。日を先に決めるときに使う）
+     *
+     * @param  list<int>  $studentIds  classStudentIds()
+     */
+    private function expectsClass(Subject $subject, CarbonImmutable $date, int $period, array $studentIds): bool
+    {
+        ['class_of' => $classOf, 'past' => $past, 'taking' => $taking] = $this->studentClasses($subject);
+        $classes = self::useClassesOn($subject, $classOf, $past, $date->toDateString());
+        if (in_array($period, $subject->periodsOn($date), true) && ! $this->closing->hasClosed($subject->id, $date, $period, $this->now())) {
+            return false; // まだ受付中（記録がない生徒を、欠席に数えない）
+        }
+        $away = StudentLeave::periodsFor($studentIds, $date, $date);
+
+        return array_intersect($this->expectedStudentIds($subject, $date, $period, $classes, $taking, $away), $studentIds) !== [];
     }
 
     /**
@@ -643,12 +718,19 @@ class AttendanceStats
     }
 
     /**
-     * 受講生（途中で受講をやめた生徒も）と、この授業の年度のクラス（クラスが未定なら null）・受講の期間。SQL 1本で求める
+     * 受講生（途中で受講をやめた生徒も）と、この授業の年度のクラス（クラスが未定なら null）・受講の期間。SQL 2本で求める
      *   授業の年度に在籍している受講生だけ（出席一覧の表・受付と同じ。LessonRoster）
      *
-     * @return array{class_of: array<int, int|null>, taking: array<int, list<array{0: string, 1: string}>>} 生徒ID => クラスID ／ 生徒ID => 受講の期間（TakingPeriod）
+     * @return array{class_of: array<int, int|null>, past: array<int, list<array{0: int, 1: string, 2: string}>>, taking: array<int, list<array{0: string, 1: string}>>}
+     *                                                                                                                                                                   生徒ID => いまのクラスID ／ 生徒ID => 前のクラスと期間（PastClass。替えた生徒だけ） ／ 生徒ID => 受講の期間（TakingPeriod）
      */
     private function studentClasses(Subject $subject): array
+    {
+        return $this->members[$subject->id] ??= $this->readStudentClasses($subject);
+    }
+
+    /** @return array{class_of: array<int, int|null>, past: array<int, list<array{0: int, 1: string, 2: string}>>, taking: array<int, list<array{0: string, 1: string}>>} studentClasses() */
+    private function readStudentClasses(Subject $subject): array
     {
         $classOf = [];
         $taking = [];
@@ -666,7 +748,7 @@ class AttendanceStats
                 $taking[$studentId][] = TakingPeriod::of($row);
             });
 
-        return ['class_of' => $classOf, 'taking' => $taking];
+        return ['class_of' => $classOf, 'past' => PastClass::ofStudents(array_keys($classOf), $subject->academic_year_id), 'taking' => $taking];
     }
 
     // そのコマを受けるはずの生徒（出席一覧の画面と同じ考え方）
@@ -677,7 +759,7 @@ class AttendanceStats
     //   ・受講を始める前・やめたあとの日の生徒は除く（TakingPeriod）
     //   クラスの条件は、出席一覧の表・受付と同じ LessonRoster::classTakes()（授業の年度に在籍していない生徒は、$classOf に入っていない）
     /**
-     * @param  array<int, int|null>  $classOf  生徒ID => クラスID（studentClasses()）
+     * @param  array<int, int|null>  $classOf  生徒ID => その日のクラスID（useClassesOn()）
      * @param  array<int, list<array{0: string, 1: string}>>  $taking  生徒ID => 受講の期間（studentClasses()）
      * @param  array<int, list<array{0: string, 1: string|null}>>  $away  生徒ID => 休学・退学の期間（StudentLeave::periodsFor()）
      * @return list<int>

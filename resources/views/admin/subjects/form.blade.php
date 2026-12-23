@@ -287,7 +287,7 @@
                 $errors->hasAny(['name', 'grade', 'start_date', 'end_date'])
                     || $errors->has('teacher_ids*') || $errors->has('class_ids*') => 1,
                 $errors->has('days*') || $errors->has('schedules*') => 2,
-                $errors->has('student_ids*') || $errors->has('student_rooms*') || $errors->has('student_starts*') || $errors->has('students_before') => 3,
+                $errors->has('student_ids*') || $errors->has('student_rooms*') || $errors->has('student_starts*') || $errors->has('students_before') || $errors->has('schedules_before') => 3,
                 default => 1,
             };
         @endphp
@@ -517,7 +517,7 @@
                     <div>
                         @include('admin.subjects.partials.student-picker')
 
-                        @foreach (collect($errors->get('student_ids'))->merge($errors->get('student_ids.*'))->merge($errors->get('student_starts.*'))->merge($errors->get('students_before'))->merge($errors->get('student_rooms'))->flatten()->unique() as $message)
+                        @foreach (collect($errors->get('student_ids'))->merge($errors->get('student_ids.*'))->merge($errors->get('student_starts.*'))->merge($errors->get('students_before'))->merge($errors->get('schedules_before'))->merge($errors->get('student_rooms'))->flatten()->unique() as $message)
                             <p class="input-error">{{ $message }}</p>
                         @endforeach
                     </div>

@@ -7,13 +7,17 @@ namespace App\Http\Requests\Admin;
 use App\Http\Controllers\Concerns\ResolvesStudentYear;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Requests\Concerns\ReadsIds;
+use App\Http\Requests\Concerns\ReadsOpenedSubjects;
 use App\Models\AcademicYear;
 use App\Models\Department;
 use App\Models\Enrollment;
 use App\Models\Student;
+use App\Services\TakingPeriod;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
+use Psr\Clock\ClockInterface;
 
 // 生徒の登録・編集（Admin\StudentController の store・update）。編集のときは、ルートの {student}
 //   年度 … 登録は ?year= の年度（なければ今年度。見つからなければ 404）。編集は生徒の画面の年度（ResolvesStudentYear）
@@ -22,6 +26,7 @@ use Illuminate\Validation\Rule;
 class StudentRequest extends FormRequest
 {
     use ReadsIds;            // validatedIds()
+    use ReadsOpenedSubjects; // openedSubjects()（画面を開いたときの、受講する授業）
     use ResolvesStudentYear; // yearOfStudent()・enrollmentOrFail()
     use UsesAcademicYear;    // yearOrFail()・ensureEditable()
 
@@ -62,6 +67,9 @@ class StudentRequest extends FormRequest
             'subject_ids.*' => ['integer', 'distinct', Rule::exists('subjects', 'id')->where('academic_year_id', $year->id)],
             // 受講する授業ごとの教室（授業ID => 曜日 => 教室ID）。中身は保存するときに SyncStudentSubjects で確かめる
             'subject_rooms' => ['nullable', 'array'],
+            // クラスを替えたとき：新しいクラスになった日（空なら年度の最初から）。この年度の中で、今日まで
+            'class_since' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:'.$year->start_date->toDateString(), 'before_or_equal:'.min(CarbonImmutable::instance($this->container->make(ClockInterface::class)->now())->toDateString(), $year->end_date->toDateString())],
+            ...$this->openedSubjectsRules($this->editing() !== null),
         ];
     }
 
@@ -74,6 +82,9 @@ class StudentRequest extends FormRequest
             'attend_number.prohibited' => '出席番号は、クラスを選んでから入力してください。',
             'attend_number.regex' => '出席番号は、1〜999 の数字で入力してください。',
             'attend_number.unique' => 'このクラスには、出席番号「:input」の生徒が既にいます。',
+            'class_since.after_or_equal' => "このクラスになった日は、{$this->year()->label}の中で、今日までの日付を入れてください。",
+            'class_since.before_or_equal' => "このクラスになった日は、{$this->year()->label}の中で、今日までの日付を入れてください。",
+            ...$this->openedSubjectsMessages(),
         ];
     }
 
@@ -86,6 +97,7 @@ class StudentRequest extends FormRequest
             'grade' => '学年',
             'school_class_id' => 'クラス',
             'attend_number' => '出席番号',
+            'class_since' => 'このクラスになった日',
             'subject_ids' => '受講する授業',
             'subject_ids.*' => '受講する授業',
             'subject_rooms' => '受講する授業の教室',
@@ -138,6 +150,17 @@ class StudentRequest extends FormRequest
             'school_class_id' => $this->safe()->input('school_class_id'),
             'attend_number' => $this->safe()->input('attend_number'),
         ];
+    }
+
+    // 新しいクラスになった日（空・年度の最初の日なら TakingPeriod::FROM_START。送られてこなければ null … ChangeClass が決める）
+    public function classSince(): ?string
+    {
+        if (! $this->has('class_since')) {
+            return null;
+        }
+        $day = $this->string('class_since')->toString();
+
+        return $day > $this->year()->start_date->toDateString() ? $day : TakingPeriod::FROM_START;
     }
 
     /** @return list<int> 受講する授業（1つも選んでいなければ空） */

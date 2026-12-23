@@ -38,7 +38,7 @@ use Illuminate\Support\Facades\DB;
 final readonly class LessonRoster
 {
     // キャッシュの中身の形を変えたら上げる
-    private const FORMAT = 3; // 3 … その日が受講の期間の中の生徒だけにした
+    private const FORMAT = 4; // 4 … クラスを、その日のクラスにした（年度の途中でクラスを替えた生徒。PastClass）
 
     public function __construct(
         private LockedCache $cache,
@@ -151,7 +151,7 @@ final readonly class LessonRoster
      * 受講生・クラス・その日に休学中か を、SQL 1回で読む
      *   授業の年度に在籍している受講生だけ（join。在籍がない生徒は、student_subject に行があっても入れない）
      *   その日が受講の期間の中の生徒だけ（TakingPeriod::whereTaking()）
-     *   クラスは、この授業の年度の在籍で決まる（クラスが決まっていなければ null）
+     *   クラスは、この授業の年度の在籍の、その日のクラス（年度の途中で替えた生徒は、替える前の日なら前のクラス。PastClass。決まっていなければ null）
      *   休学中か は、その日にかかっている休学・退学の期間があるか（StudentLeave::whereCovers()。索引で探せる書き方）
      *
      * @return array{attending: array<int, int|null>, away: array<int, int|null>}
@@ -163,13 +163,15 @@ final readonly class LessonRoster
             $day,
         )->limit(1);
 
-        $rows = TakingPeriod::whereTaking(DB::table('student_subject'), $day)
+        $taking = TakingPeriod::whereTaking(DB::table('student_subject'), $day)
             ->join('enrollments', static fn (JoinClause $join): JoinClause => $join
                 ->on('enrollments.student_id', '=', 'student_subject.student_id')
-                ->where('enrollments.academic_year_id', '=', $subject->academic_year_id))
+                ->where('enrollments.academic_year_id', '=', $subject->academic_year_id));
+        $rows = PastClass::joinOn($taking, $day)
             ->where('student_subject.subject_id', $subject->id)
             ->orderBy('student_subject.student_id')
-            ->select(['student_subject.student_id', 'enrollments.school_class_id'])
+            ->select('student_subject.student_id')
+            ->selectRaw(PastClass::CLASS_ID.' as school_class_id')
             ->selectSub($away, 'away') // その日にかかる期間があれば 1、なければ null
             ->get();
 

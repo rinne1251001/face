@@ -17,11 +17,14 @@
        $studentStarts      … 受講を始めた日（生徒ID => 日付。年度の最初からなら ''）
        $defaultStart       … これから足す生徒の、受講の開始日の初期値（年度の最初からなら ''）
        $studentsBefore     … 画面を開いたときの受講生（JSON）。保存するときに、いまの受講生と違えば断る（SyncSubjectStudents）
+       $schedulesBefore    … 画面を開いたときの、クラスと、教室と担当教師の行・受講生ごとの教室（JSON）
+                             保存するときに、この画面で変えていない値は、いま保存してある値のままにする（OpenedSubject::merge()）
      この画面の #class-chips（クラス）と #schedule-list（曜日と教室）を読むので、授業の画面でだけ使う --}}
 <div class="input student-picker">
     {{-- この表から送ったことの印（これがない保存では、受講生はいままでどおりクラスで決める） --}}
     <input type="hidden" name="students_listed" value="1">
     <input type="hidden" name="students_before" autocomplete="off" value="{{ $studentsBefore }}">
+    <input type="hidden" name="schedules_before" id="schedules-before" autocomplete="off" value="{{ $schedulesBefore }}">
 
     <label for="student-search">受講生 <span class="optional-note">クラスを選ぶと、そのクラスの生徒が全員入ります。チェックを外した生徒は受講生になりません</span></label>
     <div class="input-search">
@@ -452,6 +455,20 @@
                 }
             });
             renderColumns();
+
+            // 画面を開いたときに出していた教室を、schedules_before にも入れる（まだ保存していない「自動」の教室は、ここで決まるため）
+            //   入れておかないと、この画面で変えていない自動の教室を「変えた」とみなして、生徒の画面で選んだ教室を上書きしてしまう
+            //   時間割入力の教室の欄は、授業の画面の JS があとから並べるので、それに合わせて列を作り直したあと（load のあと）に入れる
+            window.addEventListener('load', () => setTimeout(() => {
+                const beforeInput = document.getElementById('schedules-before');
+                const openedIds = new Set(JSON.parse(document.querySelector('input[name="students_before"]').value));
+                const before = JSON.parse(beforeInput.value);
+                rows.querySelectorAll('.day-col select').forEach((select) => {
+                    const id = Number(select.closest('tr').dataset.id);
+                    if (openedIds.has(id)) (before.student_rooms[id] ??= {})[select.dataset.day] ??= select.value;
+                });
+                beforeInput.value = JSON.stringify(before);
+            }, 0));
         });
     </script>
 @endPushOnce

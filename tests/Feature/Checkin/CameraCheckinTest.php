@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Checkin;
 
+use App\Actions\Roster\OpenedSubjects;
 use App\Actions\Roster\SyncStudentSubjects;
 use App\Enums\CheckinMode;
 use App\Models\Attendance;
@@ -164,7 +165,7 @@ class CameraCheckinTest extends TestCase
         $schedule->rooms()->create(['classroom_id' => $own->id]);
         $moved = $this->studentOf($this->subject, $class->id);
         $classmate = $this->studentOf($this->subject, $class->id);
-        app(SyncStudentSubjects::class)->handle($moved, $this->year, [$this->subject->id], [$this->subject->id => [self::WEDNESDAY => $own->id]]);
+        app(SyncStudentSubjects::class)->handle($moved, $this->year, [$this->subject->id], [$this->subject->id => [self::WEDNESDAY => $own->id]], new OpenedSubjects([$this->subject->id]));
         $this->assertSame(1, DB::table('subject_student_rooms')->count());
 
         $today = CarbonImmutable::parse(self::TODAY.' 08:35', config('app.timezone'));
@@ -180,7 +181,7 @@ class CameraCheckinTest extends TestCase
         $this->assertSame($own->name, $place(Subject::with('schedules.rooms')->findOrFail($this->subject->id), Carbon::parse(self::TODAY), 1));
 
         // 教室を選ばないように戻すと、すぐにクラスの教室に戻る
-        app(SyncStudentSubjects::class)->handle($moved, $this->year, [$this->subject->id], []);
+        app(SyncStudentSubjects::class)->handle($moved, $this->year, [$this->subject->id], [], new OpenedSubjects([$this->subject->id], [$this->subject->id => [self::WEDNESDAY => $own->id]]));
         $this->assertSame([[$moved->id, $classmate->id], []], [$attends($this->camera->classroom_id), $attends($own->id)]);
     }
 

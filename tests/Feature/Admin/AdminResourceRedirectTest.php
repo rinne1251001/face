@@ -84,7 +84,7 @@ class AdminResourceRedirectTest extends TestCase
         $class = SchoolClass::query()->where('name', '1T1')->sole();
         $this->assertRedirectsToShow($response, route('admin.classes.show', [$class, 'year' => 2026]));
 
-        $response = $this->put(route('admin.classes.update', $class), ['name' => '1T2'] + $payload);
+        $response = $this->put(route('admin.classes.update', $class), ['name' => '1T2', 'subjects_before' => '{}'] + $payload);
         $this->assertRedirectsToShow($response, route('admin.classes.show', [$class, 'year' => 2026]));
         $this->assertSame('1T2', $class->fresh()?->name);
     }
@@ -106,7 +106,7 @@ class AdminResourceRedirectTest extends TestCase
         $student = Student::query()->where('student_number', 'S0001')->sole();
         $this->assertRedirectsToShow($response, route('admin.students.show', [$student, 'year' => 2026]));
 
-        $response = $this->put(route('admin.students.update', $student), ['name' => '佐藤 春子'] + $payload);
+        $response = $this->put(route('admin.students.update', $student), ['name' => '佐藤 春子', 'subjects_before' => '{}'] + $payload);
         $this->assertRedirectsToShow($response, route('admin.students.show', [$student, 'year' => 2026]));
         $this->assertSame('佐藤 春子', $student->fresh()?->name);
     }

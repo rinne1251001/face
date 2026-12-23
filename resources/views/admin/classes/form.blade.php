@@ -104,7 +104,7 @@
                 <div style="grid-column: 1 / -1;">
                     @include('admin.partials.subject-picker', ['note' => 'チェックを外して保存すると外れます', 'withRooms' => true])
 
-                    @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->merge($errors->get('subject_rooms'))->merge($errors->get('subject_rooms.*'))->flatten()->unique() as $message)
+                    @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->merge($errors->get('subjects_before'))->merge($errors->get('subject_rooms'))->merge($errors->get('subject_rooms.*'))->flatten()->unique() as $message)
                         <p class="input-error">{{ $message }}</p>
                     @endforeach
                 </div>

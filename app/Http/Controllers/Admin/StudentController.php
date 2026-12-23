@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Roster\ChangeClass;
 use App\Actions\Roster\ChangeTaking;
+use App\Actions\Roster\OpenedSubjects;
+use App\Actions\Roster\SubjectChanges;
 use App\Actions\Roster\SyncStudentSubjects;
 use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\ResolvesStudentYear;
@@ -27,9 +30,11 @@ use App\Services\Face\FaceIndexVersion;
 use App\Services\Face\FaceQuality;
 use App\Services\LessonPlaces;
 use App\Services\SubjectClassMap;
+use App\Services\TakingPeriod;
 use App\Services\TimetableVersion;
 use App\Services\WeekTimetable;
 use App\Support\Like;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -67,7 +72,8 @@ class StudentController extends Controller
 
     public function __construct(
         private FaceQuality $faceQuality,
-        private SyncStudentSubjects $syncSubjects, // 受講する授業と、授業ごとの教室（この年度の分だけ入れ替える）
+        private SyncStudentSubjects $syncSubjects, // 受講する授業と、授業ごとの教室（この年度の、画面で変えた分だけ）
+        private ChangeClass $changeClass,          // クラス・出席番号などの在籍（クラスを替えたら、前のクラスにいた期間を残す）
         protected readonly ClockInterface $clock,  // いまの時刻（一覧の「今日」・一括登録の作成日時。テストでは固定した時計を結びつけられる）
     ) {}
 
@@ -219,7 +225,7 @@ class StudentController extends Controller
         $student = DB::transaction(function () use ($year, $studentData, $enrollmentData, $subjectIds, $subjectRooms) {
             $student = Student::create($studentData);
             $student->enrollments()->create($enrollmentData + ['academic_year_id' => $year->id]);
-            $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms);
+            $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms, new OpenedSubjects);
 
             return $student;
         });
@@ -436,15 +442,18 @@ class StudentController extends Controller
         $enrollmentData = $request->toEnrollmentAttributes();
         $subjectIds = $request->subjectIds();
         $subjectRooms = $request->subjectRooms();
+        $opened = $request->openedSubjects();
+        $classSince = $request->classSince();
 
-        DB::transaction(function () use ($student, $enrollment, $year, $studentData, $enrollmentData, $subjectIds, $subjectRooms) {
+        $changes = DB::transaction(function () use ($student, $enrollment, $year, $studentData, $enrollmentData, $classSince, $subjectIds, $subjectRooms, $opened): SubjectChanges {
             $student->update($studentData);
-            $enrollment->update($enrollmentData);
-            $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms);
+            $this->changeClass->handle($enrollment, $enrollmentData, $classSince); // クラスを替えたら、前のクラスにいた期間を残す
+
+            return $this->syncSubjects->handle($student, $year, $subjectIds, $subjectRooms, $opened);
         });
 
         // 照合の対象（有効/停止）が変わったときは、Student の observer が照合の索引（FaceIndex）の版を上げる
-        return redirect()->route('admin.students.show', [$student, 'year' => $year->year])->with('status', '保存しました。');
+        return redirect()->route('admin.students.show', [$student, 'year' => $year->year])->with('status', '保存しました。'.$changes->message());
     }
 
     // 顔写真のファイルを消す FaceImageStore は、メソッドの引数で受け取る（コンテナから直接取り出さない）
@@ -584,11 +593,48 @@ class StudentController extends Controller
             'subjects' => $subjects,
             'subjectOptions' => $this->subjectOptions($subjects), // 受講する授業の検索の候補
             'subjectRooms' => $this->subjectRoomsForForm($student, $year, $hasOld), // 受講する授業ごとの教室
+            // 画面を開いたときの、受講する授業と教室（入力エラーで戻ってきたときは、最初に開いたときのまま。その間の変更を戻さないように）
+            'subjectsBefore' => $hasOld && is_string(old('subjects_before'))
+                ? old('subjects_before')
+                : OpenedSubjects::toJson(
+                    self::intIds($student->exists ? $student->subjects->where('academic_year_id', $year->id)->pluck('id')->all() : []),
+                    $this->subjectRoomsForForm($student, $year, false),
+                ),
+            'classHistory' => $this->classHistoryForForm($year, $enrollment), // 前のクラスと、いまのクラスになった日
             'leaves' => $leaves,
             'removableLeaveIds' => $removableLeaveIds,
             'selectedSubjectIds' => self::intIds($hasOld
                 ? (array) old('subject_ids', []) // 前回の入力は文字列や null のこともあるので、必ず配列にする
                 : ($student->exists ? $student->subjects->where('academic_year_id', $year->id)->pluck('id')->all() : [])),
+        ];
+    }
+
+    /**
+     * クラスを替えた日の欄の値（在籍がまだない＝生徒の追加なら null。欄を出さない）
+     *   past    … 前のクラス（古い順。クラス名と、最後の日）
+     *   since   … いまのクラスになった日（年度の最初からなら ''）
+     *   default … クラスを選び直したときの初期値（もう出欠を取り始めていれば今日、まだなら ''）
+     *
+     * @return array{past: list<array{name: string, until: string}>, since: string, default: string, min: string, max: string}|null
+     */
+    private function classHistoryForForm(AcademicYear $year, Enrollment $enrollment): ?array
+    {
+        if (! $enrollment->exists) {
+            return null;
+        }
+        $history = $this->changeClass->historyOf($enrollment);
+        $classes = SchoolClass::query()->whereKey(array_column($history['past'], 'class_id'))->get(['id', 'name'])->keyBy('id');
+        $forForm = static fn (string $day): string => $day === TakingPeriod::FROM_START ? '' : $day;
+
+        return [
+            'past' => array_map(static fn (array $past): array => [
+                'name' => $classes->get($past['class_id'])->name ?? '',
+                'until' => CarbonImmutable::parse($past['ends_on'])->format('Y/m/d'),
+            ], $history['past']),
+            'since' => $forForm($history['since']),
+            'default' => $forForm($this->changeClass->changeDay($enrollment)),
+            'min' => $year->start_date->toDateString(),
+            'max' => min($this->now()->toDateString(), $year->end_date->toDateString()),
         ];
     }
 

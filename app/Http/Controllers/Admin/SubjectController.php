@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\Roster\SyncSubjectStudents;
+use App\Actions\Subjects\OpenedSubject;
 use App\Actions\Subjects\SubjectInput;
 use App\Exceptions\RosterChanged;
 use App\Http\Controllers\Concerns\SortsList;
@@ -14,12 +15,14 @@ use App\Http\Requests\Admin\SubjectRequest;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
+use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\Teacher;
 use App\Queries\SubjectSearch;
+use App\Services\LessonPlaces;
 use App\Support\OldInput;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -141,12 +144,31 @@ class SubjectController extends Controller
         return view('admin.subjects.form', $this->formData($subject->academicYear, $subject));
     }
 
-    public function show(Subject $subject): View
+    public function show(Subject $subject, LessonPlaces $places): View
     {
         // 生徒数は、授業の年度に在籍している受講生だけ（一覧・受付・出席一覧と同じ数え方）
         $subject->loadCount(['students' => Subject::enrolledStudentsOnly()]);
 
-        return view('admin.subjects.show', compact('subject'));
+        // 受講生の一覧（上の生徒数と同じ生徒）。学科・学年・クラス・出席番号は、授業の年度の在籍にある
+        //   並びは、クラス（学年 → クラス名）→ 出席番号の順（数字として並べる）。未定はそれぞれ最後
+        $enrollments = Enrollment::query()
+            ->where('enrollments.academic_year_id', $subject->academic_year_id)
+            ->whereIn('enrollments.student_id', $subject->students()->select('students.id'))
+            ->leftJoin('school_classes', 'school_classes.id', '=', 'enrollments.school_class_id')
+            ->with(['student', 'department', 'schoolClass'])
+            ->orderByRaw('enrollments.school_class_id is null')
+            ->orderBy('school_classes.grade')
+            ->orderBy('school_classes.name')
+            ->orderByRaw('enrollments.attend_number is null')
+            ->orderByRaw(Enrollment::ATTEND_NUMBER_AS_NUMBER)
+            ->orderBy('enrollments.id')
+            ->get(['enrollments.*']);
+
+        // 受講生の教室（生徒ごとに選んだ教室 → なければクラスの教室。教室のカメラの受付と同じ決め方）
+        $subject->load('schedules.rooms');
+        $roomsOf = $places->forTakers($subject, $this->syncStudents->savedRooms($subject));
+
+        return view('admin.subjects.show', compact('subject', 'enrollments', 'roomsOf'));
     }
 
     public function update(SubjectRequest $request, Subject $subject): RedirectResponse
@@ -155,7 +177,7 @@ class SubjectController extends Controller
         $input = $request->toInput();
 
         try {
-            $counts = $this->save($subject, $input);
+            $counts = $this->save($subject, $input, $request->opened());
         } catch (RosterChanged $changed) {
             return $this->backToChangedRoster($request, $subject, $changed);
         }
@@ -167,14 +189,16 @@ class SubjectController extends Controller
     /**
      * 授業の編集を保存する。[受講生になった人数, 受講生から外れた人数] を返す
      *
+     * @param  OpenedSubject|null  $opened  画面を開いたときの値（この画面で変えていない教室・担当教師は、いまの値のままにする）
      * @return array{0: int, 1: int}
      *
      * @throws RosterChanged 画面を開いたあとで、受講生が変わっていた（何も保存しない）
      */
-    private function save(Subject $subject, SubjectInput $input): array
+    private function save(Subject $subject, SubjectInput $input, ?OpenedSubject $opened): array
     {
-        return DB::transaction(function () use ($subject, $input): array {
+        return DB::transaction(function () use ($subject, $input, $opened): array {
             $this->syncStudents->ensureNotChanged($subject, $input->students);
+            $input = $opened?->merge($input, OpenedSubject::of($subject, $this->syncStudents->savedRooms($subject))) ?? $input;
             $subject->update($input->attributes);
             $subject->teachers()->sync($input->teacherIds); // 担当教師（一覧にない教師は外れる）
             // 曜日・時限は、いったん全部消して作り直す（出席記録は「授業・日付・時限」で残っているので消えない）
@@ -198,6 +222,8 @@ class SubjectController extends Controller
         $input['student_ids'] = array_values(array_unique([...$ids, ...$changed->added]));
         $input['student_starts'] = array_intersect_key($this->syncStudents->startsForForm($subject), array_flip($changed->added))
             + Arr::wrap($input['student_starts'] ?? []);
+        $input['student_rooms'] = array_intersect_key($this->syncStudents->savedRooms($subject), array_flip($changed->added))
+            + Arr::wrap($input['student_rooms'] ?? []);
         $input['students_before'] = json_encode($changed->current, JSON_THROW_ON_ERROR);
 
         $names = static function (array $ids): string {
@@ -312,6 +338,10 @@ class SubjectController extends Controller
             'studentsBefore' => $hasOld && is_string(old('students_before'))
                 ? old('students_before')
                 : json_encode($subject->exists ? $subject->students()->pluck('students.id')->all() : [], JSON_THROW_ON_ERROR),
+            // 画面を開いたときの、クラスと、教室と担当教師の行・受講生ごとの教室（同じく、最初に開いたときのまま）
+            'schedulesBefore' => $hasOld && is_string(old('schedules_before'))
+                ? old('schedules_before')
+                : ($subject->exists ? OpenedSubject::of($subject, $this->syncStudents->savedRooms($subject)) : new OpenedSubject([], [], []))->toJson(),
         ];
     }
 
