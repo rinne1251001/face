@@ -92,6 +92,12 @@ class RemoteLink extends Model
         return rtrim(config()->string('app.url'), '/').route('remote.show', ['remoteLink' => $this->token], false);
     }
 
+    // このコマ（授業・日付・時限）の出席URLか
+    public function isForLesson(int $subjectId, string $date, int $period): bool
+    {
+        return $this->subject_id === $subjectId && $this->date === $date && $this->period === $period;
+    }
+
     // 受付時間（その日の opens_at 〜 closes_at。時刻は分で比べる。受付時間の中は、いつでも出席。CheckinWindow::between()）
     public function window(): CheckinWindow
     {

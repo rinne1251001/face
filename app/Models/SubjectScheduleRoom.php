@@ -8,8 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // その曜日の授業の「教室と担当教師」（1行）
-//   クラスを選んだ授業 … クラスごとに1行（school_class_id あり）
-//   クラスを選ばない授業・「＋追加」した欄 … 教室ごとに1行（school_class_id は null）
+//   クラスを選んだ授業（Subject の rooms_by_class が true）… クラスごとに1行（school_class_id あり）
+//   クラスを選ばない授業・クラスが混ざった授業・「＋追加」した欄 … 教室ごとに1行（school_class_id は null）
 class SubjectScheduleRoom extends Model
 {
     protected $fillable = ['school_class_id', 'classroom_id', 'teacher_id'];

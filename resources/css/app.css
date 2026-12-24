@@ -337,6 +337,27 @@ hr {
 }
 
 
+/* 先生の画面：端末にたまったままの受付（layouts/app.blade.php の #checkin-pending。app.js が件数を入れて出す） */
+.checkin-pending {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 10px 20px;
+    padding: 12px 4.5%;
+    background: var(--color-sub);
+    line-height: 1.6;
+}
+
+.checkin-pending[hidden] {
+    display: none;
+}
+
+.checkin-pending strong {
+    color: var(--color-error-font);
+}
+
+
 /* =========================
     レイアウト
 ========================= */

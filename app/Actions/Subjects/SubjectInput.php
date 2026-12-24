@@ -19,7 +19,7 @@ final readonly class SubjectInput
      *   never  … 外した生徒は、最初から受講していなかったことにする（登録の間違い）
      *   rooms  … 受講生ごとの教室
      *
-     * @param  array{name: string, grade: int, start_date: string|null, end_date: string|null}  $attributes  subjects の列
+     * @param  array{name: string, grade: int, rooms_by_class: bool, start_date: string|null, end_date: string|null}  $attributes  subjects の列（rooms_by_class が false なら、$schedules の rooms にクラスの行は入れない）
      * @param  list<array{day_of_week: int, period_start: int, period_end: int, rooms: list<array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>  $schedules  曜日・時限と、その曜日の「教室と担当教師」の行（曜日の順）
      * @param  list<int>  $teacherIds  担当教師（空なら全員外す）
      * @param  list<int>  $classIds  受けるクラス（空なら全部外す）

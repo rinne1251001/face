@@ -38,6 +38,28 @@ final readonly class LessonGate
     }
 
     /**
+     * 出席URLを使えるコマか（発行のとき RemoteLinkRequest と、生徒の受付 RemoteCheckinController で同じものを使う）
+     *   その日のその時限に授業があるコマと、授業の期間の外でも、曜日と時限が時間割どおりのコマ（補講など。Subject::periodsOutsideTermOn()）
+     *   祝日・休校・授業変更でなくなった時限は使えない
+     */
+    public function hasRemoteLesson(Subject $subject, CarbonInterface $date, int $period): bool
+    {
+        return $this->hasLesson($subject, $date, $period)
+            || in_array($period, $subject->periodsOutsideTermOn(self::day($date)), true);
+    }
+
+    /**
+     * この生徒が、出席URLのコマを受けるか（hasRemoteLesson() が true のコマで使う）
+     *   授業の期間の外のコマは、その日に通っている受講生の全員が受ける（出席一覧で、時間割にない時限に記録があるときと同じ）
+     */
+    public function takesRemoteLesson(Student $student, Subject $subject, CarbonInterface $date, int $period): bool
+    {
+        return $this->hasLesson($subject, $date, $period)
+            ? $this->takes($student, $subject, $date, $period)
+            : in_array($student->id, $this->rosterIds($subject, $date), true);
+    }
+
+    /**
      * その日の、この授業の受講者（照合の候補は、これにそっくりさんを足したもの）。その日に休学中・退学済みの生徒は入れない
      *
      * @return list<int>

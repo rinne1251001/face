@@ -20,6 +20,7 @@ use App\Models\Student;
 use App\Models\Subject;
 use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinAudit;
+use App\Services\Checkin\CheckinOutcome;
 use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
@@ -42,7 +43,7 @@ use Illuminate\Http\Response;
 //     store    … セッションの生徒の顔とだけ比べる（入校証ありの受付と同じ MatchFace の verify。学籍番号は、入校証の代わり）
 //                一致したら、記録の方法を URL（AttendanceMethod::Url）にして記録する。名前と出欠の種類を返すのはここ
 //   返事は、ほかの受付と同じ形（CheckinReply → CheckinResource。{ result, message, ... }）
-//   授業があるか・受講者か・その返事は、先生の受付と共通の LessonGate
+//   授業があるか・受講者か・その返事は、先生の受付と共通の LessonGate（出席URLだけは、授業の期間の外でも、曜日と時限が時間割どおりなら使える）
 //   受付時間は、先生が出席URLごとに決めた時間（教室のカメラの受付時間とは別）。受付時間の中は出席（RemoteLink::window()）
 //   判定に使う時刻は、サーバーに届いた時刻（生徒の端末の時計は使わない。端末に受付をためておく仕組みもない）
 //     送り直し（同じ request_id の最初の送信が届いていた）は、最初の送信が届いた時刻で判定する（MatchFace::firstReceivedAt()）
@@ -100,7 +101,7 @@ class RemoteCheckinController extends Controller
         }
 
         // 3. その日のその時限に、この授業があるか（出席URLを発行したあとで、休校・授業変更が入ったとき）
-        if (! $this->lessonGate->hasLesson($subject, $date, $remoteLink->period)) {
+        if (! $this->lessonGate->hasRemoteLesson($subject, $date, $remoteLink->period)) {
             return $this->rejected($request, $remoteLink, null, 'no_lesson', $this->noLessonReply($remoteLink));
         }
 
@@ -113,7 +114,7 @@ class RemoteCheckinController extends Controller
         if ($student === null) {
             return $this->rejected($request, $remoteLink, null, 'invalid', self::invalidReply());
         }
-        if (! $this->lessonGate->takes($student, $subject, $date, $remoteLink->period)) {
+        if (! $this->lessonGate->takesRemoteLesson($student, $subject, $date, $remoteLink->period)) {
             return $this->rejected($request, $remoteLink, $student->id, 'not_enrolled', self::invalidReply());
         }
 
@@ -187,10 +188,10 @@ class RemoteCheckinController extends Controller
             if (! $remoteLink->window()->isOpenAt($occurred->at)) {
                 return $this->rejected($request, $remoteLink, $student->id, 'closed', CheckinReply::of(CheckinResult::Closed, $this->closedMessage($remoteLink, $receivedAt)));
             }
-            if (! $this->lessonGate->hasLesson($subject, $date, $remoteLink->period)) {
+            if (! $this->lessonGate->hasRemoteLesson($subject, $date, $remoteLink->period)) {
                 return $this->rejected($request, $remoteLink, $student->id, 'no_lesson', $this->noLessonReply($remoteLink));
             }
-            if (! $this->lessonGate->takes($student, $subject, $date, $remoteLink->period)) {
+            if (! $this->lessonGate->takesRemoteLesson($student, $subject, $date, $remoteLink->period)) {
                 return $this->rejected($request, $remoteLink, $student->id, 'not_enrolled', LessonGate::notEnrolledReply());
             }
         }
@@ -220,12 +221,35 @@ class RemoteCheckinController extends Controller
             $match->log?->id,
         );
 
-        // 5. 同じ端末から、この出席URLでほかの生徒も記録していたら「要確認」を付ける（生徒への返事には出さない）
-        if ($outcome->recorded !== []) {
+        // 5. 受け付けている間に、先生がこの出席URLを別のコマに変えていたら、つながりを外す
+        // 6. 同じ端末から、この出席URLでほかの生徒も記録していたら「要確認」を付ける（生徒への返事には出さない）
+        if ($outcome->recorded !== [] && ! $this->detachIfMoved($remoteLink, $outcome)) {
             $this->flagSharedDevice($remoteLink, $client['device_hash']);
         }
 
         return CheckinResource::reply(CheckinResponse::from($outcome));
+    }
+
+    /**
+     * 受け付けている間に、先生がこの出席URLを別のコマ（授業・日付・時限）に変えていたら、いま作った記録から出席URLを外す。外したら true
+     *   記録そのものは、生徒が受け付けたコマの出席として正しいので残す。出席URLだけが、別のコマのものになっている
+     *   （外さないと、変えたあとのコマの出席URLの一覧に、別のコマの記録が出てしまう。どの出席URLで照合したかは、照合ログに残る）
+     *   記録を作ったあとで確かめる：記録があれば、先生はもうコマを変えられない（Teacher\RemoteLinkController::update()）ので、
+     *   ここで変わっていなければ、このあとで変わることもない
+     */
+    private function detachIfMoved(RemoteLink $link, CheckinOutcome $outcome): bool
+    {
+        $current = RemoteLink::query()->find($link->id);
+        if ($current === null || $current->isForLesson($link->subject_id, $link->date, $link->period)) {
+            return false; // 変わっていない（授業ごと消えたときは、外部キーが外している）
+        }
+
+        Attendance::query()
+            ->whereKey(array_map(static fn (array $row): int => $row['attendance']->id, $outcome->recorded))
+            ->where('remote_link_id', $link->id)
+            ->update(['remote_link_id' => null]);
+
+        return true;
     }
 
     /**

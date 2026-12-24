@@ -59,7 +59,7 @@ class TestAttendanceSeeder extends Seeder
     private const REJECTED = 3;          // 顔認証のうち、認められる前に「写りが悪くて類似度が低かった照合」が1回あった割合（%）
 
     // 出席記録の列（まとめて INSERT するので、全ての行を同じ列・同じ順にそろえる）
-    private const COLUMNS = ['student_id', 'subject_id', 'date', 'period', 'status', 'method', 'match_log_id', 'teacher_id', 'created_at', 'updated_at'];
+    private const COLUMNS = ['student_id', 'subject_id', 'date', 'period', 'status', 'method', 'match_log_id', 'teacher_id', 'checked_at', 'created_at', 'updated_at'];
 
     /** @var array<int, array{type: string, final: bool, class_id: int|null}> 生徒ID => 生徒のタイプなど */
     private array $profiles = [];
@@ -280,6 +280,9 @@ class TestAttendanceSeeder extends Seeder
         }
 
         $keys = ['student_id' => $studentId, 'subject_id' => $subjectId, 'date' => $date->toDateString(), 'period' => $period];
+        if ($byFace) {
+            $keys['checked_at'] = $time->format('Y-m-d H:i:s'); // 打刻の時刻（手動の記録には入らない）
+        }
         $factory = AttendanceFactory::new()->status($status)->at($time);
         $factory = $byFace ? $factory->byFace() : $factory->manual($teacherId);
 

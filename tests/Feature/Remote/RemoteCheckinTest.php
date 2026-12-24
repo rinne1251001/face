@@ -7,12 +7,15 @@ namespace Tests\Feature\Remote;
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
 use App\Models\Attendance;
+use App\Models\CalendarDay;
 use App\Models\CheckinChallenge;
 use App\Models\MatchLog;
 use App\Models\RemoteLink;
 use App\Models\Student;
+use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Services\AttendanceStats;
 use App\Services\Checkin\CheckinAudit;
 use Carbon\CarbonImmutable;
 use Database\Factories\TeacherFactory;
@@ -265,6 +268,38 @@ class RemoteCheckinTest extends TestCase
         $this->assertSame(AttendanceStatus::Present, Attendance::query()->sole()->status);
     }
 
+    // 授業の期間（前期など）が終わったあとの補講：曜日と時限が時間割どおりなら、生徒も出席を取れる。受講者でない生徒・休学中の生徒は取れない
+    public function test_lesson_outside_the_term_can_be_recorded(): void
+    {
+        $this->subject->update(['start_date' => '2026-04-01', 'end_date' => '2026-09-30']);
+        $outsider = $this->studentOf();
+        $away = $this->studentOf($this->subject);
+        $this->registerFace($away);
+        StudentLeave::query()->create(['student_id' => $away->id, 'type' => 'leave', 'start_date' => '2026-12-01', 'end_date' => null]);
+
+        $this->identify(['student_number' => $outsider->student_number])->assertOk()->assertJsonPath('result', 'invalid');
+        $this->identify(['student_number' => $away->student_number])->assertOk()->assertJsonPath('result', 'invalid');
+        $this->identify()->assertOk()->assertJsonPath('result', 'ready');
+        $this->checkin($this->payload($this->student))->assertOk()->assertJsonPath('result', 'recorded');
+
+        // 出席一覧に出て、受付が終わったら、記録がない受講生（$classmate）は欠席に数える
+        $this->travelTo(CarbonImmutable::parse(self::TODAY.' 12:00:00'));
+        $this->actingAsTeacher($this->teacher);
+        $this->get(route('teacher.subjects.attendance', [$this->subject, 'date' => self::TODAY]))->assertOk()->assertSeeText([$this->student->name, $this->classmate->name]);
+        $records = app(AttendanceStats::class)->forSubject($this->subject->refresh());
+        $this->assertSame([1, 1], [$records->where('student_id', $this->student->id)->sum('present'), $records->where('student_id', $this->classmate->id)->sum('absent')]);
+        $this->assertSame(2, $records->count());
+    }
+
+    // 授業の期間の外でも、休校の日は受け付けない（発行したあとで休校になった日も）
+    public function test_lesson_outside_the_term_is_closed_on_a_school_holiday(): void
+    {
+        $this->subject->update(['start_date' => '2026-04-01', 'end_date' => '2026-09-30']);
+        CalendarDay::query()->create(['date' => self::TODAY, 'timetable_date' => null]);
+
+        $this->identify()->assertOk()->assertJsonPath('result', 'closed');
+    }
+
     // 記録できたあとの送り直しが、受付時間を過ぎて届いても「記録しました」（最初の送信が届いた時刻で判定する）
     public function test_resend_after_the_window_closed_is_still_recorded(): void
     {
@@ -326,6 +361,26 @@ class RemoteCheckinTest extends TestCase
         // 先生の編集画面には、同じ端末の印が出る
         $this->actingAsTeacher($this->teacher);
         $this->get(route('teacher.remote-links.edit', $this->link))->assertOk()->assertSeeText('同じ端末 A');
+    }
+
+    // 受け付けている間に、先生が出席URLを別のコマに変えた：受け付けたコマの出席として残し、出席URLからは外す
+    public function test_record_is_detached_when_the_link_moved_to_another_lesson_meanwhile(): void
+    {
+        $moved = false;
+        Attendance::creating(function () use (&$moved): void {
+            if (! $moved) {
+                $moved = true;
+                RemoteLink::query()->whereKey($this->link->id)->update(['period' => 2]);
+            }
+        });
+
+        $this->identify()->assertOk();
+        $this->checkin($this->payload($this->student))->assertOk()->assertJsonPath('result', 'recorded');
+
+        $this->assertTrue($moved);
+        $attendance = $this->attendanceOf($this->student);
+        $this->assertSame([1, AttendanceMethod::Url, null], [$attendance->period, $attendance->method, $attendance->remote_link_id]);
+        $this->assertSame($this->link->id, MatchLog::query()->sole()->remote_link_id); // どの出席URLで照合したかは残る
     }
 
     // 学籍番号とキーワードを送らずに、顔認証だけを送っても記録しない

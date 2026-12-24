@@ -77,7 +77,8 @@
                 </div>
             @endif
 
-            {{-- 1コマ（授業・日付・時限）に1本。授業は、今年度に担当している授業（編集のときは、その出席URLの授業も）
+            {{-- 1コマ（授業・日付・時限）に1本。授業は、今年度の、自分が担当する曜日がある授業（編集のときは、その出席URLの授業も）
+                 授業名には、自分が担当する曜日と時限だけを添える（$dayLabels。RemoteLinkController::dayLabels()）
                  この出席URLで記録した出席があるときは、授業・日付・時限は変えられない（受付時間とキーワードは変えられる。RemoteLinkRequest） --}}
             <form class="form" method="POST" action="{{ $link->exists ? route('teacher.remote-links.update', $link) : route('teacher.remote-links.store') }}">
                 @csrf
@@ -89,10 +90,11 @@
                     <div>
                         <div class="input">
                             <label for="subject_id">授業</label>
+                            {{-- data-next … 授業を選んだときに、日付の欄に入れる日（発行のときだけ。下のスクリプト） --}}
                             <select class="selectbox" id="subject_id" name="subject_id" required>
                                 <option value="">選んでください</option>
                                 @foreach ($subjects as $subject)
-                                    <option value="{{ $subject->id }}" @selected((int) old('subject_id', $link->subject_id) === $subject->id)>{{ $subject->name }}（{{ $subject->schedule_label }}）</option>
+                                    <option value="{{ $subject->id }}" data-next="{{ $nextDates[$subject->id] ?? '' }}" @selected((int) old('subject_id', $link->subject_id) === $subject->id)>{{ $subject->name }}（{{ $dayLabels[$subject->id] }}）</option>
                                 @endforeach
                             </select>
                         </div>
@@ -144,9 +146,9 @@
                     <div class="input">
                         <label for="opens_at">出席確認時間</label>
                         <div class="input-data">
-                            <input type="time" id="opens_at" name="opens_at" value="{{ old('opens_at', $link->exists ? $link->opens_at : '') }}" aria-label="開始時間" required>
+                            <input type="time" id="opens_at" name="opens_at" value="{{ old('opens_at', $link->opens_at) }}" aria-label="開始時間" required>
                             <span>～</span>
-                            <input type="time" id="closes_at" name="closes_at" value="{{ old('closes_at', $link->exists ? $link->closes_at : '') }}" aria-label="終了時間" required>
+                            <input type="time" id="closes_at" name="closes_at" value="{{ old('closes_at', $link->closes_at) }}" aria-label="終了時間" required>
                         </div>
                     </div>
                     @error('opens_at')
@@ -205,6 +207,17 @@
 @push('scripts')
     @include('teacher.remote-links.partials.copy-script')
     <script nonce="{{ Vite::cspNonce() }}">
+        // 授業を選んだら、日付の欄に、その授業の次の日付を入れる（先生が日付を変えたあとは、そのままにする）
+        {
+            const date = document.getElementById('date');
+            let filled = @json(old('date') === null ? $link->date : null); // 画面が入れた日付（はじめは、開いたときの日付）
+            document.getElementById('subject_id').addEventListener('change', (event) => {
+                const next = event.target.selectedOptions[0]?.dataset.next;
+                if (!next || date.value !== filled) return;
+                date.value = filled = next;
+            });
+        }
+
         // 時限を選んだら、受付時間が空のときだけ、その時限の授業の時刻を入れる（入れたあとで自由に変えられる）
         document.getElementById('period').addEventListener('change', (event) => {
             const option = event.target.selectedOptions[0];

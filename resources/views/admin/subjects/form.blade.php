@@ -234,7 +234,7 @@
         .subject-search li.active {
             filter: brightness(0.9);
         }
-        /* 選んだ担当教師・クラス */
+        /* 選んだ担当教師・学科・クラス */
         .chip-list {
             display: flex;
             flex-wrap: wrap;
@@ -376,6 +376,31 @@
                         @endforeach
                     </div>
 
+                    {{-- 学科と学年の組（複数可・選ばなくてもよい）：担当教師と同じように、検索して選ぶと下の一覧に追加される
+                         選ぶと、その学科・学年の生徒が全員「生徒入力」の表に入る（admin.subjects.partials.student-picker）。授業に保存するのは、表の生徒だけ --}}
+                    <div>
+                        <div class="input">
+                            <label for="group-search">学科<span style="font-size: 0.9em;">（学科名・学年で検索して選ぶ。いくつでも追加できます。選ばなくても保存できます）</span></label>
+                            <div class="subject-search">
+                                {{-- name を付けないので、検索の文字そのものは送信されない --}}
+                                <input type="search" id="group-search" placeholder="学科名・学年で検索" autocomplete="off"
+                                    role="combobox" aria-controls="group-results" aria-expanded="false" aria-autocomplete="list">
+                                <ul id="group-results" role="listbox" aria-label="検索結果"></ul>
+                            </div>
+
+                            {{-- 選んだ学科・学年。中の hidden の department_groups[] は、入力エラーで戻ってきたときに、選んだものを出し直すためだけに送る --}}
+                            <div class="chip-list" id="group-chips">
+                                @foreach ($selectedGroups as $group)
+                                    <span class="chip" data-id="{{ $group['id'] }}">
+                                        <input type="hidden" name="department_groups[]" value="{{ $group['id'] }}">
+                                        {{ $group['name'] }}
+                                        <button type="button" class="chip-remove" aria-label="{{ $group['name'] }}を外す">×</button>
+                                    </span>
+                                @endforeach
+                            </div>
+                        </div>
+                    </div>
+
                     {{-- クラス（複数可・選ばなくてもよい）：担当教師と同じように、検索して選ぶと下の一覧に追加される --}}
                     <div>
                         <div class="input">
@@ -436,7 +461,7 @@
 
                             <div class="hint">
                                 <p>
-                                    教室と担当教師は、クラスを選んだときはクラスごとに、選ばないときは教室ごとに決めます（どちらも「未設定」のままで保存できます）。
+                                    教室と担当教師は、教室ごとに決めます。「クラスごとの時間割にする」にチェックすると、選んだクラスごとに決められます（どちらも「未設定」のままで保存できます）。
                                     「＋ 追加」を押すと、教室と担当教師の欄が増えます。担当教師は、上の「担当教師」で選んだ教師から選びます。
                                 </p>
                                 <div>
@@ -444,6 +469,14 @@
                                         <input type="checkbox" id="same-periods" name="same_periods" value="1" @checked(old('same_periods'))>
                                         <svg><use href="#check" /></svg>
                                         全ての曜日を同じ時限にする
+                                    </label>
+                                    {{-- チェックすると、下の欄に、選んだクラスの行が出る（下の JavaScript の syncClassRows()）
+                                         チェックしなければ、クラスを選んでいても、クラスを選ばないときと同じ（教室ごと。クラスが混ざった授業） --}}
+                                    <input type="hidden" name="rooms_by_class" value="0">
+                                    <label class="checkbox">
+                                        <input type="checkbox" id="rooms-by-class" name="rooms_by_class" value="1" @checked(old('rooms_by_class', $subject->rooms_by_class))>
+                                        <svg><use href="#check" /></svg>
+                                        クラスごとの時間割にする
                                     </label>
                                 </div>
                             </div>
@@ -579,17 +612,18 @@
             });
         });
 
-        // 担当教師・クラス（検索して選ぶ）と、教室・担当教師の欄
+        // 担当教師・学科・クラス（検索して選ぶ）と、教室・担当教師の欄
         document.addEventListener('DOMContentLoaded', () => {
             const teachers = @json($teacherOptions);  // [{ id, name, login_id }]
+            const groups = @json($groupOptions);      // [{ id, name, students }]（学科と学年の組。name は「情報処理科 1年」）
             const classes = @json($classOptions);     // [{ id, name, grade, classroom_id, students }]
             const savedRooms = @json($rooms);         // { 曜日: [{ school_class_id, classroom_id, teacher_id }, ...] }
 
             // 全角・半角、大文字・小文字、空白の違いを無視して比べるための変換
             const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 
-            // ---- 検索して選ぶ欄（担当教師とクラスで、同じ動きを使い回す） ----
-            //   key      … 'teacher' か 'class'（画面の id の先頭に使う：teacher-search・teacher-results・teacher-chips）
+            // ---- 検索して選ぶ欄（担当教師・学科・クラスで、同じ動きを使い回す） ----
+            //   key      … 'teacher'・'group'・'class' のどれか（画面の id の先頭に使う：teacher-search・teacher-results・teacher-chips）
             //   items    … 候補の一覧 [{ id, ... }]
             //   name     … 送信するときの名前（例：'teacher_ids[]'）
             //   text     … 表示する名前を返す関数、sub … 名前の横に小さく出す文字を返す関数
@@ -752,6 +786,18 @@
                 onChange: () => fillTeachers(),
             });
 
+            // 学科：選んだ学科・学年の生徒を「生徒入力」の表に入れるのは、表の部品（student-picker）が #group-chips を見て行う
+            setupPicker({
+                key: 'group',
+                items: groups,
+                name: 'department_groups[]',
+                text: (g) => g.name,
+                sub: (g) => `${g.students}人`,
+                words: (g) => [g.name],
+                noItems: 'この年度に在籍している生徒がいません',
+                onChange: () => {},
+            });
+
             // クラス：外したり追加したりしたら、下の欄の「クラスごとの行」をそろえ直す
             const classPicker = setupPicker({
                 key: 'class',
@@ -767,6 +813,9 @@
             // ---- 教室と担当教師の欄（曜日ごと。クラスごと・教室ごとに1行） ----
             const lists = [...document.querySelectorAll('.room-list')]; // 曜日ごとの入れ物
             const template = document.getElementById('room-row-template');
+            const byClass = document.getElementById('rooms-by-class'); // 「クラスごとの時間割にする」
+            // 「曜日-クラスID」 => { classroom_id, teacher_id }：チェックを外して消したクラスの行の値（付け直したら、元に戻す）
+            const putAside = new Map();
 
             // 1行作る（room … { school_class_id, classroom_id, teacher_id }。空の行なら {}）
             function createRow(list, room) {
@@ -821,8 +870,9 @@
             }
 
             // クラスごとの行をそろえる：選んだクラスごとに1行。外したクラスの行は消す
+            //   「クラスごとの時間割にする」にチェックしていなければ、クラスを1つも選んでいないときと同じ（教室だけの行）
             function syncClassRows() {
-                const chosen = classPicker.ids();
+                const chosen = byClass.checked ? classPicker.ids() : [];
 
                 lists.forEach((list) => {
                     const hadClassRows = list.querySelector('.room-row:not([data-class-id=""])') !== null;
@@ -836,17 +886,20 @@
                     chosen.forEach((id) => {
                         if (list.querySelector(`.room-row[data-class-id="${id}"]`)) return;
                         const cls = classes.find((c) => c.id === id);
-                        const row = createRow(list, { school_class_id: id, classroom_id: cls?.classroom_id ?? null });
+                        const row = createRow(list, {
+                            school_class_id: id,
+                            ...(putAside.get(`${list.dataset.day}-${id}`) ?? { classroom_id: cls?.classroom_id ?? null }),
+                        });
                         // クラスの行は、教室だけの行より上に並べる（教室だけの行がなければ、いちばん下）
                         list.insertBefore(row, list.querySelector('.room-row[data-class-id=""]'));
                     });
 
                     // 教室だけの行
                     if (chosen.length === 0) {
-                        // クラスを選んでいないとき：教室ごとに決めるので、1行もなければ空の行を出す
+                        // クラスごとに決めないとき：教室ごとに決めるので、1行もなければ空の行を出す
                         if (list.children.length === 0) list.append(createRow(list, {}));
                     } else if (!hadClassRows) {
-                        // 初めてクラスを選んだとき：何も選んでいない教室だけの行は、もういらないので消す
+                        // 初めてクラスの行が出たとき：何も選んでいない教室だけの行は、もういらないので消す
                         list.querySelectorAll('.room-row[data-class-id=""]').forEach((row) => {
                             const empty = [...row.querySelectorAll('select')].every((s) => (s.dataset.want || s.value) === '');
                             if (empty) row.remove();
@@ -857,6 +910,17 @@
                 fillTeachers();
                 renumber();
             }
+
+            // 「クラスごとの時間割にする」：クラスの行を出す・消す（消すときは、付け直したときのために、選んであった教室と担当教師を覚えておく）
+            byClass.addEventListener('change', () => {
+                if (!byClass.checked) {
+                    document.querySelectorAll('.room-row:not([data-class-id=""])').forEach((row) => {
+                        const value = (field) => Number(row.querySelector(`[data-field="${field}"]`).value) || null;
+                        putAside.set(`${row.closest('.room-list').dataset.day}-${row.dataset.classId}`, { classroom_id: value('classroom_id'), teacher_id: value('teacher_id') });
+                    });
+                }
+                syncClassRows();
+            });
 
             // 最初の表示：保存してある行（入力エラーで戻ってきたときは、さっきの入力）を並べる
             lists.forEach((list) => {

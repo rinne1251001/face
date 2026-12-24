@@ -86,7 +86,7 @@ final readonly class OpenedSubject
     /**
      * 送られてきた内容のうち、この画面で変えていない値を、いまの値（$current）にする
      *   クラス          … この画面で足した・外したクラスだけを変える
-     *   クラスの行      … 教室・担当教師を1つずつ比べる
+     *   クラスの行      … 教室・担当教師を1つずつ比べる（クラスごとに決めない授業 rooms_by_class = false なら、作らない）
      *   教室だけの行    … 1行ずつの対応がわからないので、曜日ごとにまとめて比べる
      *   受講生ごとの教室 … 受講生・曜日ごとに比べる
      *   曜日と時限は、この画面だけで変えるので、送られてきたとおりにする
@@ -104,7 +104,7 @@ final readonly class OpenedSubject
             [$sent, $before, $saved] = [$schedule['rooms'], $this->rooms[$day] ?? [], $current->rooms[$day] ?? []];
 
             $rows = [];
-            foreach ($classIds as $classId) {
+            foreach ($input->attributes['rooms_by_class'] ? $classIds : [] as $classId) {
                 $rows[] = self::mergeRow($classId, self::rowOf($sent, $classId), self::rowOf($before, $classId), self::rowOf($saved, $classId));
             }
             $sentRooms = self::roomOnly($sent);

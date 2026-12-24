@@ -15,9 +15,11 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Policies\StudentPolicy;
+use App\Services\ArrivalTimes;
 use App\Services\AttendanceRecord;
 use App\Services\AttendanceStats;
 use App\Services\LessonPlaces;
+use App\Services\SimilarLeavers;
 use App\Services\SubjectClassMap;
 use App\Services\TakingPeriod;
 use App\Services\WeekTimetable;
@@ -133,10 +135,10 @@ class AnalysisController extends Controller
         ]);
     }
 
-    // 生徒の詳細：全体の出席率、時限ごと・授業ごとの月別の出席率
+    // 生徒の詳細：全体の出席率、月別の出欠の内訳の推移（グラフ）と、推移が似ている卒業生・退学生、時限ごと・授業ごとの月別の出席率、毎日の登校時間
     //   担任（今年度、この生徒のクラスを受け持っている）なら、生徒が受けているすべての授業
     //   担当授業の受講生というだけなら、自分の担当授業の分だけ（ほかの先生の授業の出欠は出さない）
-    public function showStudent(DateQueryRequest $request, Student $student, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places): View
+    public function showStudent(DateQueryRequest $request, Student $student, AttendanceStats $stats, WeekTimetable $timetable, SubjectClassMap $classMap, LessonPlaces $places, SimilarLeavers $similar, ArrivalTimes $arrivals): View
     {
         // 今年度の受け持ちクラスの生徒か・担当授業の受講生かは、ルートの ->can('viewAnalysis', 'student')（StudentPolicy）で確かめ済み
         $teacher = $this->currentTeacher($request);
@@ -181,7 +183,17 @@ class AnalysisController extends Controller
             'endedOn' => $endedOn, // 途中で受講をやめた授業の、最後の日
             'months' => $months,
             'overall' => AttendanceStats::rate($records),
+            // 推移：月別の出席率・公欠率・遅刻率・欠席率の折れ線グラフ（年度の12か月。クラスの分析と同じく、記録がない月は点を打たない）
+            //   数えるのは、上の出席率と同じ授業（担任ならすべての授業、担任でなければ自分の担当授業だけ）
+            'trend' => AttendanceStats::monthlyTrend($records, AttendanceStats::yearMonths($year)),
+            // 現時点で推移が似ている卒業生・退学生（SimilarLeavers。名前などは入っていない）。担任でなければ null（出さない）
+            //   担当授業の分だけの推移と、過去の生徒のすべての授業の推移は、比べられないため
+            'similar' => $isHomeroom && $enrollment !== null ? $similar->find($student, $records, $year, $enrollment->grade) : null,
+            'nowLabel' => AttendanceStats::yearMonths($year)[$stats->now()->format('Y-m')] ?? null, // グラフに「現時点」の線を引く月（年度と年度のあいだの日なら引かない）
             'periodRows' => $this->periodRows($records, $months),
+            // 毎日の登校時間（その日の最初の打刻。ArrivalTimes）。月 => 日ごと。担任でなければ null（出さない）
+            //   担当授業の分だけでは、その日の最初の打刻がわからないため
+            'arrivals' => $isHomeroom ? $arrivals->forStudent($student, $subjects, $year, $enrollment?->school_class_id, $stats->now()) : null,
             // 授業ID => 表の1行分
             'subjectRows' => $subjects->mapWithKeys(fn (Subject $subject) => [
                 $subject->id => AttendanceStats::row($records->where('subject_id', $subject->id), $months),

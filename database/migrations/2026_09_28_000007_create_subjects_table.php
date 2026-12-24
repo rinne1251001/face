@@ -15,6 +15,9 @@ return new class extends Migration
             $table->foreignId('academic_year_id')->constrained()->restrictOnDelete();
             $table->string('name', 100);
             $table->unsignedTinyInteger('grade');   // 学年
+            // 「教室と担当教師」を、選んだクラスごとに決めるか（授業の画面の「クラスごとの時間割にする」）
+            //   false … クラスを選んでいても、クラスを分けずに、教室ごとに決める（クラスが混ざった授業）
+            $table->boolean('rooms_by_class')->default(true);
             $table->date('start_date')->nullable(); // 年度更新でコピーした直後は空。あとで登録する
             $table->date('end_date')->nullable();
             $table->timestamps();
@@ -34,8 +37,8 @@ return new class extends Migration
         });
 
         // その曜日の授業の「教室と担当教師」（1つの曜日に何行でも持てる）
-        //   クラスを選んだ授業 … クラスごとに1行（school_class_id あり）
-        //   クラスを選ばない授業・「＋追加」した欄 … 教室ごとに1行（school_class_id は空）
+        //   クラスを選んだ授業（rooms_by_class が true）… クラスごとに1行（school_class_id あり）
+        //   クラスを選ばない授業・クラスが混ざった授業・「＋追加」した欄 … 教室ごとに1行（school_class_id は空）
         Schema::create('subject_schedule_rooms', function (Blueprint $table) {
             $table->id();
             $table->foreignId('subject_schedule_id')->constrained()->cascadeOnDelete();

@@ -117,7 +117,7 @@ class SubjectController extends Controller
         $year = $this->yearOrFail($request);
         $this->ensureEditable($year);
 
-        return view('admin.subjects.form', $this->formData($year, new Subject(['grade' => 1])));
+        return view('admin.subjects.form', $this->formData($year, new Subject(['grade' => 1, 'rooms_by_class' => false])));
     }
 
     // 入力のチェックと年度（読み取り専用なら 403）は SubjectRequest。保存する値は toInput()（SubjectInput）
@@ -287,7 +287,7 @@ class SubjectController extends Controller
         };
     }
 
-    // フォーム画面に渡すデータ（授業と、教師・クラス・教室の選択肢）
+    // フォーム画面に渡すデータ（授業と、教師・学科・クラス・教室の選択肢）
     /** @return array<string, mixed> */
     private function formData(AcademicYear $year, Subject $subject): array
     {
@@ -306,6 +306,9 @@ class SubjectController extends Controller
         $classIds = array_map('intval', $hasOld
             ? (array) old('class_ids', [])
             : ($subject->exists ? $subject->schoolClasses->pluck('id')->all() : []));
+        // 学科と学年の組（生徒をまとめて表に入れるためだけに選ぶもので、授業には保存しない。入力エラーで戻ってきたときだけ、さっき選んでいたものを出す）
+        $groups = $this->groupOptions($year);
+        $groupIds = array_map('intval', array_filter(Arr::wrap(old('department_groups')), 'is_numeric'));
         // 受講生（「生徒入力」の表でチェックが付いている生徒）
         $studentIds = array_map('intval', $hasOld
             ? (array) old('student_ids', [])
@@ -318,8 +321,10 @@ class SubjectController extends Controller
             'classrooms' => Classroom::orderBy('floor')->orderBy('name')->get(), // 階 → 教室名の順
             'selectedTeachers' => $teachers->whereIn('id', $teacherIds)->values(),
             'selectedClasses' => $classes->whereIn('id', $classIds)->values(),
+            'selectedGroups' => array_values(array_filter($groups, static fn (array $group): bool => in_array($group['id'], $groupIds, true))),
             // ---- ここから下は JavaScript に渡す（@json） ----
             'teacherOptions' => $teachers->map->only(['id', 'name', 'login_id'])->values(),
+            'groupOptions' => $groups,
             'classOptions' => $classes->map(fn ($class) => [
                 'id' => $class->id,
                 'name' => $class->name,
@@ -345,11 +350,50 @@ class SubjectController extends Controller
         ];
     }
 
+    // 学科と学年の組の候補：その年度に在籍している生徒がいる組だけ（学科の登録順 → 学年の順）。選ぶと、その生徒を全員「生徒入力」の表に入れる
+    //   id … groupId()。生徒の候補（studentOptions()）の group と比べる ／ students … その年度に在籍している生徒の人数
+    /** @return list<array{id: int, name: string, students: int}> */
+    private function groupOptions(AcademicYear $year): array
+    {
+        $counts = Enrollment::query()
+            ->where('academic_year_id', $year->id)
+            ->groupBy('department_id', 'grade')
+            ->orderBy('department_id')
+            ->orderBy('grade')
+            ->toBase()
+            ->get(['department_id', 'grade', DB::raw('count(*) as students')]);
+        $names = [];
+        foreach (Department::query()->get(['id', 'name']) as $department) {
+            $names[$department->id] = $department->name;
+        }
+
+        $groups = [];
+        foreach ($counts as $row) {
+            if (! is_numeric($row->department_id) || ! is_numeric($row->grade) || ! is_numeric($row->students)) {
+                continue; // どれも空にならない列なので、ここには来ない
+            }
+            $groups[] = [
+                'id' => self::groupId((int) $row->department_id, (int) $row->grade),
+                'name' => ($names[(int) $row->department_id] ?? '').' '.(int) $row->grade.'年',
+                'students' => (int) $row->students,
+            ];
+        }
+
+        return $groups;
+    }
+
+    // 学科と学年の組を表す番号（画面の「検索して選ぶ欄」が、候補を1つの数字で見分けるため。学年は1桁なので、重ならない）
+    private static function groupId(int $departmentId, int $grade): int
+    {
+        return $departmentId * 100 + $grade;
+    }
+
     // 「生徒入力」の検索の候補：その年度に在籍している生徒と、いまの受講生（クラス名の順 → 学籍番号の順。クラス未定は最後）
+    //   group    … その年度の学科と学年の組（groupId()。在籍していなければ null）。学科を選んだときに、その生徒を表に入れるのに使う
     //   class_id … その年度のクラス（クラス未定なら null）。クラスを選んだときに、そのクラスの生徒を表に入れるのに使う
     //   class    … その年度のクラス名。その年度に在籍していない受講生（卒業生など）は「在籍なし」
     //              （保存すると入力のチェックで断られるので、表のどの生徒のチェックを外せばよいかがわかるように）
-    /** @return array<int, array{id: int, name: string, furigana: string, number: string, class_id: int|null, class: string}> */
+    /** @return array<int, array{id: int, name: string, furigana: string, number: string, group: int|null, class_id: int|null, class: string}> */
     private function studentOptions(AcademicYear $year, Subject $subject): array
     {
         $students = Student::query()
@@ -369,6 +413,7 @@ class SubjectController extends Controller
                     'name' => $student->name,
                     'furigana' => $student->furigana,
                     'number' => $student->student_number,
+                    'group' => $enrollment === null ? null : self::groupId($enrollment->department_id, $enrollment->grade),
                     'class_id' => $class?->id,
                     'class' => $class->name ?? ($enrollment === null ? '在籍なし' : ''),
                 ];

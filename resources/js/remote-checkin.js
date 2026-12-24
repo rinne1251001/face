@@ -74,6 +74,8 @@ let finished = false;  // 記録できた（これ以上は何もしない）
 
 // 送る。返事の JSON（result・message）を返す。HTTP のエラーは、画面に出せる文の Error にする
 //   422（入力のチェック）のときは、項目ごとの文を error.fields に入れる
+//   200 でも、中身を読めない・result がない（本文の途中で回線が切れた・フィルターやプロキシが返した画面 など）ときは、
+//   返事がなかったのと同じ通信エラーにする（顔認証は sendCheckin() が、同じ request_id で送り直す）
 async function post(url, body) {
     let res;
     try {
@@ -94,8 +96,13 @@ async function post(url, body) {
         error.network = true;
         throw error;
     }
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) return data;
+    const data = await res.json().catch(() => null) ?? {};
+    if (res.ok) {
+        if (typeof data.result === 'string') return data;
+        const error = new Error('サーバーの返事を読み取れませんでした。通信を確かめて、もう一度お願いします。');
+        error.network = true;
+        throw error;
+    }
 
     const messages = {
         419: '画面を開いてから時間がたちました。ページを再読み込みしてください。',

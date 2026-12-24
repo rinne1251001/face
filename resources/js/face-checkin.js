@@ -18,12 +18,17 @@
 //     かざしてから何分たまっていたかをサーバーが正しく数えられる（たまりすぎた受付は、いまの時限に記録されず expired が返る）
 //   ・返事がない・408・429・5xx は送り直す。それ以外の返事（入力の誤りなど）は送り直さない
 //     429・503 に Retry-After（何秒後に送ればよいか）が付いていれば、それより早くは送り直さない
+//     200 でも、中身を読めない返事（本文の途中で回線が切れた・フィルターやプロキシが返した画面）は、返事がないのと同じに扱う
+//   ・ためておいた受付のうち、1件だけがサーバーのエラー（500 など）になるときは、その件を後にまわして、ほかの受付を先に送る
+//     くり返しても送れなければ「記録されなかった受付」にする（flushOutbox()）
 //   ・サーバーは、かざした・写した時刻（captured_at）から届くまでの遅れで、ためておいた受付の送り直しかを見分け、
 //     受付の場の送信とは別に回数を数える（App\Services\Checkin\QueuedCheckin。端末からは何も付けない）
 //   ・入校証＋顔認証で、持ち主を調べる通信ができないときは、顔を撮って「入校証の IDm ＋ 特徴量」として保存し、あとで送る
 //   ・あとから送れた受付が、記録にならなかったとき（受付の方法が変わっていた・本人と確認できなかった など）や、
 //     送り直しても届かないエラーで断られたときは「記録されなかった受付 n 件」として残し、先生が一覧で確かめられるようにする
 //     （生徒には「端末に保存しました」と出ているので、黙って消すと、本人も先生も気づけない）
+//   ・送れるのは、この画面を開いている間だけ。先生の画面では、未送信が残ったまま離れようとしたら確かめる
+//     離れたあとは、先生のどの画面でも「未送信 n 件」と、この画面へのリンクを出す（app.js）
 //   ・保存は、だれの分か（data-owner）ごとに分け、その日のうちだけ残す（日付が変わったら、送れなかった分は「記録されなかった受付」にする）
 //   ・使い捨ての値は data-challenge-pool 個まで先にもらっておく（回線が切れても、1クラス分くらいは顔認証を続けられるように）
 //
@@ -82,6 +87,9 @@ const FLUSH_INTERVAL = 5000;    // 端末に保存した送信を、送れるか
 // 端末に保存した送信は、その日のうちだけ送る（サーバーも同じ日の分だけ受け付ける。日付が変わったら「記録されなかった受付」にする）
 const FAILED_KEEP = 3 * 24 * 3600 * 1000; // 「記録されなかった受付」を残しておく時間（ミリ秒。先生が一覧を消さなくても、これで消える）
 const RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 504]; // 返事があっても送り直す HTTP ステータス
+// 端末に保存した送信が、サーバーのエラー（500 など）になったとき（flushOutbox()）
+const SERVER_ERROR_LIMIT = 8;  // この回数エラーになっても、サーバーが動いているなら「記録されなかった受付」にする（間隔を延ばしながらなので、およそ5分）
+const SERVER_ERROR_STREAK = 3; // 続けて、この件数がエラーになったら、サーバー全体の問題とみなして、しばらく止める
 const DELIVERED = ['recorded', 'already']; // あとから送れた受付のうち、出席の記録になったもの（これ以外は「記録されなかった受付」に残す）
 
 // 使い捨ての値と動作の確認
@@ -366,8 +374,28 @@ async function captureFace(name) {
 // サーバーに送る（ログイン切れを見分けられるように、HTTPステータスもエラーに付ける）
 //   REQUEST_TIMEOUT を過ぎても返事がなければ打ち切る
 //   返事がなかった（通信が切れた・時間切れ）ときのエラーには status を付けない
+//   200 でも、中身を読めない（JSON でない・途中で切れた）ときは、返事がなかったのと同じエラーにする
+//     成功とみなすと、記録されたかわからないまま、端末に保存した受付を消してしまう
+//     サーバーが受け取っていても、同じ request_id で送り直すので、二重には記録されない
 //   エラーの返事に Retry-After があれば、エラーの retryAfterMs に入れる（送り直すまでの最短の時間）
-async function post(url, body) {
+//   needsResult … 受付の返事（result が必ず入る）か。入っていなければ、このアプリの返事ではない（プロキシの返した JSON など）
+async function post(url, body, { needsResult = false } = {}) {
+    const id = body.request_id ?? url; // どの送信か（noteReply()）
+    try {
+        const data = await request(url, body);
+        if (data === null || (needsResult && typeof data.result !== 'string')) {
+            throw new Error('サーバーの返事を読み取れませんでした。');
+        }
+        noteReply(id, true);
+        return data;
+    } catch (e) {
+        if (retriable(e) && e.status !== 429) noteReply(id, false); // 429 は、回数の制限（サーバーは動いている）
+        throw e;
+    }
+}
+
+// 送って、返事の JSON を返す（200 なのに読めなければ null）
+async function request(url, body) {
     let res;
     try {
         res = await fetch(url, {
@@ -392,14 +420,34 @@ async function post(url, body) {
         error.status = 401;
         throw error;
     }
-    const data = await res.json().catch(() => ({}));
+    const json = await res.json().catch(() => null);
+    const data = json !== null && typeof json === 'object' ? json : null;
     if (!res.ok) {
-        const error = new Error(data.message ?? `通信エラー（${res.status}）`);
+        const error = new Error(data?.message ?? `通信エラー（${res.status}）`);
         error.status = res.status;
         error.retryAfterMs = retryAfterMs(res);
         throw error;
     }
     return data;
+}
+
+// 最近の送信の結果（新しい順。送信ごとに1つ、2つまで）
+//   ある受付がエラーになったとき、サーバー全体の問題か、その受付だけの問題かを見分けるのに使う
+let lastReplies = [];
+function noteReply(id, ok) {
+    lastReplies = [{ id, ok }, ...lastReplies.filter((r) => r.id !== id)].slice(0, 2);
+}
+// この受付のほかの、いちばん新しい送信も失敗しているか（サーバー全体の問題かもしれない。ほかに何も送っていなければ false）
+const othersFail = (id) => lastReplies.find((r) => r.id !== id)?.ok === false;
+
+// サーバーが動いているか（この画面をもう一度開けるか。ログインの確認と画面の用意で、データベースも使う）
+async function serverIsUp() {
+    try {
+        const res = await fetch(location.href, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
+        return res.ok && !res.redirected;
+    } catch {
+        return false;
+    }
 }
 
 // 返事の Retry-After（秒数か日時）を、ミリ秒にする（なければ null）
@@ -444,13 +492,14 @@ async function postWithRetry(url, body, { queue = false } = {}) {
         day: dayOf(capturedMs(body)),
         attempts: 0,
         next_at: Date.now() + INLINE_WINDOW,
+        page: location.pathname + location.search, // この受付をした画面（ほかの画面に出す「未送信 n 件」のリンク。app.js）
     };
     if (queue) await saveItem(item);
 
     let lastError = null;
     for (let attempt = 0; attempt < INLINE_ATTEMPTS; attempt++) {
         try {
-            const r = await post(url, payloadOf(item));
+            const r = await post(url, payloadOf(item), { needsResult: true });
             if (queue) await removeItem(item.request_id);
             return r;
         } catch (e) {
@@ -515,11 +564,15 @@ async function removeItem(requestId) {
 }
 
 // 「未送信 n 件」「記録されなかった受付 n 件」を出す（0件なら隠す）
+let pendingCount = 0; // 未送信の件数（画面を離れるときに、すぐに調べられるように覚えておく）
+let loginExpired = false; // ログインが切れた（この画面を開いたままにしても、もう送れない）
 async function updatePending() {
+    pendingCount = await outbox.count().catch(() => 0);
     if (pendingStatusEl) {
-        const count = await outbox.count().catch(() => 0);
-        pendingStatusEl.hidden = count === 0;
-        pendingStatusEl.textContent = `未送信 ${count} 件（通信がつながったら自動で送ります）`;
+        pendingStatusEl.hidden = pendingCount === 0;
+        pendingStatusEl.textContent = kiosk
+            ? `未送信 ${pendingCount} 件（通信がつながったら自動で送ります）`
+            : `未送信 ${pendingCount} 件（通信がつながったら自動で送ります。この画面を開いたままにしてください）`;
     }
     if (failedStatusEl) {
         const count = await failed.count().catch(() => 0);
@@ -546,12 +599,20 @@ async function keepFailed(item, result, message) {
 }
 
 // 端末に保存した受付を、古い順に送る（送れたものから消す）
-//   まだつながらないときは、その1件の次の時刻を延ばして、ほかの分も次の機会にまわす（順番を守る）
+//   まだつながらない（返事がない・読めない）・混み合っている（429・503）ときは、全体を止めて、ほかの分も次の機会にまわす
+//   それ以外のサーバーのエラー（500 など）は、その受付だけの問題かもしれないので、後にまわして、次の1件へ進む
+//     1件が送れないだけで、後ろの受付が全部止まって、その日のうちに送れなくなるのを防ぐ
+//     先にかざした分があとから届いて、出席・遅刻が食い違うときは、サーバーが「要確認」を付ける（RecordAttendance）
+//     ・続けて SERVER_ERROR_STREAK 件がエラーになったら、サーバー全体の問題とみなして、全体を止める
+//     ・その受付だけが SERVER_ERROR_LIMIT 回エラーになったら「記録されなかった受付」にする
+//       データベースが止まっているときのように、ほかの送信もエラーになっている間は数えない。あきらめる前にも、サーバーが
+//       動いているか確かめる（serverIsUp()）。サーバーが直れば送れる受付を、あきらめてしまわないように
 //   ログインのやり直しが必要なときは、保存したままやめる（ページを読み込み直してから送る）
 //   出席の記録にならなかった返事（recorded・already 以外）と、送り直しても届かないエラーは「記録されなかった受付」に残す
 //   かざした・写した日のうちに送れなかった分も「記録されなかった受付」にする（サーバーは同じ日の分だけ受け付ける）
 let flushing = false;
 let flushTimer = null;
+let flushPausedUntil = 0; // 全体を止めている間（この時刻まで、端末に保存した受付を送らない）
 async function flushOutbox() {
     if (flushing) return;
     flushing = true;
@@ -559,30 +620,54 @@ async function flushOutbox() {
         const today = dayOf(serverNowMs());
         await failed.prune(Date.now(), FAILED_KEEP);
         const items = (await outbox.all()).sort((a, b) => a.created_at - b.created_at);
-        for (const item of items) {
-            if (item.day !== today) {
-                await keepFailed(item, 'expired', '');
-                await outbox.remove(item.request_id);
-                continue;
-            }
-            if (item.next_at > Date.now()) break;
+        for (const item of items.filter((i) => i.day !== today)) {
+            await keepFailed(item, 'expired', '');
+            await outbox.remove(item.request_id);
+        }
+        if (Date.now() < flushPausedUntil) return;
+
+        // いま送ってよいものだけ（後にまわした受付と、受付の場で送っている途中の受付は飛ばす）
+        const startedAt = Date.now();
+        let streak = 0; // 続けてサーバーのエラーになった件数
+        for (const item of items.filter((i) => i.day === today && i.next_at <= startedAt)) {
             try {
-                const r = await post(item.url, payloadOf(item));
+                const r = await post(item.url, payloadOf(item), { needsResult: true });
+                streak = 0;
                 if (!DELIVERED.includes(r.result)) await keepFailed(item, r.result, r.message);
                 await outbox.remove(item.request_id);
                 reportDelayed(r);
             } catch (e) {
-                if (needsLogin(e)) break;
+                if (needsLogin(e)) {
+                    loginExpired = true;
+                    break;
+                }
                 if (!retriable(e)) {
-                    await keepFailed(item, 'error', e.message);
-                    await outbox.remove(item.request_id);
-                    reportDelayed({ result: 'error', message: e.message });
+                    streak = 0;
+                    await giveUp(item, e.message);
                     continue;
                 }
                 item.attempts += 1;
                 item.next_at = Date.now() + retryDelay(item.attempts, e);
+                if (stopsAll(e)) {
+                    flushPausedUntil = item.next_at;
+                    await outbox.put(item);
+                    break;
+                }
+
+                // その受付だけのエラーかもしれない：後にまわして、次の1件へ進む
+                streak += 1;
+                if (!othersFail(item.request_id)) {
+                    item.server_errors = (item.server_errors ?? 0) + 1;
+                    if (item.server_errors >= SERVER_ERROR_LIMIT && await serverIsUp()) {
+                        await giveUp(item, `サーバーのエラーが続いたため、送れませんでした（${e.message}）。`);
+                        continue;
+                    }
+                }
                 await outbox.put(item);
-                break;
+                if (streak >= SERVER_ERROR_STREAK) {
+                    flushPausedUntil = item.next_at;
+                    break;
+                }
             }
         }
     } catch (e) {
@@ -592,6 +677,16 @@ async function flushOutbox() {
         updatePending();
         scheduleFlush();
     }
+}
+
+// 端末に保存した受付を、全部止めるエラーか（返事がない・読めない・混み合っている）。ほかのサーバーのエラーは、その受付だけを後にまわす
+const stopsAll = (e) => !e.status || e.status === 429 || e.status === 503;
+
+// 送るのをあきらめて「記録されなかった受付」に残す
+async function giveUp(item, message) {
+    await keepFailed(item, 'error', message);
+    await outbox.remove(item.request_id);
+    reportDelayed({ result: 'error', message });
 }
 
 // 記録されなかった受付の一覧（なぜ記録されなかったか）。カメラの画面は生徒も見るので、サーバーの文（名前が入ることがある）は出さない
@@ -935,6 +1030,7 @@ async function loop() {
             if (needsLogin(e)) {
                 // 401：ログインしていない／419：ページを開いてから時間がたちすぎた
                 // 端末に保存した受付は消さない（読み込み直して、ログインし直したあとで送る）
+                loginExpired = true;
                 setStatus('ログインの有効期限が切れました。ページを再読み込みして、もう一度ログインしてください。');
                 showNotice({ title: 'ページを再読み込みしてください', sub: 'ログインの有効期限が切れました', tone: 'ng' });
                 running = false;
@@ -1092,6 +1188,7 @@ async function refreshLessons() {
         }
         if (!res.ok) throw new Error(`通信エラー（${res.status}）`);
         const data = await res.json();
+        noteReply(root.dataset.lessonsUrl, true);
         // 画面のファイル（JS・CSS）が新しくなっていたら（デプロイしたあと）、読み込み直して新しい画面にする
         //   入校証を処理している途中は待つ（次の読み込みのときにもう一度調べる）。端末に保存した受付は、読み込み直しても残る
         if (data.asset_version && root.dataset.assetVersion && data.asset_version !== root.dataset.assetVersion && currentIdm === null && !unlockDialog.open) {
@@ -1109,6 +1206,7 @@ async function refreshLessons() {
         flushOutbox();     // つながっているので、保存した受付を送る
         refillChallenges(); // 使い捨ての値も足しておく
     } catch (e) {
+        noteReply(root.dataset.lessonsUrl, false);
         console.warn(e);
     }
     refreshTimer = setTimeout(refreshLessons, wait);
@@ -1132,6 +1230,16 @@ async function main() {
             await failed.clear().catch(() => { });
             failedDialog.close();
             updatePending();
+        });
+    }
+
+    // 先生の画面：未送信の受付が残ったまま離れようとしたら、ブラウザの確かめる画面を出す（送れるのは、この画面を開いている間だけ）
+    //   カメラの画面では出さない（そばに人がいないので、自動の読み込み直しが止まってしまう。読み込み直しても、同じ画面から続きを送る）
+    //   ログアウトのとき（app.js が、消してよいか確かめたあと）と、ログインが切れて読み込み直すときも出さない
+    if (!kiosk) {
+        window.addEventListener('beforeunload', (event) => {
+            const loggingOut = document.querySelector('form[data-checkin-owner][data-cleared="1"]') !== null;
+            if (pendingCount > 0 && !loggingOut && !loginExpired) event.preventDefault();
         });
     }
 

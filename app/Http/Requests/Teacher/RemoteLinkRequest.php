@@ -7,7 +7,7 @@ namespace App\Http\Requests\Teacher;
 use App\Models\RemoteLink;
 use App\Models\Subject;
 use App\Models\Teacher;
-use App\Services\Checkin\SubjectLessonCache;
+use App\Services\Checkin\LessonGate;
 use App\Services\SchoolPeriods;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
@@ -16,11 +16,14 @@ use Illuminate\Validation\Validator;
 
 // 出席URLの発行・編集（Teacher\RemoteLinkController の store・update）に送られてくる値のチェック
 //   ・授業は、自分が担当している授業だけ
-//   ・その日のその時限に、この授業があること（曜日・祝日・休校・授業の期間・クラスの授業変更。出席受付と同じ SubjectLessonCache）
+//   ・その日のその時限に、この授業があること（曜日・祝日・休校・クラスの授業変更。生徒の受付と同じ LessonGate::hasRemoteLesson()）
+//     授業の期間（前期など）の外でも、曜日と時限が時間割どおりなら発行できる（補講など）
 //   ・1コマ（授業・日付・時限）に1本
 //   ・受付時間（opens_at 〜 closes_at）は先生が自由に決める（教室のカメラの受付時間とは別）。終わりは始まりより後
 //   ・この出席URLで記録した出席があるときは、授業・日付・時限を変えられない（記録が別のコマの出席URLにつながってしまうため）
 //     受付時間とキーワードは変えられる
+//     これだけは、ここでは確かめない。確かめてから保存するまでの間に記録が入ることがあるので、
+//     出席URLの行をロックしてから、コントローラーで確かめる（RemoteLinkController::update()）
 //   編集のときに、ほかの先生の授業の出席URLでないかは、ルートの ->can('update', 'remoteLink')（RemoteLinkPolicy）で確かめ済み
 class RemoteLinkRequest extends FormRequest
 {
@@ -65,14 +68,14 @@ class RemoteLinkRequest extends FormRequest
     }
 
     /**
-     * ほかのルールを通ったあとで、担当の授業か・授業があるコマか・1コマに1本か・記録があるのにコマを変えていないかを確かめる
+     * ほかのルールを通ったあとで、担当の授業か・授業があるコマか・1コマに1本かを確かめる
      *
      * @return list<callable(Validator): void>
      */
-    public function after(SubjectLessonCache $lessons): array
+    public function after(LessonGate $lessonGate): array
     {
         return [
-            function (Validator $validator) use ($lessons): void {
+            function (Validator $validator) use ($lessonGate): void {
                 if ($validator->errors()->isNotEmpty()) {
                     return;
                 }
@@ -87,8 +90,15 @@ class RemoteLinkRequest extends FormRequest
 
                 $date = $this->string('date')->toString();
                 $period = $this->integer('period');
-                if (! in_array($period, $lessons->periodsOn($subject, CarbonImmutable::parse($date)), true)) {
-                    $validator->errors()->add('period', 'この日のこの時限に、この授業はありません（曜日・祝日・休校・授業の期間・授業変更を確かめてください）。');
+                $day = CarbonImmutable::parse($date);
+                if (! $lessonGate->hasRemoteLesson($subject, $day, $period)) {
+                    $validator->errors()->add('period', sprintf(
+                        '%s（%s）の%d限に、この授業はありません。この授業の時間割は「%s」です（祝日・休校・授業変更でなくなった日は発行できません）。',
+                        $day->format('n/j'),
+                        Subject::DAYS[$day->dayOfWeekIso],
+                        $period,
+                        $subject->schedule_label,
+                    ));
 
                     return;
                 }
@@ -102,14 +112,6 @@ class RemoteLinkRequest extends FormRequest
                     ->exists();
                 if ($taken) {
                     $validator->errors()->add('period', 'このコマの出席URLは、もう発行されています。一覧から編集してください。');
-
-                    return;
-                }
-
-                $moved = $current !== null
-                    && ($current->subject_id !== $subject->id || $current->date !== $date || $current->period !== $period);
-                if ($moved && $current->attendances()->exists()) {
-                    $validator->errors()->add('period', 'この出席URLで記録した出席があるため、授業・日付・時限は変えられません（受付時間とキーワードは変えられます）。');
                 }
             },
         ];

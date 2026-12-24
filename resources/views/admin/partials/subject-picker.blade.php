@@ -13,6 +13,8 @@
                            選べるのは、その授業の時間割入力の「教室と担当教師」の行の教室。subject_rooms[授業ID][曜日] で送信する
                            最初に入る教室（自動）：生徒のクラスの行の教室 → なければ、その曜日の教室が1つだけならその教室 → それもなければ「指定なし」
                            自動で入った教室は、クラスを選び直すと一緒に変わる。手で選んだ教室（「指定なし」も）は、そのまま
+     $roomsOfClass       … true なら、選ぶのは生徒の教室ではなく、クラスの教室（クラスの追加・編集の画面）
+                           クラスごとに決めない授業（rooms_by_class が false。クラスが混ざった授業）は、教室を選べないので、授業の教室の名前だけを出す
      $subjectRooms       … 保存してある教室（授業ID => 曜日 => 教室ID。$withRooms のときだけ使う）
                            教室ID の代わりに '' なら、手で「指定なし」にしたのと同じ（自動の教室を入れない。クラスの画面で、教室のない行に使う）
      $subjectsBefore     … 画面を開いたときの、授業と教室（JSON。OpenedSubjects::toJson()。生徒・クラスの編集の画面だけ）
@@ -27,6 +29,7 @@
     $pickerRooms = $pickerWithRooms
         ? $subjects->mapWithKeys(fn ($subject) => [$subject->id => $subject->schedules->sortBy('day_of_week')->map(fn ($schedule) => [
             'day' => $schedule->day_of_week,
+            'fixed' => ($roomsOfClass ?? false) && ! $subject->rooms_by_class, // クラスの画面で、クラスごとに教室を決めない授業
             'label' => \App\Models\Subject::DAYS[$schedule->day_of_week] ?? '',
             'rooms' => $schedule->rooms->whereNotNull('classroom_id')->unique('classroom_id')
                 ->map(fn ($room) => ['id' => $room->classroom_id, 'name' => $room->classroom->name ?? ''])->values(),
@@ -143,7 +146,7 @@
 
             // ---- 教室の列 ----
             const withRooms = rows.dataset.rooms === '1';
-            const subjectRooms = @json($pickerRooms); // { 授業ID: [{ day, label, rooms: [{ id, name }], classRooms: { クラスID: 教室ID } }] }
+            const subjectRooms = @json($pickerRooms); // { 授業ID: [{ day, fixed, label, rooms: [{ id, name }], classRooms: { クラスID: 教室ID } }] }
             // 授業ID => { 曜日: 教室ID }（手で選んだ教室と、保存してあった教室。'' は手で「指定なし」を選んだ印）
             //   ここにない授業・曜日は「自動」（autoRoom()。クラスを選び直すと、一緒に変わる）
             const chosenRooms = new Map(Object.entries(@json($pickerSaved)).map(([id, days]) => [Number(id), { ...days }]));
@@ -181,6 +184,14 @@
                         none.textContent = '－';
                         none.title = '授業の画面の時間割入力で、この曜日の教室を選ぶと選べます';
                         cell.append(label, none);
+                        return;
+                    }
+                    if (info.fixed) {
+                        // クラスごとに教室を決めない授業（クラスの画面だけ）：授業の教室の名前だけを出す（送らない）
+                        const names = document.createElement('span');
+                        names.textContent = info.rooms.map((room) => room.name).join('・');
+                        names.title = 'クラスごとに教室を決めない授業です（授業の画面で変えられます）';
+                        cell.append(label, names);
                         return;
                     }
                     const select = document.createElement('select');

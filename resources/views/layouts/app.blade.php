@@ -183,6 +183,15 @@
         </nav>
     </div> 
 
+    {{-- 回線が切れていて、端末にたまったままの受付（app.js が数えて出す。0件なら隠す）。受付の画面には出さない（その画面が送るため） --}}
+    {{--   リンクは、最後に受付をした画面（わからなければ、今日の授業が並ぶホーム） --}}
+    @if (request()->routeIs('teacher.*') && ! request()->routeIs('teacher.checkin.show') && auth('teacher')->check())
+        <div id="checkin-pending" class="checkin-pending" role="status" data-owner="teacher:{{ auth('teacher')->id() }}" hidden>
+            <p><strong></strong>受付の画面を開いている間だけ送れます。時間がたつと記録できなくなるので、早めに開いてください。</p>
+            <a class="btn" href="{{ route('teacher.dashboard') }}">受付の画面を開く</a>
+        </div>
+    @endif
+
     @yield('content')
 
     <svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="display: none;">

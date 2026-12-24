@@ -41,6 +41,29 @@ PHP は、1回の送信で `max_input_vars` 個（既定 1000）までしか項�
 
 確かめ方：`php-fpm -i | grep max_input_vars` の値が `5000` であること（変えたら PHP-FPM を再起動する）。
 
+### サーバーの時刻合わせ（NTP）
+
+出席・遅刻は、**サーバーの時計**で決まる。端末の時計は、サーバーの時計に合わせてから使う。サーバーの時計が1分遅れていると、9:01 に来た生徒が「出席」になり、1分進んでいると、9:00 に来た生徒が「遅刻」になる。受付の始まり・終わりも、その分ずれる。必ず自動で合わせる。
+
+```bash
+# Linux（systemd）。chrony を入れてあれば chrony が、なければ systemd-timesyncd が動く
+sudo timedatectl set-ntp true
+```
+
+- 学校のネットワークの外の NTP（UDP 123番）につながらないときは、学校の中の NTP サーバーを指定する。chrony なら `/etc/chrony/chrony.conf`（または `/etc/chrony.conf`）、systemd-timesyncd なら `/etc/systemd/timesyncd.conf` に書く。
+- データベースや Web サーバーが別のサーバーなら、すべて合わせる。Docker などのコンテナは、動かしているサーバーの時計を使うので、そちらを合わせる。
+- 時計を手で大きく戻さない（合わせるなら、授業のない時間にする）。打刻の順番や、使い捨ての値の期限が合わなくなる。
+
+確かめ方（ずれは1秒以内にする。設定したときと、サーバーを再起動したときに見る）：
+
+| 見るもの | コマンド | よい状態 |
+| --- | --- | --- |
+| 自動で合わせているか | `timedatectl` | `System clock synchronized: yes` と `NTP service: active` |
+| どれだけずれているか（chrony） | `chronyc tracking` | `System time` が 1 秒未満 |
+| どれだけずれているか（systemd-timesyncd） | `timedatectl timesync-status` | `Offset` が 1 秒未満（`ms`・`us`） |
+| Windows（開発の環境） | `w32tm /query /status` | `Last Successful Sync Time`（最終正常同期時刻）が新しい |
+| アプリの時刻 | `php artisan tinker --execute="echo now();"` | いまの日本時間と同じ（`APP_TIMEZONE=Asia/Tokyo`） |
+
 ### キュー（`queue:work` を動かすとき）
 
 - `RebuildFaceIndex` の時間の上限は 80 秒。`config/queue.php` の `retry_after`（既定 90 秒。`DB_QUEUE_RETRY_AFTER`・`REDIS_QUEUE_RETRY_AFTER`）を、これより短くしない。短いと、同じジョブが2つ同時に動く。

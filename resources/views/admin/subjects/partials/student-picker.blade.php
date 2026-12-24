@@ -1,6 +1,7 @@
 {{-- 授業の画面の「生徒入力」：受講生の表
-     ・基本入力の「クラス」でクラスを選ぶと、そのクラスの生徒が全員、チェックを付けて表に入る（クラスを外すと、そのクラスで入った生徒も表から外れる）
-     ・名前・フリガナ・学籍番号・クラス名で検索して、1人ずつ足すこともできる（検索して足した生徒は、クラスを外しても残る）
+     ・基本入力の「学科」（学科と学年の組）・「クラス」を選ぶと、その生徒が全員、チェックを付けて表に入る（外すと、それで入った生徒も表から外れる）
+       学科とクラスの両方で入る生徒は、片方を外しても、もう片方が選んであれば残る
+     ・名前・フリガナ・学籍番号・クラス名で検索して、1人ずつ足すこともできる（検索して足した生徒は、学科・クラスを外しても残る）
      ・チェックを外した生徒は受講生にしない（行は薄くして残し、チェックを付け直せば元に戻る）
      ・授業がある曜日ごとに、時間割入力の「教室と担当教師」の行で選んだ教室から、その生徒の教室を選べる
        最初に入る教室（自動）：そのクラスの行の教室 → なければ、その曜日の教室が1つだけならその教室 → それもなければ「指定なし」
@@ -11,7 +12,7 @@
      送信するもの：students_listed（この表がある印）、student_ids[]（チェックした生徒）、student_starts[生徒ID]（受講の開始日）、
                    student_rooms[生徒ID][曜日]（選んだ教室）、students_before（画面を開いたときの受講生）、students_never（登録の間違い）
      使う変数（SubjectController::formData()）
-       $studentOptions     … 検索の候補 [{ id, name, furigana, number, class_id, class }]（クラスの順 → 学籍番号の順）
+       $studentOptions     … 検索の候補 [{ id, name, furigana, number, group, class_id, class }]（クラスの順 → 学籍番号の順。group は学科と学年の組の番号）
        $selectedStudentIds … 最初からチェックを付けて出す生徒（いまの受講生。入力エラーで戻ってきたときは、さっきの入力）
        $studentRooms       … 受講生ごとの教室（生徒ID => 曜日 => 教室ID）
        $studentStarts      … 受講を始めた日（生徒ID => 日付。年度の最初からなら ''）
@@ -19,14 +20,14 @@
        $studentsBefore     … 画面を開いたときの受講生（JSON）。保存するときに、いまの受講生と違えば断る（SyncSubjectStudents）
        $schedulesBefore    … 画面を開いたときの、クラスと、教室と担当教師の行・受講生ごとの教室（JSON）
                              保存するときに、この画面で変えていない値は、いま保存してある値のままにする（OpenedSubject::merge()）
-     この画面の #class-chips（クラス）と #schedule-list（曜日と教室）を読むので、授業の画面でだけ使う --}}
+     この画面の #group-chips（学科）・#class-chips（クラス）と #schedule-list（曜日と教室）を読むので、授業の画面でだけ使う --}}
 <div class="input student-picker">
     {{-- この表から送ったことの印（これがない保存では、受講生はいままでどおりクラスで決める） --}}
     <input type="hidden" name="students_listed" value="1">
     <input type="hidden" name="students_before" autocomplete="off" value="{{ $studentsBefore }}">
     <input type="hidden" name="schedules_before" id="schedules-before" autocomplete="off" value="{{ $schedulesBefore }}">
 
-    <label for="student-search">受講生 <span class="optional-note">クラスを選ぶと、そのクラスの生徒が全員入ります。チェックを外した生徒は受講生になりません</span></label>
+    <label for="student-search">受講生 <span class="optional-note">学科・クラスを選ぶと、その生徒が全員入ります。チェックを外した生徒は受講生になりません</span></label>
     <div class="input-search">
         {{-- name を付けないので、検索の文字そのものは送信されない --}}
         <input type="search" id="student-search" placeholder="名前・フリガナ・学籍番号・クラスで検索して追加" autocomplete="off"
@@ -53,7 +54,7 @@
             {{-- 行は下の JS が作る（クラスの生徒を入れたり外したりするのと、曜日の列を合わせるため） --}}
             <tbody id="student-rows">
                 {{-- 行が1つもないときだけ出る（CSS の tbody:has(tr[data-id])） --}}
-                <tr class="empty-row"><td colspan="5">まだ受講生がいません。上の「クラス」を選ぶか、検索して追加してください</td></tr>
+                <tr class="empty-row"><td colspan="5">まだ受講生がいません。基本入力の「学科」「クラス」を選ぶか、検索して追加してください</td></tr>
             </tbody>
         </table>
     </div>
@@ -102,11 +103,12 @@
 
             const head = rows.closest('table').querySelector('thead tr');
             const countEl = document.getElementById('student-count');
+            const groupChips = document.getElementById('group-chips');     // 基本入力の「学科」で選んだ、学科と学年の組
             const classChips = document.getElementById('class-chips');     // 基本入力の「クラス」で選んだクラス
             const scheduleList = document.getElementById('schedule-list'); // 時間割入力の曜日と「教室と担当教師」の行
             const emptyRow = rows.querySelector('.empty-row');
 
-            const students = @json($studentOptions); // [{ id, name, furigana, number, class_id, class }]（クラスの順 → 学籍番号の順）
+            const students = @json($studentOptions); // [{ id, name, furigana, number, group, class_id, class }]（クラスの順 → 学籍番号の順）
             const byId = new Map(students.map((s) => [s.id, s]));
             const order = new Map(students.map((s, i) => [s.id, i])); // 行を、この順に並べるための番号
             const dayNames = @json(\App\Models\Subject::DAYS); // { 1: '月', 2: '火', … }
@@ -129,7 +131,10 @@
                 .replace(/\s+/g, '')
                 .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 
-            const classIds = () => classChips ? [...classChips.querySelectorAll('.chip')].map((chip) => Number(chip.dataset.id)) : [];
+            // 基本入力で選んである学科・クラス（番号の集まり）と、その生徒が、そのどれかに入っているか
+            const chipIds = (chips) => new Set(chips ? [...chips.querySelectorAll('.chip')].map((chip) => Number(chip.dataset.id)) : []);
+            const picked = () => ({ groups: chipIds(groupChips), classes: chipIds(classChips) });
+            const isIn = (student, { groups, classes }) => groups.has(student.group) || classes.has(student.class_id);
             const days = () => scheduleList
                 ? [...scheduleList.querySelectorAll('input[name="days[]"]:checked')].map((box) => Number(box.value)).sort((a, b) => a - b)
                 : [];
@@ -163,7 +168,7 @@
             }
 
             // ---- 表の行 ----
-            // source … class（クラスを選んで入った生徒。クラスを外すと一緒に外れる）／ manual（検索して足した生徒）
+            // source … picked（学科・クラスを選んで入った生徒。選んだものを外すと一緒に外れる）／ manual（検索して足した生徒）
             function createRow(student, source, checked) {
                 const tr = document.createElement('tr');
                 tr.dataset.id = student.id;
@@ -274,32 +279,38 @@
                 if (countEl) countEl.textContent = checkedIds().length;
             }
 
-            // ---- クラス：基本入力でクラスを足したら、そのクラスの生徒を全員入れる。外したら、そのクラスで入った生徒を外す ----
-            let knownClasses = new Set(classIds());
-            function syncClasses() {
-                const now = new Set(classIds());
-                const added = [...now].filter((id) => !knownClasses.has(id));
-                const removed = [...knownClasses].filter((id) => !now.has(id));
-                knownClasses = now;
-                if (added.length === 0 && removed.length === 0) return;
+            // ---- 学科・クラス：基本入力で足したら、その生徒を全員入れる。外したら、それで入った生徒を外す ----
+            let known = picked();
+            const minus = (a, b) => new Set([...a].filter((id) => !b.has(id)));
+            const difference = (a, b) => ({ groups: minus(a.groups, b.groups), classes: minus(a.classes, b.classes) });
+            const isEmpty = ({ groups, classes }) => groups.size === 0 && classes.size === 0;
+            function syncPicked() {
+                const now = picked();
+                const added = difference(now, known);
+                const removed = difference(known, now);
+                known = now;
+                if (isEmpty(added) && isEmpty(removed)) return;
 
-                // 外したクラスの生徒（クラスで入った行だけ。検索して足した生徒は残す）
-                rows.querySelectorAll('tr[data-source="class"]').forEach((tr) => {
-                    if (removed.includes(Number(tr.dataset.classId))) tr.remove();
+                // 外した学科・クラスの生徒（それで入った行だけ。検索して足した生徒と、まだ選んである学科・クラスの生徒は残す）
+                rows.querySelectorAll('tr[data-source="picked"]').forEach((tr) => {
+                    const student = byId.get(Number(tr.dataset.id));
+                    if (isIn(student, removed) && !isIn(student, now)) tr.remove();
                 });
-                // 足したクラスの生徒を、全員チェックを付けて入れる（すでに表にいれば、チェックを付け直す）
-                students.filter((s) => added.includes(s.class_id)).forEach((s) => {
+                // 足した学科・クラスの生徒を、全員チェックを付けて入れる（すでに表にいれば、チェックを付け直す）
+                students.filter((s) => isIn(s, added)).forEach((s) => {
                     const tr = rowOf(s.id);
                     if (tr) {
                         boxOf(tr).checked = true;
                     } else {
-                        insertRow(createRow(s, 'class', true));
+                        insertRow(createRow(s, 'picked', true));
                     }
                 });
                 renderColumns();
             }
-            // クラスの一覧（チップ）が増えたり減ったりしたら（授業の画面の JS が、チップを足したり消したりする）
-            if (classChips) new MutationObserver(syncClasses).observe(classChips, { childList: true });
+            // 選んだものの一覧（チップ）が増えたり減ったりしたら（授業の画面の JS が、チップを足したり消したりする）
+            [groupChips, classChips].forEach((chips) => {
+                if (chips) new MutationObserver(syncPicked).observe(chips, { childList: true });
+            });
 
             // 時間割入力で、曜日のチェック・教室を変えたり、「教室と担当教師」の行を足したり消したりしたら、列を作り直す
             // （同じタイミングでいくつも変わることがあるので、まとめて1回だけ作り直す）
@@ -443,15 +454,14 @@
 
             // ---- 最初の表示 ----
             //   いまの受講生（入力エラーで戻ってきたときは、さっきチェックしていた生徒）にチェックを付けて並べる
-            //   選んであるクラスの生徒で受講生でない生徒は、チェックを外した行で並べる（クラスの一部だけが受ける授業）
-            const initialClasses = classIds();
+            //   選んである学科・クラスの生徒で受講生でない生徒は、チェックを外した行で並べる（クラスの一部だけが受ける授業）
             const selected = new Set(@json($selectedStudentIds));
             students.forEach((s) => {
-                const inClass = s.class_id !== null && initialClasses.includes(s.class_id);
+                const inPicked = isIn(s, known);
                 if (selected.has(s.id)) {
-                    insertRow(createRow(s, inClass ? 'class' : 'manual', true));
-                } else if (inClass) {
-                    insertRow(createRow(s, 'class', false));
+                    insertRow(createRow(s, inPicked ? 'picked' : 'manual', true));
+                } else if (inPicked) {
+                    insertRow(createRow(s, 'picked', false));
                 }
             });
             renderColumns();

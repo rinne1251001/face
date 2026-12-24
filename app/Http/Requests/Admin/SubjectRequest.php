@@ -52,6 +52,8 @@ class SubjectRequest extends FormRequest
         $rules = [
             'name' => ['required', 'string', 'max:100'],
             'grade' => ['required', 'integer', "between:1,{$maxGrade}"],
+            // 「教室と担当教師」を、選んだクラスごとに決めるか（「クラスごとの時間割にする」。チェックしなければ 0 が送られてくる）
+            'rooms_by_class' => ['nullable', 'boolean'],
             // チェックした曜日（1つ以上）
             'days' => ['sometimes', 'array'],
             'days.*' => ['integer', 'distinct', Rule::in(array_keys(Subject::DAYS))],
@@ -122,6 +124,7 @@ class SubjectRequest extends FormRequest
         $attributes = [
             'name' => '授業名',
             'grade' => '学年',
+            'rooms_by_class' => 'クラスごとの時間割',
             'days' => '曜日',
             'start_date' => '開始日',
             'end_date' => '終了日',
@@ -171,6 +174,12 @@ class SubjectRequest extends FormRequest
         $teacherIds = self::numericIds($data->input('teacher_ids', []));
         $classIds = self::numericIds($data->input('class_ids', []));
 
+        // クラスごとに決めるか。送ってこない画面（この項目がないころに開いた画面）なら、いまの設定のまま
+        $subject = $this->route('subject');
+        $roomsByClass = $this->has('rooms_by_class')
+            ? $this->boolean('rooms_by_class')
+            : (! $subject instanceof Subject || $subject->rooms_by_class);
+
         // 曜日・時限（チェックした曜日だけ。入力のチェックを通った値を、型の決まった取り出し方で読む）
         $schedules = [];
         foreach (self::numericIds($data->input('days', [])) as $day) {
@@ -178,7 +187,7 @@ class SubjectRequest extends FormRequest
                 'day_of_week' => $day,
                 'period_start' => $this->integer("schedules.{$day}.period_start"),
                 'period_end' => $this->integer("schedules.{$day}.period_end"),
-                'rooms' => self::roomRows(Arr::wrap($this->input("schedules.{$day}.rooms")), $classIds),
+                'rooms' => self::roomRows(Arr::wrap($this->input("schedules.{$day}.rooms")), $roomsByClass ? $classIds : []),
             ];
         }
         usort($schedules, static fn (array $a, array $b): int => $a['day_of_week'] <=> $b['day_of_week']);
@@ -200,6 +209,7 @@ class SubjectRequest extends FormRequest
             attributes: [
                 'name' => $this->string('name')->toString(),
                 'grade' => $this->integer('grade'),
+                'rooms_by_class' => $roomsByClass,
                 'start_date' => $this->filled('start_date') ? $this->string('start_date')->toString() : null,
                 'end_date' => $this->filled('end_date') ? $this->string('end_date')->toString() : null,
             ],
@@ -279,7 +289,7 @@ class SubjectRequest extends FormRequest
     }
 
     // 1つの曜日の「教室と担当教師」の行を、保存する形にそろえる
-    //   ・クラスの行 … 選んだクラスごとに必ず1行（教室・教師が未設定でも保存する。「未設定にした」ことを覚えておくため）
+    //   ・クラスの行 … 選んだクラスごとに必ず1行（クラスごとに決めない授業なら $classIds が空なので、作らない。教室・教師が未設定でも保存する。「未設定にした」ことを覚えておくため）
     //   ・教室だけの行 … 教室か教師のどちらかを選んである行だけ（何も選んでいない行は保存しない）
     /**
      * @param  array<mixed>  $rows

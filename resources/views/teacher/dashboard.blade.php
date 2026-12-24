@@ -110,6 +110,7 @@
                                         <div class="button-group">
                                             <a class="edit-button" href="{{ route('teacher.checkin.show', [$subject, 'period' => $period]) }}">顔認証で出席を取る</a>
                                             <a class="edit-button" href="{{ route('teacher.subjects.show', [$subject, 'period' => $period]) }}">出席一覧・手動登録</a>
+                                            <a class="edit-button" href="{{ route('teacher.remote-links.create', ['subject' => $subject->id, 'date' => $today->toDateString(), 'period' => $period]) }}">出席URL発行</a>
                                         </div>
                                     </td>
                                 </tr>

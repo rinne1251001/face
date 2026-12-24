@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 //   「受ける授業にした」「受けなくした」は、画面を開いたとき（OpenedSubjects）と比べて決める
 //     画面を開いている間に、ほかの画面で足した・外した授業は、そのままにして、保存のあとで知らせる（SubjectChanges）
 //   授業ごとの教室 … 曜日ごとの、このクラスの行の教室（「指定なし」なら空。そのときは授業の「教室だけの行」→ ホームルームの教室 の順。LessonPlaces）
+//     クラスごとに決めない授業（rooms_by_class = false。クラスが混ざった授業）には、クラスの行を作らない。教室は授業の「教室だけの行」のまま
 //   クラスの行が変わると、教室のカメラが受け付ける授業も変わるので、時間割の版を上げる（TimetableVersion）
 //   クラスの行・担任の保存と同じトランザクションの中で呼ぶ（ここではトランザクションを始めない）
 //   授業の画面からの保存は SyncSubjectStudents、生徒の画面からの保存は SyncStudentSubjects
@@ -97,7 +98,7 @@ final readonly class SyncClassSubjects
     }
 
     /**
-     * 受ける授業の、曜日ごとのクラスの行をそろえる。何か変えたら true
+     * 受ける授業の、曜日ごとのクラスの行をそろえる。何か変えたら true（クラスごとに決める授業 rooms_by_class だけ）
      *   ・行がない曜日 … 作る（教室の列で選んだ教室。送られてこなければ未設定。担当教師は未設定）
      *   ・行がある曜日 … この画面で教室を変えたときだけ、入れ替える（担当教師はそのまま。ほかの画面で変えた教室を戻さないように）
      *
@@ -108,7 +109,7 @@ final readonly class SyncClassSubjects
     {
         $changed = false;
         $schedules = SubjectSchedule::query()
-            ->whereIn('subject_id', $subjectIds)
+            ->whereIn('subject_id', Subject::query()->whereKey($subjectIds)->where('rooms_by_class', true)->select('id'))
             ->with(['rooms' => fn ($query) => $query->where('school_class_id', $schoolClass->id)])
             ->get();
 

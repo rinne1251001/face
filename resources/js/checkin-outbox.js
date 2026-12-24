@@ -141,8 +141,9 @@ async function unseal(sealed) {
 
 // =====================================================================
 // 送っていない受付
-//   使う側の形：{ request_id, url, body, created_at, day, attempts, next_at }
-//   保存する形：{ request_id, created_at, day, attempts, next_at, sealed }（url・body は暗号化して sealed に入れる）
+//   使う側の形：{ request_id, url, body, created_at, day, attempts, next_at, server_errors, page }
+//   保存する形：{ request_id, created_at, day, attempts, next_at, server_errors, page, sealed }（url・body は暗号化して sealed に入れる）
+//     page … 受付をした画面のパス（どの授業の何限か。ほかの画面からのリンクに使う。だれの受付かはわからない）
 // =====================================================================
 export const outbox = {
     put: async (item) => {
@@ -258,27 +259,40 @@ export const challengeStore = {
 };
 
 // =====================================================================
-// ログアウトのとき（app.js の教師の画面のログアウト、face-checkin.js のカメラの画面のログアウト）
+// 受付の画面の外から見る・消す（app.js の「未送信 n 件」と教師の画面のログアウト、face-checkin.js のカメラの画面のログアウト）
 // =====================================================================
 
 // その人の未送信の受付の数（データベースがなければ 0）
 export async function pendingCountFor(owner) {
+    return (await pendingRowsOf(owner)).length;
+}
+
+// その人の未送信の受付の数と、最後に受付をした画面のパス（わからなければ null）。ほかの画面に出す「未送信 n 件」（app.js）
+//   別のタブの受付の画面が、いま送っている途中のもの（まだ1回も失敗していない）は数えない
+export async function pendingSummaryFor(owner) {
+    const rows = (await pendingRowsOf(owner)).filter((row) => row.attempts > 0 || row.next_at <= Date.now());
+    const newest = rows.sort((a, b) => b.created_at - a.created_at).find((row) => typeof row.page === 'string');
+    return { count: rows.length, page: newest?.page ?? null };
+}
+
+// その人の未送信の受付（暗号化した中身は、復号しない）
+async function pendingRowsOf(owner) {
     const name = databaseName(owner);
-    if (!('indexedDB' in window)) return 0;
+    if (!('indexedDB' in window)) return [];
     if (typeof indexedDB.databases === 'function') {
         try {
             const list = await indexedDB.databases();
-            if (!list.some((db) => db.name === name)) return 0; // ないときに、空のデータベースを作らない
+            if (!list.some((db) => db.name === name)) return []; // ないときに、空のデータベースを作らない
         } catch {
             // 一覧を取れないブラウザでは、開いて数える
         }
     }
     const db = await openDb(name);
-    if (!db) return 0;
+    if (!db) return [];
     try {
-        return await rawRun(db, OUTBOX, 'readonly', (s) => s.count());
+        return await rawRun(db, OUTBOX, 'readonly', (s) => s.getAll());
     } catch {
-        return 0;
+        return [];
     } finally {
         if (name !== dbName) db.close();
     }

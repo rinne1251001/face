@@ -99,10 +99,10 @@
 
                 {{-- 受講する授業（partials.subject-picker）。チェックを外して保存すると、その授業は外れる
                      授業の画面の「クラス」と同じ設定。追加した授業は、このクラスの生徒が受講生になる（保存は Roster\SyncClassSubjects）
-                     教室の列 … 曜日ごとの、このクラスの教室（授業の時間割入力の「教室と担当教師」の、このクラスの行）
+                     教室の列 … 曜日ごとの、このクラスの教室（授業の時間割入力の「教室と担当教師」の、このクラスの行）。クラスごとに決めない授業は、授業の教室の名前だけ
                      表の列が多いので、2列の並びではなく、横幅いっぱいに出す（grid-column: 1 / -1） --}}
                 <div style="grid-column: 1 / -1;">
-                    @include('admin.partials.subject-picker', ['note' => 'チェックを外して保存すると外れます', 'withRooms' => true])
+                    @include('admin.partials.subject-picker', ['note' => 'チェックを外して保存すると外れます', 'withRooms' => true, 'roomsOfClass' => true])
 
                     @foreach (collect($errors->get('subject_ids'))->merge($errors->get('subject_ids.*'))->merge($errors->get('subjects_before'))->merge($errors->get('subject_rooms'))->merge($errors->get('subject_rooms.*'))->flatten()->unique() as $message)
                         <p class="input-error">{{ $message }}</p>

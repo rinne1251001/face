@@ -25,7 +25,7 @@ class Subject extends Model
     // 曜日の番号（Carbon の dayOfWeekIso と同じ：1=月 … 7=日）
     public const DAYS = [1 => '月', 2 => '火', 3 => '水', 4 => '木', 5 => '金', 6 => '土', 7 => '日'];
 
-    protected $fillable = ['academic_year_id', 'name', 'grade', 'start_date', 'end_date'];
+    protected $fillable = ['academic_year_id', 'name', 'grade', 'rooms_by_class', 'start_date', 'end_date'];
 
     protected function casts(): array
     {
@@ -34,6 +34,7 @@ class Subject extends Model
             'end_date' => 'date',
             'academic_year_id' => 'integer',
             'grade' => 'integer',
+            'rooms_by_class' => 'boolean', // 「教室と担当教師」を、選んだクラスごとに決めるか（false なら、クラスが混ざった授業）
         ];
     }
 
@@ -164,6 +165,26 @@ class Subject extends Model
         }
 
         return $this->schedules->firstWhere('day_of_week', $source->dayOfWeekIso);
+    }
+
+    // ある日が授業の期間の外のときの、曜日で決まる時限（授業の期間の中の日・授業がない曜日・祝日・休校・授業の年度の外の日は空）
+    //   前期の授業の補講を後期にするときなどに、出席URLを使えるようにするため（App\Services\Checkin\LessonGate::hasRemoteLesson()）
+    //   ほかの画面・受付では、授業の期間の外の日に授業はない（periodsOn()）
+    /** @return list<int> */
+    public function periodsOutsideTermOn(CarbonInterface $date): array
+    {
+        $day = $date->toDateString();
+        $year = $this->academicYear;
+        if ($year === null || $day < $year->start_date->toDateString() || $day > $year->end_date->toDateString()) {
+            return [];
+        }
+
+        $source = app(SchoolCalendar::class)->timetableDate($date);
+        if ($source === null || $this->isInTerm($source)) {
+            return [];
+        }
+
+        return $this->schedules->firstWhere('day_of_week', $source->dayOfWeekIso)?->periods() ?? [];
     }
 
     // ある日の変則授業（なければ null）
