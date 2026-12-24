@@ -126,7 +126,7 @@ class LateCheckinTest extends TestCase
 
         $attendance = Attendance::query()->sole();
         $this->assertSame(TimeSource::Server, $attendance->time_source);
-        $this->assertSame('08:45', $attendance->checked_at?->format('H:i'));
+        $this->assertSame('08:44', $attendance->checked_at?->format('H:i')); // 届いた 8:45:00 から、送るまでの1秒を戻した 8:44:59
         $this->assertFalse($attendance->needs_review);
     }
 

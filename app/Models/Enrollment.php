@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\EnrollmentResult;
 use App\Observers\RosterObserver;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
@@ -21,14 +22,6 @@ class Enrollment extends Model
     //   数字でない出席番号（A1 など）は 0 になり、先頭に並ぶ
     public const ATTEND_NUMBER_AS_NUMBER = 'CAST(enrollments.attend_number AS UNSIGNED INTEGER)';
 
-    // 年度末の結果（DBに入る値 => 画面に出す名前）。年度更新をするまでは null
-    public const RESULTS = [
-        'promoted' => '進級',
-        'repeated' => '留年',
-        'graduated' => '卒業',
-        'withdrawn' => '退学',
-    ];
-
     protected $fillable = ['student_id', 'academic_year_id', 'department_id', 'grade', 'school_class_id', 'attend_number', 'result'];
 
     protected function casts(): array
@@ -39,6 +32,7 @@ class Enrollment extends Model
             'department_id' => 'integer',
             'grade' => 'integer',
             'school_class_id' => 'integer', // 未定（null）のときは null のまま
+            'result' => EnrollmentResult::class, // 年度末の結果。年度更新をするまでは null
         ];
     }
 
@@ -74,16 +68,16 @@ class Enrollment extends Model
     //   $action … 個別調整（'repeat' ＝ 留年、'withdraw' ＝ 退学、null ＝ 調整なし）
     //   $repeatGrade … 留年のときの、次の年度の学年（指定がなければ今の学年のまま）
     // 返すもの：[年度末の結果, 次の年度の学年]（次の年度に在籍しないときは、学年が null）
-    /** @return array{0: string, 1: int|null} */
+    /** @return array{0: EnrollmentResult, 1: int|null} */
     public static function decideNext(int $grade, int $years, ?string $action = null, ?int $repeatGrade = null): array
     {
         return match (true) {
-            $action === 'withdraw' => ['withdrawn', null],
+            $action === 'withdraw' => [EnrollmentResult::Withdrawn, null],
             // 留年：学科の修業年限より上の学年にはしない
-            $action === 'repeat' => ['repeated', max(1, min($repeatGrade ?? $grade, $years))],
+            $action === 'repeat' => [EnrollmentResult::Repeated, max(1, min($repeatGrade ?? $grade, $years))],
             // 最後の学年を終えたら卒業（学科ごとに違う）
-            $grade >= $years => ['graduated', null],
-            default => ['promoted', $grade + 1],
+            $grade >= $years => [EnrollmentResult::Graduated, null],
+            default => [EnrollmentResult::Promoted, $grade + 1],
         };
     }
 }

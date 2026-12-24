@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\StudentLeaveType;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,12 +23,6 @@ use Illuminate\Support\Facades\DB;
 //         （年度末の年度更新でする退学と同じ。年度更新の進級の対象にも入らない）
 class StudentLeave extends Model
 {
-    // 種類（DB に入る値 => 画面に出す名前）
-    public const TYPES = [
-        'leave' => '休学',
-        'withdrawal' => '退学',
-    ];
-
     protected $fillable = ['student_id', 'type', 'start_date', 'end_date', 'note'];
 
     /** @return array<string, string> */
@@ -35,6 +30,7 @@ class StudentLeave extends Model
     {
         return [
             'student_id' => 'integer',
+            'type' => StudentLeaveType::class, // 休学・退学
             'start_date' => 'immutable_date',
             'end_date' => 'immutable_date',
         ];
@@ -48,13 +44,13 @@ class StudentLeave extends Model
 
     public function isWithdrawal(): bool
     {
-        return $this->type === 'withdrawal';
+        return $this->type === StudentLeaveType::Withdrawal;
     }
 
     // 画面に出す名前（休学・退学）
     public function typeLabel(): string
     {
-        return self::TYPES[$this->type] ?? $this->type;
+        return $this->type->label();
     }
 
     // 画面に出す期間（例：「2026/11/01〜2026/12/20」「2026/11/01〜（未定）」「2026/11/01〜」）

@@ -17,7 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $student_id
  * @property int|null $match_log_id
  * @property string $request_id
- * @property list<float>|null $embedding
+ * @property list<float>|null $embedding 新しい順に replay.max_compare 件まで。それより古い分は消してある（ReplayGuard::forgetOldEmbeddings()）
  * @property string $fingerprint 正規化した特徴量の HMAC（同じ値の送り直しを、復号せずに索引で見つける）
  * @property string $model_version
  */

@@ -22,6 +22,10 @@ use Illuminate\Validation\ValidationException;
  *   数える順番：接続元（ログインID＋IP）を先に数え、そこで止まった試行は、ログインIDごとのほうには数えない
  *     両方を必ず数えると、1つの接続元から max_per_id 回送り続けるだけで、ほかの場所の本人までログインできなくなる
  *     （止まった試行はパスワードを確かめていないので、総当たりの回数に数えなくてよい）
+ *   ログインしたことがある端末（KnownDevices。$device）は、上の2つとは別に、端末ごとに max 回まで数える
+ *     学校の中では、みんなが同じ接続元（IP）になることがあり、同じ Wi-Fi のだれかがわざと間違え続けると、
+ *     1つ目の枠で、本人もその学校からログインできなくなる。端末ごとの枠は、ほかの端末からの間違いでは止まらない
+ *     逆に、その端末での間違いは、上の2つには数えない（合っていても、上の2つは数え直さない。ほかの端末から続いている総当たりの分を消さないため）
  *   ルートの throttle:login（ログインID＋IP ごとの、1分あたりの回数）とは別に数える
  *   guard（teacher・admin・camera・kiosk）ごとに別々に数える（同じログインIDでも、教師と管理者の回数は混ざらない）
  *     teacher … 教師のログイン画面（Teacher\LoginController）
@@ -48,12 +52,23 @@ final readonly class LoginAttempts
      *   パスワードを確かめる前に呼ぶ。合っていたら succeeded() で数え直す
      *
      * @param  'teacher'|'admin'|'camera'|'kiosk'  $guard
+     * @param  string|null  $device  このログインIDでログインしたことがある端末の目印（KnownDevices::find()。なければ null）
      *
      * @throws ValidationException
      */
-    public function attempt(string $guard, string $loginId, string $ip, string $field = 'login_id'): void
+    public function attempt(string $guard, string $loginId, string $ip, string $field = 'login_id', ?string $device = null): void
     {
         $limit = $this->limit($guard);
+
+        // 0. ログインしたことがある端末：その端末の枠だけで数える（1 と 2 で止まっていても、この端末からは試せる）
+        if ($device !== null) {
+            $deviceKey = $this->deviceKey($guard, $device);
+            if ($this->limiter->increment($deviceKey, $limit['decay_seconds']) > $limit['max']) {
+                throw $this->lockedOutByDevice($deviceKey, $field);
+            }
+
+            return;
+        }
 
         // 1. ログインID ＋ 接続元ごと（この接続元から試すときだけ止める）
         //    止まったら、ここで終わる（ログインIDごとの回数は増やさない。ほかの場所の本人を締め出さないため）
@@ -75,12 +90,22 @@ final readonly class LoginAttempts
      *   ほかの guard の数え方を見るときに使う（教室の端末のパスワード確認で、ログイン画面のほうで止まっていないか。CameraUnlock）
      *
      * @param  'teacher'|'admin'|'camera'|'kiosk'  $guard
+     * @param  string|null  $device  attempt() と同じ（ログインしたことがある端末なら、その端末の枠だけを見る）
      *
      * @throws ValidationException
      */
-    public function ensureNotLocked(string $guard, string $loginId, string $ip, string $field = 'login_id'): void
+    public function ensureNotLocked(string $guard, string $loginId, string $ip, string $field = 'login_id', ?string $device = null): void
     {
         $limit = $this->limit($guard);
+
+        if ($device !== null) {
+            $deviceKey = $this->deviceKey($guard, $device);
+            if ($this->limiter->tooManyAttempts($deviceKey, $limit['max'])) {
+                throw $this->lockedOutByDevice($deviceKey, $field);
+            }
+
+            return;
+        }
 
         $idKey = $this->idKey($guard, $loginId);
         if ($this->limiter->tooManyAttempts($idKey, $limit['max_per_id'])) {
@@ -93,10 +118,20 @@ final readonly class LoginAttempts
         }
     }
 
-    // 合っていたら、両方とも数え直す
-    /** @param  'teacher'|'admin'|'camera'|'kiosk'  $guard */
-    public function succeeded(string $guard, string $loginId, string $ip): void
+    /**
+     * 合っていたら、数え直す（ログインしたことがある端末なら、その端末の枠だけ。そうでなければ、接続元ごととログインIDごとの両方）
+     *
+     * @param  'teacher'|'admin'|'camera'|'kiosk'  $guard
+     * @param  string|null  $device  attempt() に渡したものと同じ
+     */
+    public function succeeded(string $guard, string $loginId, string $ip, ?string $device = null): void
     {
+        if ($device !== null) {
+            $this->limiter->clear($this->deviceKey($guard, $device));
+
+            return;
+        }
+
         $this->limiter->clear($this->idKey($guard, $loginId));
         $this->limiter->clear($this->ipKey($guard, $loginId, $ip));
     }
@@ -112,6 +147,13 @@ final readonly class LoginAttempts
     {
         return ValidationException::withMessages([
             $field => "パスワードの間違いが続いたため、この接続元からは、このログインIDを{$this->minutes($ipKey)}分ほど使えません。",
+        ]);
+    }
+
+    private function lockedOutByDevice(string $deviceKey, string $field): ValidationException
+    {
+        return ValidationException::withMessages([
+            $field => "パスワードの間違いが続いたため、この端末からは、このログインIDを{$this->minutes($deviceKey)}分ほど使えません。",
         ]);
     }
 
@@ -139,7 +181,14 @@ final readonly class LoginAttempts
         return "password-attempts:{$guard}:ip:".hash('sha256', self::normalize($loginId).'|'.$ip);
     }
 
-    private static function normalize(string $loginId): string
+    // 目印は KnownDevices がハッシュにしたもの（端末とログインIDの組み合わせごとに違う）
+    private function deviceKey(string $guard, string $device): string
+    {
+        return "password-attempts:{$guard}:device:{$device}";
+    }
+
+    // ログインIDのそろえ方（KnownDevices でも使う）
+    public static function normalize(string $loginId): string
     {
         return mb_strtolower(trim($loginId));
     }

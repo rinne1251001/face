@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Concerns;
 
+use Closure;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 
 // 一覧の並び替え（URL の ?sort=キー&direction=asc|desc を読んで orderBy する）
 // 使い方：コントローラーで use SortsList; と書いて、$this->applySort(...) を呼ぶ
@@ -33,10 +38,23 @@ trait SortsList
             default => $defaultDirection === 'desc' ? 'desc' : 'asc',
         };
 
-        if ($columns[$sort] !== null) {
-            $query->orderBy($columns[$sort], $direction);
+        $column = $columns[$sort] ?? null;
+        if ($column !== null) {
+            $query->orderBy(self::sortable($column), $direction);
         }
 
         return [$sort, $direction];
+    }
+
+    // orderBy() に渡せるもの（列名・サブクエリ・SQL の式）か確かめる。ほかのものは、コードの間違いなので例外にする
+    /** @return string|Closure|ExpressionContract|Builder<Model>|QueryBuilder */
+    private static function sortable(mixed $column): string|Closure|ExpressionContract|Builder|QueryBuilder
+    {
+        if (is_string($column) || $column instanceof Closure || $column instanceof ExpressionContract
+            || $column instanceof Builder || $column instanceof QueryBuilder) {
+            return $column;
+        }
+
+        throw new InvalidArgumentException('並び替えに使えない列です：'.get_debug_type($column));
     }
 }

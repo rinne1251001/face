@@ -25,19 +25,21 @@ final class TimetableVersion
 
     private const ROSTER = 2; // 名簿の版の行（はじめて bumpRoster() したときに作る）
 
+    /** @var array<int, string>|null 行の ID => 版（このリクエストで読んだもの。versions()） */
+    private ?array $versions = null;
+
     // 今の時間割の版（行がなければ 0）
     public function current(): int
     {
-        return (int) (DB::table(self::TABLE)->where('id', self::TIMETABLE)->value('version') ?? 0);
+        return (int) ($this->versions()[self::TIMETABLE] ?? 0);
     }
 
-    // 時間割の版と名簿の版（キャッシュのキーに入れる文字列。SQL は1回）
+    // 時間割の版と名簿の版（キャッシュのキーに入れる文字列）
     public function withRoster(): string
     {
-        $versions = DB::table(self::TABLE)->whereIn('id', [self::TIMETABLE, self::ROSTER])->pluck('version', 'id');
-        $of = static fn (int $id): string => is_numeric($versions->get($id)) ? (string) $versions->get($id) : '0';
+        $versions = $this->versions();
 
-        return $of(self::TIMETABLE).'.'.$of(self::ROSTER);
+        return ($versions[self::TIMETABLE] ?? '0').'.'.($versions[self::ROSTER] ?? '0');
     }
 
     // 時間割の版を +1 する（時間割を変える保存と、同じトランザクションの中で呼ぶ）
@@ -52,8 +54,37 @@ final class TimetableVersion
         $this->increment(self::ROSTER);
     }
 
+    /**
+     * 2つの版（SQL は、1回のリクエストで1回。受付1回で、時限・クラス・受講生のキャッシュのキーに5回ほど使うため）
+     *   このクラスは、リクエストごとに1つだけ作られる（AppServiceProvider の scoped）
+     *   覚えたあとで、ほかのリクエストが版を上げても、このリクエストは前の版のキーを使い続けるだけで、
+     *   次のリクエストからは新しい版になる（古い版のキーは、もう読まれない）
+     *   トランザクションの中では覚えない：取り消されると、なかったことになった版のキーで、キャッシュを作ってしまうため
+     *
+     * @return array<int, string>
+     */
+    private function versions(): array
+    {
+        if ($this->versions !== null) {
+            return $this->versions;
+        }
+
+        $versions = [];
+        foreach (DB::table(self::TABLE)->whereIn('id', [self::TIMETABLE, self::ROSTER])->get(['id', 'version']) as $row) {
+            if (is_numeric($row->id) && is_numeric($row->version)) {
+                $versions[(int) $row->id] = (string) $row->version;
+            }
+        }
+        if (DB::transactionLevel() === 0) {
+            $this->versions = $versions;
+        }
+
+        return $versions;
+    }
+
     private function increment(int $id): void
     {
+        $this->versions = null; // 次からは読み直す
         // 行がない（はじめて・行を消してしまった）ときは作る
         if (DB::table(self::TABLE)->where('id', $id)->increment('version') === 0) {
             DB::table(self::TABLE)->insertOrIgnore(['id' => $id, 'version' => 1]);

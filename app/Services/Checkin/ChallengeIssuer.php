@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Checkin;
 
+use App\Casts\MillisecondDateTime;
 use App\Models\CheckinChallenge;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Session\Session;
@@ -104,7 +105,7 @@ final readonly class ChallengeIssuer
             $waiting = fn (): Builder => $this->ownedBy(CheckinChallenge::query(), $owner)
                 ->where('login_key', $loginKey)
                 ->whereNull('request_id')
-                ->where('expires_at', '>', $now);
+                ->where('expires_at', '>', MillisecondDateTime::format($now));
             $unused = $waiting()->count();
 
             // 同じ補充の送り直し（返事が端末に届かなかった）：前と同じ値を返す。まだ使われていない値は増えない
@@ -131,8 +132,8 @@ final readonly class ChallengeIssuer
                     'remote_link_id' => $owner['remote_link_id'] ?? null,
                     'login_key' => $loginKey,
                     'batch_id' => $batchId,
-                    'issued_at' => $now,
-                    'expires_at' => $expiresAt,
+                    'issued_at' => MillisecondDateTime::format($now), // insert() はキャストを通らない
+                    'expires_at' => MillisecondDateTime::format($expiresAt),
                 ];
             }
             CheckinChallenge::query()->insert($rows);
@@ -175,8 +176,8 @@ final readonly class ChallengeIssuer
         return $this->ownedBy(CheckinChallenge::query(), $owner)
             ->where('login_key', $key)
             ->whereNull('request_id')
-            ->where('expires_at', '>', $now)
-            ->update(['expires_at' => $now]);
+            ->where('expires_at', '>', MillisecondDateTime::format($now))
+            ->update(['expires_at' => MillisecondDateTime::format($now)]);
     }
 
     /**
@@ -249,7 +250,7 @@ final readonly class ChallengeIssuer
         $claimed = CheckinChallenge::query()
             ->whereKey($challenge->id)
             ->whereNull('request_id')
-            ->update(['request_id' => $requestId, 'used_at' => $occurred->receivedAt]);
+            ->update(['request_id' => $requestId, 'used_at' => MillisecondDateTime::format($occurred->receivedAt)]);
         if ($claimed === 1) {
             return ChallengeCheck::ok();
         }

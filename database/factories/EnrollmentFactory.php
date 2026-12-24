@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Enums\EnrollmentResult;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -37,7 +38,7 @@ class EnrollmentFactory extends Factory
     }
 
     // 年度末の結果（promoted：進級 / repeated：留年 / graduated：卒業 / withdrawn：退学 / null：まだ決まっていない）
-    public function result(?string $result): static
+    public function result(EnrollmentResult|string|null $result): static
     {
         return $this->state(['result' => $result]);
     }

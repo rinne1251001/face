@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\EnrollmentResult;
+use App\Enums\StudentLeaveType;
 use App\Models\AcademicYear;
 use App\Models\Enrollment;
 use App\Models\Student;
@@ -123,7 +125,7 @@ final readonly class SimilarLeavers
         $last = DB::table('enrollments')
             ->join('academic_years', 'academic_years.id', '=', 'enrollments.academic_year_id')
             ->join('departments', 'departments.id', '=', 'enrollments.department_id')
-            ->whereIn('enrollments.result', ['graduated', 'withdrawn'])
+            ->whereIn('enrollments.result', [EnrollmentResult::Graduated, EnrollmentResult::Withdrawn])
             ->whereNotExists(static fn (QueryBuilder $later): QueryBuilder => $later->selectRaw('1')
                 ->from('enrollments as later')
                 ->join('academic_years as later_years', 'later_years.id', '=', 'later.academic_year_id')
@@ -134,7 +136,7 @@ final readonly class SimilarLeavers
                 ->orWhereExists(static fn (QueryBuilder $leave): QueryBuilder => StudentLeave::whereCovers($leave->selectRaw('1')
                     ->from('student_leaves')
                     ->whereColumn('student_leaves.student_id', 'enrollments.student_id')
-                    ->where('student_leaves.type', 'withdrawal'), $today)))
+                    ->where('student_leaves.type', StudentLeaveType::Withdrawal), $today)))
             ->get(['enrollments.student_id', 'enrollments.result', 'academic_years.year', 'departments.name'])
             ->keyBy('student_id');
 
@@ -161,7 +163,7 @@ final readonly class SimilarLeavers
             [$firstGrade, $firstYear] = $enrollments[0];
             $entered = $firstYear - ($firstGrade - 1);
             $left = self::int($row->year);
-            $result = is_string($row->result) ? $row->result : '';
+            $result = is_string($row->result) ? $row->result : ''; // DB::table() で読むので、Enum ではなく文字のまま
 
             $yearsOfGrade = [];
             foreach ($enrollments as [$grade, $year]) {
@@ -172,7 +174,7 @@ final readonly class SimilarLeavers
                     'entered' => $entered,
                     'left' => $left,
                     'result' => $result,
-                    'label' => Enrollment::RESULTS[$result] ?? $result, // 卒業・退学
+                    'label' => EnrollmentResult::tryFrom($result)?->label() ?? $result, // 卒業・退学
                     'years' => $left - $entered + 1,
                     'department' => is_string($row->name) ? $row->name : '',
                 ],

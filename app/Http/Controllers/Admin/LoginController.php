@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Services\Auth\KnownDevices;
 use App\Services\Auth\LoginAttempts;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,14 +30,16 @@ class LoginController extends Controller
     }
 
     // 入力のチェックは LoginRequest（ログインID・パスワードが空でないか）
-    public function login(LoginRequest $request, LoginAttempts $attempts): RedirectResponse
+    public function login(LoginRequest $request, LoginAttempts $attempts, KnownDevices $devices): RedirectResponse
     {
         $credentials = $request->credentials();
         $ip = (string) $request->ip(); // 接続元（パスワードの試行を、ログインID＋接続元ごとにも数える）
 
         // パスワードを確かめる前に、この1回を数える（数えたあとで上限を超えていたら、ここで断る。合っていたら数え直す）
         //   先に数えるので、同時に何回送られても、上限を超えた分は確かめずに断る（LoginAttempts::attempt()）
-        $attempts->attempt('admin', $credentials['login_id'], $ip);
+        //   このログインIDでログインしたことがある端末なら、その端末の枠で数える（KnownDevices。同じ学校の回線のだれかが間違え続けても、止まらない）
+        $device = $devices->find($request, 'admin', $credentials['login_id']);
+        $attempts->attempt('admin', $credentials['login_id'], $ip, device: $device);
 
         if (! Auth::guard('admin')->attempt($credentials, $request->boolean('remember'))) {
             return back()
@@ -44,7 +47,8 @@ class LoginController extends Controller
                 ->onlyInput('login_id');
         }
 
-        $attempts->succeeded('admin', $credentials['login_id'], $ip);
+        $attempts->succeeded('admin', $credentials['login_id'], $ip, $device);
+        $devices->remember($request, 'admin', $credentials['login_id']); // 次からは、この端末の枠で数える
         $request->session()->regenerate();
 
         // ログイン前に開こうとしていた管理者の画面があればそこへ、なければ生徒一覧へ

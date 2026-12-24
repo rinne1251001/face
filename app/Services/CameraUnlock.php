@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\Camera;
 use App\Models\Teacher;
+use App\Services\Auth\KnownDevices;
 use App\Services\Auth\LoginAttempts;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -31,6 +32,7 @@ final readonly class CameraUnlock
 {
     public function __construct(
         private LoginAttempts $attempts,
+        private KnownDevices $devices, // ログインしたことがある端末（ログイン画面のほうの数え方を見るとき）
         private int $maxAttempts,  // カメラごと・IP ごとに、decaySeconds 秒の間に間違えてよい回数
         private int $decaySeconds,
     ) {}
@@ -65,7 +67,8 @@ final readonly class CameraUnlock
 
         // 確かめる前に止める：ログイン画面で止まっている（数えずに確かめる）か、教室の端末での試行が続いたログインID（先に数える）
         $ip = (string) $request->ip();
-        $this->attempts->ensureNotLocked($loginGuard, $countedId, $ip, 'password');
+        //   この端末でログインしたことがあるログインID（ふつうは、このカメラ）なら、その端末の枠を見る（ほかの端末からの間違いでは止めない）
+        $this->attempts->ensureNotLocked($loginGuard, $countedId, $ip, 'password', $this->devices->find($request, $loginGuard, $countedId));
         $this->attempts->attempt('kiosk', $kioskId, $ip, 'password');
 
         $matches = $isCamera

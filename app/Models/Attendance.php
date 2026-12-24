@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Casts\MillisecondDateTime;
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
 use App\Enums\TimeSource;
@@ -26,7 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $checked_at 打刻が起きた時刻（判定に使った時刻。手動の記録は null）
  * @property TimeSource|null $time_source 判定にどの時刻を使ったか（手動の記録は null）
  * @property CarbonImmutable|null $client_captured_at 端末が送ってきた時刻そのもの（使わなかったときも残す）
- * @property CarbonImmutable|null $conflict_at この記録と食い違う打刻が、あとから届いた：その打刻の、かざした・写した時刻（RecordAttendance::flagConflict()）
+ * @property CarbonImmutable|null $conflict_at この記録と食い違う打刻が、あとから届いた：その打刻の、かざした・写した時刻（RecordAttendance::flagConflict()。先生が確認済みにする・付け直すと null に戻る）
  * @property bool $needs_review 先生の確認が必要か（回線が切れていて、あとから届いた打刻・食い違う打刻が届いた・出席URLで同じ端末から何人も記録した など。reviewNote()）
  * @property string|null $request_id 端末が送る冪等キー（同じ受付の再送を見分ける）
  * @property int|null $camera_id 教室のカメラで記録した（先生の受付の画面・手動の記録なら null）
@@ -65,8 +66,8 @@ class Attendance extends Model
             'period' => 'integer',
             'checked_at' => 'immutable_datetime',
             'time_source' => TimeSource::class,
-            'client_captured_at' => 'immutable_datetime',
-            'conflict_at' => 'immutable_datetime',
+            'client_captured_at' => MillisecondDateTime::class, // ミリ秒まで残す
+            'conflict_at' => MillisecondDateTime::class,
             'needs_review' => 'boolean',
             'remote_link_id' => 'integer',
         ];
@@ -136,7 +137,8 @@ class Attendance extends Model
             return '出席URLで、同じ端末からほかの生徒の出席も記録されています。本人が記録したか確かめてください。';
         }
 
-        $captured = $this->client_captured_at?->format('H:i:s') ?? '不明';
+        // かざした・写した時刻は、判定に使った時刻（端末の時計がずれていたときは、直したあとの時刻。CheckinTime::resolve()）
+        $captured = ($this->checked_at ?? $this->client_captured_at)?->format('H:i:s') ?? '不明';
         $received = $this->created_at?->format('H:i:s') ?? '不明';
 
         return "回線が切れていて、あとから届いた打刻です（かざした・写した時刻 {$captured} ／ 届いた時刻 {$received}）。出欠が合っているか確かめてください。";

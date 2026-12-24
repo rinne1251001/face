@@ -16,11 +16,14 @@ use Psr\Clock\ClockInterface;
  *   保存しておいた特徴量を送り直したものとみなす。
  *   1. まったく同じ値 … 特徴量の HMAC（fingerprint）で、索引から見つける（復号しない。件数にかかわらず window_days 日前まで）
  *   2. ほとんど同じ値 … その生徒の新しい順に max_compare 件だけ復号して比べる
+ *      比べない古い分は、特徴量を消して、HMAC だけを残す（forgetOldEmbeddings()。使わない生体データを持ち続けないように）
  *   ・同じ request_id の再送は比べない（送り直しは使い回しではない）
  *   ・数値を少しずつ変えて送られると見分けられない。サーバーの使い捨ての値（ChallengeIssuer）と組み合わせて使う
  */
 final readonly class ReplayGuard
 {
+    private const FORGET_CHUNK = 100; // 1回の受付で、古い特徴量を何件まで消すか
+
     public function __construct(
         private bool $enabled,
         private float $similarity,
@@ -63,6 +66,7 @@ final readonly class ReplayGuard
             ->select(['id', 'embedding'])
             ->where('student_id', $studentId)
             ->where('model_version', $this->modelVersion)
+            ->whereNotNull('embedding') // 古い分は消してある（forgetOldEmbeddings()）
             ->where('request_id', '!=', $requestId)
             ->where('created_at', '>=', $since)
             ->orderByDesc('created_at')
@@ -94,6 +98,32 @@ final readonly class ReplayGuard
             'fingerprint' => $this->fingerprint($unitQuery),
             'model_version' => $this->modelVersion,
         ]);
+        $this->forgetOldEmbeddings($studentId);
+    }
+
+    /**
+     * 比べない古い送信（新しい順に maxCompare 件より後ろ）の特徴量を消す
+     *   行と HMAC（fingerprint）は残すので、まったく同じ値の送り直しは、これまでどおり window_days 日前まで見つかる
+     *   先に ID を読んでから、主キーで消す：生徒の行の範囲をロックすると、同じ生徒の受付が同時に届いたときに、
+     *   お互いの INSERT を待ち合ってデッドロックになるため
+     *   ふだんは1回の受付で1件。前から残っている分は、FORGET_CHUNK 件ずつ、受付のたびに減っていく
+     */
+    private function forgetOldEmbeddings(int $studentId): void
+    {
+        $old = CheckinEmbedding::query()
+            ->where('student_id', $studentId)
+            ->whereNotNull('embedding')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->offset(max(0, $this->maxCompare))
+            ->limit(self::FORGET_CHUNK)
+            ->pluck('id')
+            ->sort()
+            ->values();
+
+        if ($old->isNotEmpty()) {
+            CheckinEmbedding::query()->whereKey($old->all())->update(['embedding' => null]);
+        }
     }
 
     /**

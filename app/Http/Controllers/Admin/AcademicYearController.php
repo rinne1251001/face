@@ -18,7 +18,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
@@ -72,12 +71,12 @@ class AcademicYearController extends Controller
             'students' => ($from?->promotionTargets() ?? new Collection)
                 ->map(fn (Enrollment $enrollment) => [
                     'id' => $enrollment->student_id,
-                    'name' => $enrollment->student->name,
-                    'furigana' => $enrollment->student->furigana,
-                    'number' => $enrollment->student->student_number,
+                    'name' => $enrollment->student->name ?? '', // 在籍には必ず生徒と学科がある（外部キー）。?? は、PHPStan のため
+                    'furigana' => $enrollment->student->furigana ?? '',
+                    'number' => $enrollment->student->student_number ?? '',
                     'class' => $enrollment->schoolClass->name ?? '未定', // クラスがまだ決まっていない生徒もいる（?? の左は、途中が null でもエラーにならない）
                     'grade' => $enrollment->grade,
-                    'years' => $enrollment->department->years, // 今の年度の学科の修業年限
+                    'years' => self::courseYears($enrollment), // 今の年度の学科の修業年限
                 ])
                 ->sortBy('number')
                 ->values(),
@@ -97,33 +96,32 @@ class AcademicYearController extends Controller
     {
         $from = $request->from(); // コピー元の年度（最初の年度を作るときは null）
         $targets = $request->targets();
-        $data = $request->validated();
 
         $now = $this->now();
         // 卒業・退学する生徒と、続けない教師を、いつまでこれまでどおりにしておくか（もう終わった年度なら null … すぐに停止する）
         $until = self::lastDayOf($from, $now);
 
-        [$year, $leavingCount, $teachersOff] = DB::transaction(function () use ($data, $targets, $now, $until, $deactivateStudents, $endTeacherLogins) {
+        [$year, $leavingCount, $teachersOff] = DB::transaction(function () use ($request, $targets, $now, $until, $deactivateStudents, $endTeacherLogins): array {
             // 1. 年度を作る
-            $year = AcademicYear::create(Arr::only($data, ['year', 'start_date', 'end_date']));
+            $year = AcademicYear::create($request->yearAttributes());
 
             // 2. 在校生の進級（生徒ID => 個別調整）
-            $adjustments = collect(is_array($data['adjustments'] ?? null) ? $data['adjustments'] : [])->keyBy('student_id');
+            $adjustments = $request->adjustments();
             $results = [];  // 年度末の結果 => 在籍IDの一覧（コピー元の年度の在籍に書き込む）
             $next = [];     // 新しい年度の在籍
             $leaving = [];  // 卒業・退学する生徒のID（年度が終わったら、照合の対象から外す）
 
             foreach ($targets as $enrollment) {
-                $adjustment = $adjustments->get($enrollment->student_id);
+                $adjustment = $adjustments[$enrollment->student_id] ?? null;
 
                 [$result, $grade] = Enrollment::decideNext(
                     $enrollment->grade,
-                    $enrollment->department->years, // 何年で卒業かは学科で決まる（今の年度の学科）
+                    self::courseYears($enrollment), // 何年で卒業かは学科で決まる（今の年度の学科）
                     $adjustment['action'] ?? null,
-                    isset($adjustment['grade']) ? (int) $adjustment['grade'] : null,
+                    $adjustment['grade'] ?? null,
                 );
 
-                $results[$result][] = $enrollment->id;
+                $results[$result->value][] = $enrollment->id;
 
                 // 卒業・退学の生徒は、新しい年度には在籍を作らない
                 if ($grade === null) {
@@ -158,15 +156,15 @@ class AcademicYearController extends Controller
             // 3. 教師：「教師コピー」のチェックを外した教師を、ログインできない設定にする
             //    （教師の行や、過去の受け持ち・担当の記録は消さない。教師の画面の「ログイン可」でいつでも戻せる。EndTeacherLogins）
             //    生徒と同じく、コピー元の年度の最終日までは、そのままログインできる。もう終わった年度なら、すぐに変える
-            $offIds = array_values(array_map(intval(...), array_filter((array) ($data['teachers_off'] ?? []), is_numeric(...))));
+            $offIds = $request->teachersOff();
             $teachersOff = $until !== null
                 ? $endTeacherLogins->schedule($offIds, $until->addDay())
                 : $endTeacherLogins->immediately($offIds);
 
             // 4. クラスと授業（新しい行として作る。コピー元とは別のクラス・授業になる）
             //    クラスは名前・学年・ホームルームの教室、授業は名前・学年と、クラスごとの時間割にするか（rooms_by_class）だけ
-            $year->schoolClasses()->createMany(array_values($data['classes'] ?? []));
-            $year->subjects()->createMany(array_values($data['subjects'] ?? []));
+            $year->schoolClasses()->createMany($request->classRows());
+            $year->subjects()->createMany($request->subjectRows());
 
             return [$year, count($leaving), $teachersOff];
         });
@@ -180,6 +178,12 @@ class AcademicYearController extends Controller
                     $until !== null => "続けない教師{$teachersOff}人は、{$until->format('Y/m/d')}まではログインできます（次の日から、ログインできなくなります）。",
                     default => "教師{$teachersOff}人をログインできない設定にしました。",
                 });
+    }
+
+    // 在籍している学科の修業年限（在籍には必ず学科がある。外部キー）
+    private static function courseYears(Enrollment $enrollment): int
+    {
+        return $enrollment->department->years ?? abort(404);
     }
 
     // コピー元の年度の最終日（まだ終わっていなければ。もう終わった年度・最初の年度なら null）

@@ -1,4 +1,6 @@
 # テストと静的解析（push・プルリクエストのたびに GitHub Actions で動かす）
+#   composer       … composer.json と composer.lock が正しく、合っているか（composer validate）。ほかの PHP の job より先に確かめる
+#                     lock が壊れている・古いままだと、本番の composer install も止まるため
 #   pint           … 書き方のチェック（Pint。規則は pint.json。PSR-12 のファイル末尾の改行なども見る）
 #                     落ちたら、手元で composer pint（直す）か composer pint:test（確かめるだけ）
 #   phpstan        … PHPStan（level max。既存の指摘は phpstan-baseline.neon。新しいコードでは指摘を増やさない）
@@ -27,6 +29,19 @@ env:
   PHP_EXTENSIONS: gd, intl, mbstring, pdo_sqlite, pdo_mysql, bcmath, zip
 
 jobs:
+  composer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          coverage: none
+      - run: composer validate --no-check-publish --no-interaction
+      # 本番と同じ入れ方ができるか（ダウンロードはしない）
+      - run: composer install --no-dev --dry-run --no-interaction --no-progress
+
   js:
     runs-on: ubuntu-latest
     steps:
@@ -39,6 +54,7 @@ jobs:
       - run: npm test
 
   pint:
+    needs: composer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +67,7 @@ jobs:
       - run: vendor/bin/pint --test
 
   phpstan:
+    needs: composer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +83,7 @@ jobs:
       - run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
 
   tests-sqlite:
+    needs: composer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +97,7 @@ jobs:
       - run: php artisan test
 
   tests-mariadb:
+    needs: composer
     runs-on: ubuntu-latest
     services:
       mariadb:

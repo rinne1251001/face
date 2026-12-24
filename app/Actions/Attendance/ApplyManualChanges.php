@@ -105,12 +105,13 @@ final class ApplyManualChanges
                 $current?->delete();
             } elseif ($current !== null) {
                 // match_log_id・checked_at・time_source などは残す（顔認証の記録をたどれるように）
-                // 先生が確かめて付け直したので、確認が必要の印は外す
+                // 先生が確かめて付け直したので、確認が必要の印と、食い違う打刻の時刻は消す（ConfirmReviews と同じ）
                 $current->update([
                     'status' => $change->status,
                     'method' => AttendanceMethod::Manual,
                     'teacher_id' => $teacher->id,
                     'needs_review' => false,
+                    'conflict_at' => null,
                 ]);
             }
             $count++;

@@ -9,11 +9,11 @@ use App\Actions\Checkin\FaceMatchStatus;
 use App\Actions\Checkin\MatchFace;
 use App\Actions\Checkin\RecordAttendance;
 use App\Enums\AttendanceMethod;
-use App\Enums\TimeSource;
 use App\Http\Requests\Remote\RemoteCheckinRequest;
 use App\Http\Requests\Remote\RemoteIdentifyRequest;
 use App\Http\Resources\CheckinResource;
 use App\Models\Attendance;
+use App\Models\AttendanceChange;
 use App\Models\FaceSample;
 use App\Models\RemoteLink;
 use App\Models\Student;
@@ -27,9 +27,9 @@ use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\LessonGate;
 use App\Services\Checkin\LessonSlot;
-use App\Services\Checkin\OccurredAt;
 use App\Services\Face\FaceLookalikes;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -46,7 +46,7 @@ use Illuminate\Http\Response;
 //   授業があるか・受講者か・その返事は、先生の受付と共通の LessonGate（出席URLだけは、授業の期間の外でも、曜日と時限が時間割どおりなら使える）
 //   受付時間は、先生が出席URLごとに決めた時間（教室のカメラの受付時間とは別）。受付時間の中は出席（RemoteLink::window()）
 //   判定に使う時刻は、サーバーに届いた時刻（生徒の端末の時計は使わない。端末に受付をためておく仕組みもない）
-//     送り直し（同じ request_id の最初の送信が届いていた）は、最初の送信が届いた時刻で判定する（MatchFace::firstReceivedAt()）
+//     送り直し（同じ request_id の最初の送信が届いていた）は、最初の送信が届いた時刻で判定する（MatchFace::firstLog()・CheckinTime::resent()）
 //   監査：照合ログに、送ってきた端末の IP アドレス・ブラウザ・端末の目印も残す（断った照合も含む）。
 //         照合ログに残らない断り（学籍番号・キーワードの間違いなど）は、受付の監査ログに残す（CheckinAudit::remoteRejected()）
 //   同じ端末から：同じ出席URLで、同じ端末からほかの生徒も記録したら、どちらの出席にも「要確認」を付ける（flagSharedDevice()）
@@ -178,12 +178,11 @@ class RemoteCheckinController extends Controller
         //    最初の送信は、受付時間・授業・受講者を確かめてから照合しているので、ここでは確かめ直さない
         //    （返事だけが回線で失われて、送り直しが受付時間を過ぎて届いたときに「受付は終わりました」と出さないように）
         //    中身が最初の送信と同じか（特徴量・使い捨ての値・同じ生徒）は、MatchFace の手順 0 が確かめる（違えば 409）
-        $firstAt = $matchFace->firstReceivedAt($request->requestId(), $source);
-        $occurred = $firstAt === null
-            ? $this->checkinTime->resolve(null, $receivedAt)
-            : new OccurredAt($firstAt, TimeSource::Server, $receivedAt);
+        $captured = $this->checkinTime->resolve(null, $receivedAt);
+        $first = $matchFace->firstLog($request->requestId(), $source);
+        $occurred = $this->checkinTime->resent($captured, $first);
 
-        if ($firstAt === null) {
+        if ($first === null) {
             // 2. 受付時間か・授業があるか・受講者か（学籍番号を入れたあとで、時間が過ぎた・授業変更が入ったとき）
             if (! $remoteLink->window()->isOpenAt($occurred->at)) {
                 return $this->rejected($request, $remoteLink, $student->id, 'closed', CheckinReply::of(CheckinResult::Closed, $this->closedMessage($remoteLink, $receivedAt)));
@@ -203,7 +202,14 @@ class RemoteCheckinController extends Controller
             $this->lookalikes->withLookalikes($this->lessonGate->rosterIds($subject, $date)),
             [$student->id],
         ));
-        $match = $matchFace->handle($request->faceSubmission(), $student, $candidates, $source, $occurred, $client);
+        $match = $matchFace->handle(
+            $request->faceSubmission(),
+            $student,
+            $candidates,
+            $source,
+            $first === null ? $occurred : $captured, // 送り直しの期限は、この送信が届いた時刻で確かめる（MatchFace::firstLog()）
+            $client,
+        );
         if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
             $this->audit->remoteRejected($match->status->value, $remoteLink->id, $student->id, $request->ip(), $client['user_agent']);
 
@@ -256,7 +262,8 @@ class RemoteCheckinController extends Controller
      * 同じ出席URLで、同じ端末（端末の目印 device_hash が同じ）から2人以上の生徒が記録していたら、その全員の出席に「要確認」を付ける
      *   「友達のスマホで代わりに記録する」を、先生が出席一覧の「要確認」で確かめられるようにする
      *   どちらが代わりに記録したかはわからないので、どちらにも付ける。先生が「確認済みにする」で外せる（ConfirmReviews）
-     *   先生が表から変えた記録（方法が手動になったもの）には付けない
+     *   先生が表から変えた記録（方法が手動になったもの）と、もう確認済みにした記録には付けない
+     *     （送り直しや、同じ端末からの3人目の記録のたびに、確認済みの記録まで「要確認」に戻さないように）
      *   IP アドレスは目印にしない（教室で使うと、全員が学校の同じ IP アドレスになるため）
      *   記録を作ったあとで数えるので、同じ端末から同時に2人が送っても、あとに数えた方が2人とも見つける
      */
@@ -276,7 +283,20 @@ class RemoteCheckinController extends Controller
             return;
         }
 
-        Attendance::query()->whereKey($ids->pluck('id')->all())->where('needs_review', false)->update(['needs_review' => true]);
+        Attendance::query()
+            ->whereKey($ids->pluck('id')->all())
+            ->where('needs_review', false)
+            ->whereNotExists(static fn (QueryBuilder $reviewed): QueryBuilder => $reviewed
+                ->selectRaw('1')
+                ->from('attendance_changes')
+                ->whereColumn('attendance_changes.student_id', 'attendances.student_id')
+                ->whereColumn('attendance_changes.subject_id', 'attendances.subject_id')
+                ->whereColumn('attendance_changes.date', 'attendances.date')
+                ->whereColumn('attendance_changes.period', 'attendances.period')
+                ->where('attendance_changes.action', AttendanceChange::ACTION_REVIEW)
+                // 記録を消して取り直したときは、前の記録の確認を引き継がない
+                ->whereColumn('attendance_changes.created_at', '>=', 'attendances.created_at'))
+            ->update(['needs_review' => true]);
     }
 
     // 学籍番号かキーワードが違う・受講者でないときの返事（どれかは教えない）

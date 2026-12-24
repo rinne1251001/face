@@ -154,7 +154,8 @@ class MatchController extends Controller
     // 入校証の持ち主・記録済みか・顔認証へ進む返事は、先生の受付と共通の ResolveCardTouch（App\Actions\Checkin）
     // 同じ request_id のタッチがすでに届いていれば（返事だけが回線で失われた送り直し）、最初のタッチと同じ扱いにする
     //   受付の方法は最初のタッチのもの（タッチの記録の card_only）。一時停止・受付の方法の切り替えでは断らない
-    //   （断ると、記録できていたのに端末が「記録されませんでした」と出してしまう）。受付時間の確認はする
+    //   （断ると、記録できていたのに端末が「記録されませんでした」と出してしまう）
+    //   受付時間は、最初のタッチで決めた時刻で確かめる（CheckinTime::resent()。送り直しが遅れて届いても、最初と同じ判定になる）
     public function card(CameraCardRequest $request, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
@@ -164,12 +165,13 @@ class MatchController extends Controller
         $idm = $request->idm();
 
         // 出席・遅刻の判定に使う時刻（この受付の中では、ずっとこの時刻を使う）
-        $occurred = $captured = $this->checkinTime->resolve($request->capturedAt(), $receivedAt, $request->sentAt());
+        $captured = $this->checkinTime->resolve($request->capturedAt(), $receivedAt, $request->sentAt());
         $answer = fn (CheckinReply $reply, ?Student $student = null): JsonResponse => $this->answer($reply, $requestId, $source, $captured, $student, $request->ip());
 
         // 0. 受け付けてよいか（一時停止中・顔認証のみの受付中・この教室の受付時間の外なら、ここで止める）
-        //    最初のタッチがすでに届いていれば、その受付の方法で続ける（一時停止・受付の方法の切り替えでは止めない）
+        //    最初のタッチがすでに届いていれば、その受付の方法と時刻で続ける（一時停止・受付の方法の切り替えでは止めない）
         $firstTouch = $resolveCard->firstTouch($requestId, $source, $idm);
+        $occurred = $this->checkinTime->resent($captured, $firstTouch);
         $mode = match (true) {
             $firstTouch === null => $camera->checkinMode(),
             $firstTouch->card_only => CheckinMode::Card,
@@ -222,17 +224,18 @@ class MatchController extends Controller
     public function store(CameraCheckinRequest $request, MatchFace $matchFace, RecordAttendance $record, ResolveCardTouch $resolveCard): JsonResponse
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
-        $occurred = $captured = $this->checkinTime->resolve($request->capturedAt(), $receivedAt, $request->sentAt());
+        $captured = $this->checkinTime->resolve($request->capturedAt(), $receivedAt, $request->sentAt());
         $camera = $this->camera($request);
         $source = ['camera_id' => $camera->id]; // だれの受付か（照合ログ・出席の記録に残す）
         $answer = fn (CheckinReply $reply, ?Student $student = null): JsonResponse => $this->answer($reply, $request->requestId(), $source, $captured, $student, $request->ip());
 
         // 0. 受け付けてよいか（照合する前に止める。照合ログを残さないため）
         //    入校証あり → 入校証＋顔認証の受付中だけ ／ 入校証なし → 顔認証のみの受付中だけ
-        //    最初の送信がすでに届いていれば、一時停止・受付の方法では止めない（受付時間の確認はする）
+        //    最初の送信がすでに届いていれば、一時停止・受付の方法では止めない。受付時間は、最初の送信で決めた時刻で確かめる
         $expected = $request->filled('idm') ? CheckinMode::CardFace : CheckinMode::Face;
-        $resent = $matchFace->wasReceived($request->requestId(), $source);
-        [$stopped, $occurred] = $this->gate($camera, $camera->checkinMode() !== $expected, $occurred, $resent);
+        $first = $matchFace->firstLog($request->requestId(), $source);
+        $occurred = $this->checkinTime->resent($captured, $first);
+        [$stopped, $occurred] = $this->gate($camera, $camera->checkinMode() !== $expected, $occurred, resent: $first !== null);
         if ($stopped !== null) {
             return $answer($stopped);
         }
@@ -267,7 +270,7 @@ class MatchController extends Controller
             $cardStudent,
             $cardStudent !== null ? array_values(array_diff($candidates, [$cardStudent->id])) : $candidates,
             $source, // カメラの受付（先生の受付なら teacher_id が入る）
-            $occurred,
+            $first === null ? $occurred : $captured, // 送り直しの期限は、この送信が届いた時刻で確かめる（MatchFace::firstLog()）
         );
         // なりすまし・使い回し・入校証の持ち主と不一致（別の生徒の名前は出さない）・候補のだれとも不一致
         if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {

@@ -45,6 +45,7 @@ use Throwable;
 // 出席・遅刻の判定に使う時刻は、1回の受付で1つだけ（CheckinTime が決める $occurred->at）。カメラの受付と同じ
 //   届くのが遅すぎた打刻（max_delayed_seconds を超えた・別の日）は expired で断る。届いた時刻の時限には記録しない（CheckinTime）
 //   closed を返すのは、その打刻の時刻が受付時間の外のとき（その場の送信なら、届いた時刻でも外のとき。OccurredAt::within()）
+// 送り直し（返事だけが回線で失われた）は、最初の送信で決めた時刻で判定する（CheckinTime::resent()。カメラの受付と同じ）
 // 記録しないで断った受付は、受付の監査ログに残す（answer()。AnswersCheckin・CheckinAudit::refused()）
 // 入力のチェックは TeacherCardRequest（card）と TeacherCheckinRequest（store）
 //   その日のその時限にこの授業があるかは、入力のチェックではなく、ここで $occurred->at（判定に使う時刻）の日で確かめる（gate()）
@@ -136,7 +137,9 @@ class CheckinController extends Controller
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
 
         // 0. 受付時間か・その日のその時限にこの授業があるか（どちらかでなければ、顔認証に進ませない。入校証のみのときも記録しない）
-        [$stopped, $occurred] = $this->gate($subject, $slot, $captured);
+        //    最初のタッチがすでに届いていれば、最初のタッチで決めた時刻で確かめる
+        $firstTouch = $resolveCard->firstTouch($request->requestId(), $source, $request->idm());
+        [$stopped, $occurred] = $this->gate($subject, $slot, $this->checkinTime->resent($captured, $firstTouch));
         if ($stopped !== null) {
             return $answer($stopped);
         }
@@ -190,7 +193,9 @@ class CheckinController extends Controller
         $slot = $this->slotFor($subject, $request->period(), $receivedAt);
 
         // 0. 受付時間か・その日のその時限にこの授業があるか（判定する時刻は $occurred->at の1つだけ。照合する前に止める）
-        [$stopped, $occurred] = $this->gate($subject, $slot, $captured);
+        //    最初の送信がすでに届いていれば、最初の送信で決めた時刻で確かめる
+        $first = $matchFace->firstLog($request->requestId(), $source);
+        [$stopped, $occurred] = $this->gate($subject, $slot, $this->checkinTime->resent($captured, $first));
         if ($stopped !== null) {
             return $answer($stopped);
         }
@@ -226,7 +231,7 @@ class CheckinController extends Controller
             $cardStudent,
             $cardStudent !== null ? array_values(array_diff($candidates, [$cardStudent->id])) : $candidates,
             $source,
-            $occurred,
+            $first === null ? $occurred : $captured, // 送り直しの期限は、この送信が届いた時刻で確かめる（MatchFace::firstLog()）
         );
         if ($match->status !== FaceMatchStatus::Matched || $match->student === null) {
             return $answer(CheckinResponse::rejected($match, $cardStudent), $cardStudent);

@@ -89,6 +89,7 @@ final class ResolveCardTouch
      * 同じ request_id のタッチが、すでにこの端末から届いていれば、その記録（なければ null）
      *   返事だけが回線で失われて、端末が送り直したタッチ。最初のタッチは受け付けてよいと確かめたあとで記録しているので、
      *   そのあとで一時停止・受付の方法の切り替えがあっても、最初のタッチと同じ扱いにする（Camera\MatchController::card()）
+     *   判定にも、最初のタッチで決めた時刻を使う（CheckinTime::resent()。先生の受付も同じ）
      *   別の入校証・別の端末のタッチなら null（そのまま進めると、handle() が 409 にする）
      *
      * @param  array{camera_id: int}|array{teacher_id: int}  $source

@@ -4,14 +4,44 @@
 
 ## 必ず設定するもの
 
-### PHP-FPM：`request_terminate_timeout`（必須）
+### PHP-FPM：待ち時間の上限と、受付用のプール（必須）
+
+受付（教室のカメラ・先生の画面の受付・出席URL）は、管理の画面と**別のプール**で動かし、上限を 15 秒にする。端末は 8 秒で待つのをやめて送り直すので、それより長く動かしても結果は使われない。
 
 ```ini
-; /etc/php/8.5/fpm/pool.d/www.conf
+; /etc/php/8.5/fpm/pool.d/www.conf（管理の画面など）
 request_terminate_timeout = 30s
 ```
 
-これを設定しないと、データベースなどの返事を待ったまま止まったリクエストが、PHP-FPM のワーカーを持ち続ける。朝の受付で送り直しが重なると、ワーカーが全部ふさがって、学校全体の受付が止まる。
+```ini
+; /etc/php/8.5/fpm/pool.d/checkin.conf（受付用）
+[checkin]
+user = www-data
+group = www-data
+listen = /run/php/php8.5-fpm-checkin.sock
+listen.owner = www-data
+listen.group = www-data
+pm = static
+pm.max_children = 20 ; メモリに合わせる（目安：受付の端末の数 × 2）
+request_terminate_timeout = 15s
+php_admin_value[mysqlnd.net_read_timeout] = 10
+```
+
+```nginx
+# http { } の中：URL で、どちらのプールに渡すかを決める
+upstream fpm_www     { server unix:/run/php/php8.5-fpm.sock; }
+upstream fpm_checkin { server unix:/run/php/php8.5-fpm-checkin.sock; }
+map $request_uri $fpm_pool {
+    default                                   fpm_www;
+    ~^/camera/                                fpm_checkin;
+    ~^/remote/                                fpm_checkin;
+    ~^/teacher/subjects/[0-9]+/checkin        fpm_checkin;
+}
+# server { } の location ~ \.php$ の中：fastcgi_pass を、これに変える
+#   fastcgi_pass $fpm_pool;
+```
+
+これを設定しないと、データベースなどの返事を待ったまま止まったリクエストが、PHP-FPM のワーカーを持ち続ける。朝の受付で送り直しが重なると、ワーカーが全部ふさがって、学校全体の受付が止まる。プールを分けておけば、管理の画面の重い処理（集計・一斉追加）がワーカーをふさいでも、受付は動く。
 
 ほかの上限では代わりにならない。それぞれが切るものが違う。
 
@@ -20,12 +50,54 @@ request_terminate_timeout = 30s
 | `CHECKIN_TIME_LIMIT`（10秒） | 受付の、PHP 自身の計算の時間だけ（データベースを待っている時間は数えない） |
 | `DB_CONNECT_TIMEOUT`（3秒） | データベースにつなぐときの待ち時間だけ |
 | `DB_LOCK_WAIT_TIMEOUT`（5秒） | 行ロックの待ち時間だけ |
+| `mysqlnd.net_read_timeout`（10秒） | つながったあと、1つの SQL の返事を待つ時間だけ。既定は 86400 秒（1日）で、データベースが黙ったまま止まると、切れない |
 | `request_terminate_timeout` | 待ち時間も含めた、リクエスト全体 |
 
 - 返事を返したあとの処理（古い記録の削除・照合の索引の作り直し）は、この時間に数えられない（`request_terminate_timeout_track_finished` の既定が `no` のため。`yes` にしない）。
-- 受付だけを別のプールに分けられるなら、受付のプールは `15s` にする。端末は 8 秒で待つのをやめて送り直すので、それより長く動かしても結果は使われない。
+- `mysqlnd.net_read_timeout` は、`DB_LOCK_WAIT_TIMEOUT`（5秒）より長く、`request_terminate_timeout`（15秒）より短くする。切れたときは例外になって記録が残り、端末が送り直す。`request_terminate_timeout` で止められると、アプリのログには何も残らない。
+- 受付用のプールだけに入れる。`php.ini` に入れると、管理の画面の重い集計や、cron・`migrate` の長い SQL まで 10 秒で切れる。
 
-確かめ方：`php-fpm -tt 2>&1 | grep request_terminate_timeout` の値が `0s`（上限なし）でないこと。
+確かめ方：`php-fpm8.5 -tt 2>&1 | grep -E "\[www\]|\[checkin\]|request_terminate_timeout|net_read_timeout"` で、`www` が `30s`、`checkin` が `15s` と `10` であること（`0s` は上限なし）。
+
+### APCu（必須）
+
+照合に使う特徴量は、暗号化してデータベースに置いてある。APCu には、復号したものを PHP-FPM のワーカーどうしで共有して置く。APCu がなくてもエラーにはならないが、**受付のたびに、受講生全員分の写真を復号し直す**ので、受付が重なると CPU を使い切る。
+
+| 受講生（写真は1人5枚） | APCu なし | APCu あり |
+| --- | --- | --- |
+| 40人 | 30〜40ms | 1.2ms |
+| 80人 | 60ms | 2.1ms |
+| 160人 | 125ms | 3.6ms |
+
+（1回の照合の計算だけの時間。手元の環境で測った目安）
+
+```bash
+sudo apt install php8.5-apcu
+```
+
+```ini
+; /etc/php/8.5/fpm/conf.d/99-face.ini（PHP-FPM が読む php.ini でもよい）
+apc.enabled = 1
+apc.shm_size = 128M
+```
+
+- `apc.shm_size` は 128M 以上にする（既定は 32M）。受講生 40人の授業1つで約 1MB を使い、同じ時間に開く授業の数だけ増える。ほかに、全校の平均ベクトルの分もいる。入りきらないと、置いたものが途中で消えて、復号し直しに戻る。
+- プールの設定（`php_admin_value`）では変えられない。PHP-FPM を起動するときに一度だけ場所を取るので、変えたら PHP-FPM を再起動する（`reload` ではなく `restart`）。
+- 同じ PHP-FPM のプールどうし（`www` と `checkin`）は、同じ場所を使う。復号した生体データが入るので、**ほかのアプリを同じ PHP-FPM で動かさない**。
+
+確かめ方：`php-fpm8.5 -i | grep -E '^apc\.(enabled|shm_size)'` で、`apc.enabled` が `On`、`apc.shm_size` が `128M` であること（`php -i` は、コマンドのほうの設定なので、ここでは使わない）。
+
+### 回数制限を数える場所（`CACHE_LIMITER`）
+
+本番では `redis` にする（PHP の拡張 `php8.5-redis` もいる）。
+
+```ini
+CACHE_LIMITER=redis
+```
+
+- `database` のままでも、数え漏らしはない。ただし、枠を1つ数えるたびに、データベースに何度も聞く。受付1回につき、およそ16本の SQL がこの分で（入校証は31本のうち16本、顔認証は47本のうち16本。手元で数えた値）、`redis` にするとなくなる。
+- `file` にはしない（同時に届いた分を数え漏らす）。
+- Redis が止まると、受付も止まる（回数を数えられず、エラーになる）。Redis も、サーバーの起動と一緒に動くようにしておく。
 
 ### PHP：`max_input_vars`
 
@@ -71,9 +143,19 @@ sudo timedatectl set-ntp true
 
 ### cron
 
+**Web サーバー（PHP-FPM）と同じユーザー**で動かす。
+
 ```cron
-* * * * * cd /var/www/face && php artisan schedule:run >> /dev/null 2>&1
+# /etc/cron.d/face（6つ目の欄が、動かすユーザー。PHP-FPM のプールの user と同じにする）
+* * * * * www-data cd /var/www/face && php artisan schedule:run >> /dev/null 2>&1
 ```
+
+root など、ほかのユーザーで動かすと、その日の最初のログ（`storage/logs/*.log`）や `storage/framework/cache` のファイルが、そのユーザーのものになる。すると、受付のほうからは書けず、監査ログが残らない（受付は止まらない。書けなかった分は、PHP のエラーログに出る。下の「受付の監査ログ」）。
+
+- 手で `php artisan` を動かすときと、キューのワーカーも同じ（`sudo -u www-data php artisan …`）。
+- 動かしてしまったときは、`sudo chown -R www-data:www-data storage bootstrap/cache` で戻す。
+
+確かめ方：`ps -o user= -C php-fpm8.5 | sort -u` に出る名前（`root` は親のプロセスなので除く）と、`ls -l storage/logs` の持ち主が同じであること。
 
 | 時刻 | コマンド | すること |
 | --- | --- | --- |
@@ -92,6 +174,24 @@ cron を動かせない環境でも、一覧を開いたときや、ふつうの
 ### 生体データ・入校証の鍵（`FACE_DATA_KEY`）
 
 顔の特徴量・顔写真・入校証の IDm は、この鍵で暗号化している（空なら `APP_KEY`）。**鍵をなくすと、どれも戻せない**。データベースの控えとは別の場所に、鍵も控えておく。
+
+## 出席・ログインの回数制限で、止まってしまったとき
+
+学校の中では、みんなが同じ接続元（IP）になる。だれかがわざと送り続けても、ほかの人が止まらないようにしてある。
+
+### ログインできない（「パスワードの間違いが続いたため…」）
+
+- **ログインしたことがある端末**は、暗号化したクッキー（`known-device`。180日）で見分けて、その端末だけの枠で数える。同じ回線のだれかが間違え続けても、いつもの端末からはログインできる。
+- はじめて使う端末・クッキーを消した端末は、接続元ごとに数えるので、止まることがある。時間（画面に出る分）を待つか、いつもの端末からログインする。
+- この仕組みを入れた更新の直後は、どの端末にもクッキーがない。次にログインに成功したときから効く。先に、よく使う端末で一度ずつログインし直しておく。
+
+### 出席URLで「回数が多すぎます」（429）
+
+管理者の「照合」→「出席URLの回数制限」で、その授業の「緩める」を押す。それまでに数えた回数をなかったことにして、10分間だけ、同じ接続元から送れる回数を5倍にする（`config/school.php` の `remote_limit_relief`）。過ぎたら、自動でもとに戻る。
+
+- 学籍番号ごと・ブラウザごとの枠は、緩めている間もそのまま。
+- 緩めている間は、キーワードを試し続けることへの守りが弱くなる。受付が落ち着いたら「もとに戻す」を押し、出席一覧の「要確認」も見ておく。
+- だれが・いつ緩めたかは、監査ログの `checkin.remote_limit_relief` に残る。
 
 ## 2026-12-22 の更新を入れる手順
 
@@ -191,6 +291,21 @@ CREATE TABLE past_year_trends (
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
+### 2026-12-24 の2回目の更新（レビューの指摘の修正）
+
+データは消さない（`migrate:fresh` はいらない）。`npm run build` もいらない。
+
+1. コードを入れ替える（`composer.lock` も。前のものは npm の中身になっていて、`composer install` ができなかった）。
+2. `composer install --no-dev --optimize-autoloader`
+3. サーバーの設定を変える：受付用のプール・APCu・`CACHE_LIMITER=redis`・cron のユーザー（どれも、上の「必ず設定するもの」）。
+4. `php artisan migrate --force`（`2026_12_24_000001`。`checkin_embeddings.embedding` を空にできるようにする）
+5. `php artisan optimize:clear`
+6. PHP-FPM を再起動する。キューのワーカーを動かしているなら `php artisan queue:restart`
+7. 監査ログに書けることを確かめる：受付を1回して、`storage/logs/checkin-*.log` の持ち主が、PHP-FPM のユーザーであること。
+8. 先生・管理者・カメラのいつもの端末で、一度ログインし直す（上の「出席・ログインの回数制限で、止まってしまったとき」）。
+
+使い回しの確認に使った古い特徴量（生徒ごとに新しい20件より前）は、その生徒が受け付けるたびに100件ずつ消える。受け付けない生徒の分も、これまでどおり、保持期間が過ぎれば行ごと消える。
+
 ### 本番に入れたあとは、表の変更を別のマイグレーションにする
 
 既存のマイグレーションに書き足すのは、作り直してよい開発の間だけにする。Laravel は、一度動かしたマイグレーションのファイル名を `migrations` の表に覚えていて、同じファイルは二度と動かさない。本番のデータベースができたあとで書き足すと、上の B のように、手で SQL を動かさないと列が足されない。
@@ -287,3 +402,6 @@ CREATE TABLE past_year_trends (
 | `checkin.challenge_failed` | 使い捨ての値の確認が合わなかった |
 | `checkin.challenge_limit_reached` | 使い捨ての値を発行できる数の上限に届いた。続くなら、端末の回線か保存の問題を疑う |
 | `checkin.remote_rejected` | 出席URLで断った受付 |
+| `checkin.remote_limit_relief` | 管理者が、出席URLの回数制限を緩めた（`until` がいつまでか）・もとに戻した（`until` が空） |
+
+監査ログに書けないとき（権限がない・ディスクがいっぱい）も、受付は止めない。書けなかった分は、PHP の `error_log`（`php.ini` で決めた場所。決めていなければ、Web サーバーのエラーログ）に「受付の監査ログに書けませんでした」で始まる行で残るので、続けて出ていたら、`storage/logs` の持ち主を確かめる（上の「cron」）。

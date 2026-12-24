@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\EnrollmentResult;
+use App\Enums\StudentLeaveType;
 use App\Http\Controllers\Concerns\RedirectsToLeaveForm;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
 use App\Http\Controllers\Concerns\UsesClock;
@@ -11,7 +13,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StudentLeaveEndDateRequest;
 use App\Http\Requests\Admin\StudentLeaveRequest;
 use App\Models\AcademicYear;
-use App\Models\Enrollment;
 use App\Models\Student;
 use App\Models\StudentLeave;
 use Carbon\CarbonImmutable;
@@ -47,7 +48,8 @@ class StudentLeaveController extends Controller
     {
         $data = $request->validated();
 
-        $withdrawal = $data['type'] === 'withdrawal';
+        $type = $request->type();
+        $withdrawal = $type === StudentLeaveType::Withdrawal;
         $start = CarbonImmutable::parse($data['start_date']);
         $end = ! $withdrawal && filled($data['end_date'] ?? null) ? CarbonImmutable::parse($data['end_date']) : null;
 
@@ -69,15 +71,13 @@ class StudentLeaveController extends Controller
         }
 
         // 生徒の行をロックしてから、いまの記録で確かめて、保存する。断るときは、その返事（登録したら null）
-        $refused = DB::transaction(function () use ($request, $student, $year, $enrollment, $data, $start, $end, $withdrawal): ?RedirectResponse {
+        $refused = DB::transaction(function () use ($request, $student, $year, $enrollment, $data, $type, $start, $end, $withdrawal): ?RedirectResponse {
             $this->lockStudent($student);
 
             // 年度更新で結果（進級・卒業など）が決まった在籍は、書き換えない（ロックを待つ間に決まっていることもあるので、読み直す）
             $enrollment->refresh();
             if ($withdrawal && $enrollment->result !== null) {
-                $result = Enrollment::RESULTS[$enrollment->result] ?? $enrollment->result;
-
-                return $this->backToLeaveForm($request, $student, ['start_date' => "{$year->label}の在籍は、年度末の結果（{$result}）が決まっているため、退学を登録できません。"]);
+                return $this->backToLeaveForm($request, $student, ['start_date' => "{$year->label}の在籍は、年度末の結果（{$enrollment->result->label()}）が決まっているため、退学を登録できません。"]);
             }
 
             // ほかの休学・退学と期間が重ならないように（退学の後ろに休学を入れることもできない）
@@ -87,14 +87,14 @@ class StudentLeaveController extends Controller
             }
 
             $student->leaves()->create([
-                'type' => $data['type'],
+                'type' => $type,
                 'start_date' => $start->toDateString(),
                 'end_date' => $end?->toDateString(),
                 'note' => $data['note'] ?? null,
             ]);
 
             if ($withdrawal) {
-                $enrollment->update(['result' => 'withdrawn']);
+                $enrollment->update(['result' => EnrollmentResult::Withdrawn]);
                 // 照合の対象から外す（Student::booted() が外した日時を入れ、FaceIndexObserver が照合の索引の版を上げる）
                 $student->update(['is_active' => false]);
                 $student->cards()->update(['is_active' => false]); // 入校証も使用停止（入校証そのものとタッチの記録は残す）
@@ -106,7 +106,7 @@ class StudentLeaveController extends Controller
             return $refused;
         }
 
-        $label = StudentLeave::TYPES[$data['type']];
+        $label = $type->label();
 
         return redirect()
             ->to($this->leaveEditUrl($request, $student))
@@ -180,7 +180,7 @@ class StudentLeaveController extends Controller
                 if ($year !== null) {
                     $student->enrollments()
                         ->where('academic_year_id', $year->id)
-                        ->where('result', 'withdrawn')
+                        ->where('result', EnrollmentResult::Withdrawn)
                         ->update(['result' => null]);
                 }
                 $student->update(['is_active' => true]);

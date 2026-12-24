@@ -130,7 +130,7 @@
                                         <tr><th>入学年</th><td>{{ $leaver['entered'] }}年度</td></tr>
                                         <tr><th>卒業・退学年</th><td>{{ $leaver['left'] }}年度（{{ $leaver['label'] }}）</td></tr>
                                         {{-- 退学は、年度の途中のこともあるので「○年目まで」 --}}
-                                        <tr><th>在学年数</th><td>{{ $leaver['years'] }}{{ $leaver['result'] === 'withdrawn' ? '年目まで' : '年' }}</td></tr>
+                                        <tr><th>在学年数</th><td>{{ $leaver['years'] }}{{ $leaver['result'] === \App\Enums\EnrollmentResult::Withdrawn->value ? '年目まで' : '年' }}</td></tr>
                                         <tr><th>学科</th><td>{{ $leaver['department'] }}</td></tr>
                                     </table>
                                 </div>

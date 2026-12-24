@@ -188,6 +188,22 @@ return [
         'kiosk' => ['max' => 10, 'max_per_id' => 50, 'decay_seconds' => 15 * 60],
     ],
 
+    // ログインしたことがある端末（App\Services\Auth\KnownDevices）
+    //   ログインに成功した端末に、暗号化したクッキーを置く。次からは、そのログインIDの、その端末の枠だけで数える
+    //   （rate_limits の login 回／分と、password_attempts の max 回）。同じ学校の回線（IP）のだれかがわざと間違え続けても、本人は止まらない
+    //   days … クッキーを残す日数（ログインするたびに延びる）
+    'known_devices' => [
+        'days' => 180,
+    ],
+
+    // 出席URLの回数制限を、管理者がしばらくの間だけ緩める（App\Services\Checkin\RemoteLimitRelief。管理者の「照合」→「出席URLの回数制限」）
+    //   minutes    … 緩めておく時間（分）。過ぎたら、自動でもとに戻る
+    //   multiplier … 緩めている間、出席URL＋接続元ごとの上限（rate_limits の remote_identify_link・remote_checkin_link）を何倍にするか
+    'remote_limit_relief' => [
+        'minutes' => 10,
+        'multiplier' => 5,
+    ],
+
     // 教室のカメラの画面のパスワード確認：カメラごと・IP アドレスごとの間違い（App\Services\CameraUnlock）
     //   decay_seconds 秒の間に max_attempts 回まで（合っていたら数え直す）
     'camera_unlock' => [

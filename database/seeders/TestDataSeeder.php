@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Enums\EnrollmentResult;
 use App\Models\AcademicYear;
 use App\Models\Classroom;
 use App\Models\Department;
@@ -312,7 +313,7 @@ class TestDataSeeder extends Seeder
                         [$result, $next] = Enrollment::decideNext($grade, $years, $action);
                     }
                     $path[] = [$year, $grade, $result];
-                    if (in_array($result, ['graduated', 'withdrawn'], true)) {
+                    if (in_array($result, [EnrollmentResult::Graduated, EnrollmentResult::Withdrawn], true)) {
                         $left = true;
                         break;
                     }

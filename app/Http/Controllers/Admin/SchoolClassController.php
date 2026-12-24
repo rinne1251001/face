@@ -24,6 +24,7 @@ use App\Services\LessonPlaces;
 use App\Services\PastClass;
 use App\Services\WeekTimetable;
 use App\Support\Like;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -119,7 +120,7 @@ class SchoolClassController extends Controller
         $classes = $query
             ->orderBy('name') // 同じ値どうしはクラス名の順（生徒数が同じクラスなど）
             ->orderBy('id')
-            ->paginate(config('app.per_page'))
+            ->paginate(config()->integer('app.per_page'))
             ->withQueryString();
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示や、0件のときの文に使う）
@@ -175,7 +176,7 @@ class SchoolClassController extends Controller
             'academicYear', // 画面の上の「年度更新」へのリンクに使う
             'teachers' => fn ($query) => $query->orderBy('name'), // 受け持ちの教師（0人以上）
         ]);
-        $year = $schoolClass->academicYear;
+        $year = self::yearOf($schoolClass);
 
         // クラスの生徒（このクラスの在籍）。出席番号・学科は在籍（年度ごと）にある
         //   並びは出席番号の順（数字として並べる。出席番号が未定の生徒は最後に、名前の順）
@@ -183,7 +184,7 @@ class SchoolClassController extends Controller
             ->with([
                 'department',
                 // 在籍年数：このクラスの年度までに、何年度在籍したか（留年すると学年より多くなる）
-                'student' => fn ($query) => $query->withCount(['enrollments as years_count' => fn ($query) => $query
+                'student' => fn ($query) => $query->withCount(['enrollments as years_count' => fn (Builder $query): Builder => $query
                     ->whereIn('academic_year_id', AcademicYear::query()->where('year', '<=', $year->year)->select('id'))]),
             ])
             ->orderByRaw('enrollments.attend_number is null') // 未定（null）は最後
@@ -193,12 +194,12 @@ class SchoolClassController extends Controller
 
         // このクラスの生徒の学科と人数（1つのクラスに、いくつかの学科の生徒がいることもある。学科の登録順）
         $departments = $enrollments->groupBy('department_id')->sortKeys()
-            ->map(fn ($group) => ['name' => $group->first()->department->name, 'count' => $group->count()]);
+            ->map(fn (Collection $group): array => ['name' => $group->first()?->department->name ?? '', 'count' => $group->count()]);
 
         // 1週間のカレンダーの週（月曜日）
         $today = $this->calendarToday();
         $date = match (true) {
-            $request->filled('date') => Carbon::parse((string) $request->query('date')),
+            $request->filled('date') => Carbon::parse($request->string('date')->toString()),
             $today->between($year->start_date, $year->end_date) => $today,
             default => Carbon::instance($year->start_date), // 年度の最初の日
         };
@@ -239,7 +240,7 @@ class SchoolClassController extends Controller
     // 編集画面（読み取り専用の年度のクラスなら、見るだけの画面になる）
     public function edit(SchoolClass $schoolClass): View
     {
-        return view('admin.classes.form', $this->formData($schoolClass->academicYear, $schoolClass));
+        return view('admin.classes.form', $this->formData(self::yearOf($schoolClass), $schoolClass));
     }
 
     public function update(SchoolClassRequest $request, SchoolClass $schoolClass): RedirectResponse
@@ -267,7 +268,7 @@ class SchoolClassController extends Controller
 
     public function destroy(SchoolClass $schoolClass): RedirectResponse
     {
-        $year = $schoolClass->academicYear;
+        $year = self::yearOf($schoolClass);
         $this->ensureEditable($year);
 
         // 生徒がいるクラスは削除できない（削除すると、生徒のクラスが「未定」に戻ってしまうため）
@@ -285,6 +286,12 @@ class SchoolClassController extends Controller
         return redirect()->route('admin.classes.index', ['year' => $year->year])->with('status', '削除しました。');
     }
 
+    // クラスの年度（年度を消すとクラスも消えるので、ないことはない）
+    private static function yearOf(SchoolClass $schoolClass): AcademicYear
+    {
+        return $schoolClass->academicYear ?? abort(404);
+    }
+
     // フォーム画面に渡すデータ（年度・クラスと、教室・学年・担任・受講する授業の選択肢）
     /** @return array<string, mixed> */
     private function formData(AcademicYear $year, SchoolClass $schoolClass): array
@@ -292,9 +299,9 @@ class SchoolClassController extends Controller
         $hasOld = session()->hasOldInput();
 
         // いまの担任（入力エラーで戻ってきたときは、さっき選んでいた教師）
-        $selectedTeacherIds = session()->hasOldInput()
-            ? array_map('intval', array_filter((array) old('teacher_ids', []), 'is_numeric'))
-            : ($schoolClass->exists ? $schoolClass->teachers()->pluck('teachers.id')->map(fn ($id) => (int) $id)->all() : []);
+        $selectedTeacherIds = self::intIds($hasOld
+            ? (array) old('teacher_ids', [])
+            : ($schoolClass->exists ? $schoolClass->teachers()->pluck('teachers.id')->all() : []));
 
         // 担任の候補：ログインできる教師と、いま担任になっている教師（ログインできなくても、外せるように出す）
         //   この年度が始まるまでにログインできなくなる教師（年度更新で「続けない」にした教師）は、候補に出さない

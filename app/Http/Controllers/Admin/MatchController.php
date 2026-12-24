@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\AttendanceMethod;
 use App\Http\Controllers\Concerns\ReadsSearchTerm;
 use App\Http\Controllers\Concerns\SortsList;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
@@ -38,9 +39,9 @@ class MatchController extends Controller
     //   card           … 入校証だけの受付は顔認証をしない（照合ログが残らない）ので、
     //                    照合ログの代わりに、入校証をタッチした記録（card_reads）を出す
     private const METHODS = [
-        'card_face' => '顔認証＋入校証',
-        'face' => '顔認証',
-        'card' => '入校証',
+        AttendanceMethod::CardFace->value => '顔認証＋入校証',
+        AttendanceMethod::Face->value => '顔認証',
+        AttendanceMethod::Card->value => '入校証',
     ];
 
     // 結果での絞り込みの選択肢
@@ -98,7 +99,7 @@ class MatchController extends Controller
 
         // 入校証を選んだときは、照合ログではなく、入校証をタッチした記録（card_reads）を出す
         //   どちらも「いつ（created_at）・どの生徒（student_id）」を持っているので、日時・生徒・検索の絞り込みは同じ書き方でできる
-        $isCard = $method === 'card';
+        $isCard = $method === AttendanceMethod::Card->value;
         /** @var Builder<Model> $query */
         $query = $isCard
             ? CardRead::query()->with('student')
@@ -138,7 +139,7 @@ class MatchController extends Controller
                     ->from('attendances')
                     ->whereColumn('attendances.request_id', 'card_reads.request_id')
                     ->whereColumn('attendances.student_id', 'card_reads.student_id')
-                    ->where('attendances.method', 'card')
+                    ->where('attendances.method', AttendanceMethod::Card)
                     ->where('attendances.subject_id', $subjectId)))
                 // 教師・カメラ・類似度・margin は、入校証のタッチの記録にはないので、選んでいたら1件も出さない
                 ->when($teacherId > 0 || $cameraId > 0 || $similarity !== '' || $margin !== '', fn ($w) => $w->whereRaw('1 = 0'));
@@ -235,7 +236,7 @@ class MatchController extends Controller
         $attendances = $requestIds->isEmpty()
             ? new Collection
             : Attendance::query()
-                ->where('method', 'card')
+                ->where('method', AttendanceMethod::Card)
                 ->whereIn('request_id', $requestIds)
                 ->orderBy('period')
                 ->get();

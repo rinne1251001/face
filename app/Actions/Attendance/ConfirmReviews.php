@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * 遅れて届いた打刻（needs_review）を、先生が確かめて「確認済み」にする（担当教師の出席一覧と、担任のクラスの表で共通）
- *   出欠の状態は変えない。確認の印（needs_review）だけを外し、だれが・いつ確認したかを attendance_changes に残す（action = review）
+ *   出欠の状態は変えない。確認の印（needs_review）と、食い違う打刻の時刻（conflict_at）だけを消し、だれが・いつ確認したかを attendance_changes に残す（action = review）
+ *     （conflict_at を残すと、次に別の打刻が食い違ったとき、確認済みの古い打刻の時刻が「要確認」の理由に出る。
+ *       どんな打刻が届いたかは、attendance_changes の conflict に残っている）
  *   出欠が違っていたときは、表で変えて「反映」する（ApplyManualChanges。変えたときも印は外れる）
  *
  * 行のロック：1行ずつ「印が付いている行だけ書き換える」UPDATE にする（ロックは主キーの1行だけ。範囲のロックを取らないので、
@@ -41,7 +43,7 @@ final class ConfirmReviews
                 $updated = Attendance::query()
                     ->whereKey($id)
                     ->where('needs_review', true)
-                    ->update(['needs_review' => false]); // updated_at は Eloquent が入れる
+                    ->update(['needs_review' => false, 'conflict_at' => null]); // updated_at は Eloquent が入れる
                 if ($updated !== 1) {
                     return 0; // ほかの先生が先に確認した・表から変えた
                 }

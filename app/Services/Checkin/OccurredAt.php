@@ -36,6 +36,21 @@ final readonly class OccurredAt
         return new self($at, TimeSource::ClientDelayed, $receivedAt, $clientCapturedAt, needsReview: true, expired: true);
     }
 
+    /**
+     * 送り直し：最初の送信で決めた時刻をそのまま使う（受付時間・出席と遅刻の判定を、最初の送信と同じにする）
+     *   最初の送信と違う時刻で判定すると、記録できていた受付に closed を返して、端末が「記録されなかった」と出してしまう
+     *   最初の送信がいつのものかを確かめるのは、呼ぶ側（CheckinTime::resent()）
+     *
+     * @param  CarbonImmutable  $at  最初の送信で判定に使った時刻
+     * @param  CarbonImmutable  $receivedAt  最初の送信が届いた時刻
+     */
+    public function asFirstReceived(CarbonImmutable $at, TimeSource $source, CarbonImmutable $receivedAt): self
+    {
+        return $this->expired
+            ? $this
+            : new self($at, $source, $receivedAt, $this->clientCapturedAt, needsReview: $source === TimeSource::ClientDelayed);
+    }
+
     // 端末の時刻を採用したか（ふつうの送信・遅れて届いた送信のどちらも）
     public function fromClient(): bool
     {
@@ -65,7 +80,7 @@ final readonly class OccurredAt
 
     /**
      * 受付時間の内か外かで、使う時刻を決め直す
-     *   その場の送信（Client。遅れは max_client_lag_seconds まで）なら、端末の時刻で受付時間の外でも、
+     *   その場の送信（Client・Server。遅れは max_client_lag_seconds まで）なら、かざした・写した時刻で受付時間の外でも、
      *   サーバーに届いた時刻なら内のときは、届いた時刻を使う（受付が始まる直前にかざして、始まってから届いた など）
      *   ためておいた送信（ClientDelayed）では替えない（かざした時刻と届いた時刻が何時間も違い、別の時限の打刻になってしまうため）
      *   受付時間の外・期限切れなら null（closed・expired）
@@ -80,7 +95,7 @@ final readonly class OccurredAt
         if ($isOpen($this->at)) {
             return $this;
         }
-        if ($this->source === TimeSource::Client && $isOpen($this->receivedAt)) {
+        if ($this->source !== TimeSource::ClientDelayed && $isOpen($this->receivedAt)) {
             return new self($this->receivedAt, TimeSource::Server, $this->receivedAt, $this->clientCapturedAt, $this->needsReview);
         }
 
@@ -90,8 +105,9 @@ final readonly class OccurredAt
     /**
      * この授業の記録に、先生の確認が必要の印を付けるか
      *   ・遅れて届いた打刻（needsReview）
-     *   ・端末の時刻（Client）で判定したが、サーバーに届いた時刻で判定すると出席・遅刻が変わる（受付時間の外になるときも含む）
+     *   ・その場の送信（Client・Server）で、サーバーに届いた時刻で判定すると出席・遅刻が変わる（受付時間の外になるときも含む）
      *     例：端末では 9:00:50（出席）、届いたのは 9:01:10（遅刻）。端末の時刻は端末の申告なので、境目の打刻は先生に見てもらう
+     *     端末の時計がずれていて、届いた時刻から戻した時刻（Server）で判定したときも同じ（戻した長さは端末の申告）
      *   ふつうの送信（どちらの時刻でも同じ判定）は、これまでどおり印を付けない
      */
     public function needsReviewFor(CheckinWindow $window): bool
@@ -100,7 +116,7 @@ final readonly class OccurredAt
             return true;
         }
 
-        return $this->source === TimeSource::Client
+        return $this->source !== TimeSource::ClientDelayed
             && $window->statusAt($this->at) !== $window->statusAt($this->receivedAt);
     }
 

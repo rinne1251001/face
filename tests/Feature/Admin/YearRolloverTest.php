@@ -73,7 +73,7 @@ class YearRolloverTest extends TestCase
         $this->rollOver()->assertSessionHas('status', fn (string $status): bool => str_contains($status, '卒業・退学する生徒は、2027/03/31までは、これまでどおり出席の受付ができます'));
 
         $this->assertSame(['graduated', 'promoted', 'withdrawn'], array_map(
-            static fn (Student $student): ?string => $student->enrollments()->orderBy('id')->first()?->result,
+            static fn (Student $student): ?string => $student->enrollments()->orderBy('id')->first()?->result?->value,
             [$this->graduate, $this->firstYear, $this->withdrawn],
         ));
         $this->assertActive('2027-03-31');

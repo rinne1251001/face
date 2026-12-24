@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Enums\StudentLeaveType;
 use App\Http\Controllers\Concerns\RedirectsToLeaveForm;
 use App\Models\Student;
-use App\Models\StudentLeave;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -29,10 +29,10 @@ class StudentLeaveRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'type' => ['required', Rule::in(array_keys(StudentLeave::TYPES))],
+            'type' => ['required', Rule::enum(StudentLeaveType::class)],
             'start_date' => ['required', 'date_format:Y-m-d'],
             // 休学の最終日（空なら未定）。退学のときは使わない
-            'end_date' => ['exclude_unless:type,leave', 'nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'end_date' => ['exclude_unless:type,'.StudentLeaveType::Leave->value, 'nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'note' => ['nullable', 'string', 'max:100'],
         ];
     }
@@ -54,6 +54,12 @@ class StudentLeaveRequest extends FormRequest
             'end_date' => '休学の最終日',
             'note' => 'メモ',
         ];
+    }
+
+    // 種類（チェックを通った値）
+    public function type(): StudentLeaveType
+    {
+        return StudentLeaveType::from($this->string('type')->toString());
     }
 
     // 入力エラーは、生徒の編集画面の「休学・退学」の欄に戻す（入力した値も戻す）

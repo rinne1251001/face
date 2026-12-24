@@ -86,6 +86,11 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
         Route::get('matches', [Admin\MatchController::class, 'index'])->name('matches.index');
         Route::get('matches/link', [Admin\MatchController::class, 'link'])->name('matches.link');
 
+        // 出席URLの回数制限を、しばらくの間だけ緩める・もとに戻す（同じ回線のだれかに、授業の枠を使い切られたとき）
+        Route::get('remote-links', [Admin\RemoteLinkController::class, 'index'])->name('remote-links.index');
+        Route::post('remote-links/{remoteLink}/relief', [Admin\RemoteLinkController::class, 'relieve'])->name('remote-links.relief.store');
+        Route::delete('remote-links/{remoteLink}/relief', [Admin\RemoteLinkController::class, 'restore'])->name('remote-links.relief.destroy');
+
         // 照合テスト（しきい値の調整用）
         Route::get('face/match', [Admin\FaceMatchController::class, 'show'])->name('face.match.show');
         Route::post('face/match', [Admin\FaceMatchController::class, 'match'])->name('face.match.run')->middleware('throttle:face-match');

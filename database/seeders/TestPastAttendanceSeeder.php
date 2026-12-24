@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Enums\EnrollmentResult;
 use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\Enrollment;
@@ -94,7 +95,7 @@ class TestPastAttendanceSeeder extends Seeder
             $roll = fake()->numberBetween(1, 100);
             $type = 'steady';
             foreach (self::TYPES as $name => $shares) {
-                $share = $shares[$enrollment->result === 'withdrawn' ? 1 : 0];
+                $share = $shares[$enrollment->result === EnrollmentResult::Withdrawn ? 1 : 0];
                 if ($roll <= $share) {
                     $type = $name;
                     break;

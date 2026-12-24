@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Casts\MillisecondDateTime;
 use App\Enums\TimeSource;
 use App\Models\Concerns\ReadsClock;
 use App\Services\Checkin\OccurredAt;
@@ -24,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $recorded_by_teacher_id 先生の受付の画面でタッチした（カメラ・管理者のタッチなら null）
  * @property CarbonImmutable|null $captured_at かざした時刻（回線が切れていて、あとから届いたタッチでも、かざした時刻。管理者のタッチは null）
  * @property TimeSource|null $time_source captured_at が、どの時刻か（端末の時刻・遅れて届いた端末の時刻・届いた時刻）
+ * @property \Illuminate\Support\Carbon|null $created_at サーバーに届いた時刻（送り直しでは増えないので、最初のタッチが届いた時刻）
  * @property bool $card_only 入校証のみの受付でのタッチ（このタッチで出席を記録する。入校証＋顔認証・管理者のタッチなら false）
  */
 class CardRead extends Model
@@ -44,7 +46,7 @@ class CardRead extends Model
             'camera_id' => 'integer',
             'recorded_by_teacher_id' => 'integer',
             'card_only' => 'boolean',
-            'captured_at' => 'immutable_datetime',
+            'captured_at' => MillisecondDateTime::class, // ミリ秒まで残す
             'time_source' => TimeSource::class,
         ];
     }

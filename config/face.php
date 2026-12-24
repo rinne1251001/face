@@ -79,6 +79,7 @@ return [
     //   保存しておいた値を送り直したものとみなして断る
     //   まったく同じ値の送り直しは、特徴量の HMAC（checkin_embeddings.fingerprint）で、復号せずに索引から見つける
     //   ほとんど同じ値（少しだけ変えた値）は、新しい順に max_compare 件だけ復号して比べる
+    //   比べない古い分は、特徴量を消して HMAC だけを残す（max_compare を増やしても、消した分は戻らない）
     'replay' => [
         'enabled' => (bool) env('FACE_REPLAY_ENABLED', true),
         'similarity' => (float) env('FACE_REPLAY_SIMILARITY', 0.995), // これより近ければ使い回しとみなす

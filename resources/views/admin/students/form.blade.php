@@ -270,7 +270,8 @@
             @php
                 $leaveErrors = $errors->getBag('leave');
                 $leaveInput = (array) session('leave_input', []);
-                $leaveType = $leaveInput['type'] ?? 'leave';
+                $withdrawalType = \App\Enums\StudentLeaveType::Withdrawal->value;
+                $leaveType = $leaveInput['type'] ?? \App\Enums\StudentLeaveType::Leave->value;
             @endphp
             <hr>
             <div class="form">
@@ -331,8 +332,8 @@
                         <div class="input">
                             <label for="leave-type">種類</label>
                             <select class="selectbox" id="leave-type" name="type">
-                                @foreach (\App\Models\StudentLeave::TYPES as $value => $label)
-                                    <option value="{{ $value }}" @selected($leaveType === $value)>{{ $label }}</option>
+                                @foreach (\App\Enums\StudentLeaveType::cases() as $type)
+                                    <option value="{{ $type->value }}" @selected($leaveType === $type->value)>{{ $type->label() }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -344,7 +345,7 @@
                     <div class="form-grid">
                         <div>
                             <div class="input">
-                                <label for="leave-start" id="leave-start-label">{{ $leaveType === 'withdrawal' ? '退学日' : '休学の初日' }}</label>
+                                <label for="leave-start" id="leave-start-label">{{ $leaveType === $withdrawalType ? '退学日' : '休学の初日' }}</label>
                                 <input type="date" id="leave-start" name="start_date" value="{{ $leaveInput['start_date'] ?? '' }}" required>
                             </div>
                             @foreach ($errors->get('start_date') as $message)
@@ -354,7 +355,7 @@
                         <div>
                             <div class="input">
                                 <label for="leave-end">休学の最終日<span class="note">（未定なら空欄）</span></label>
-                                <input type="date" id="leave-end" name="end_date" value="{{ $leaveInput['end_date'] ?? '' }}" @disabled($leaveType === 'withdrawal')>
+                                <input type="date" id="leave-end" name="end_date" value="{{ $leaveInput['end_date'] ?? '' }}" @disabled($leaveType === $withdrawalType)>
                             </div>
                             @foreach ($errors->get('end_date') as $message)
                                 <p class="input-error">{{ $message }}</p>
@@ -403,17 +404,18 @@
         document.addEventListener('DOMContentLoaded', () => {
             const type = document.getElementById('leave-type');
             if (!type) return;
+            const withdrawalType = @json(\App\Enums\StudentLeaveType::Withdrawal->value);
             const end = document.getElementById('leave-end');
             const startLabel = document.getElementById('leave-start-label');
             const sync = () => {
-                const withdrawal = type.value === 'withdrawal';
+                const withdrawal = type.value === withdrawalType;
                 end.disabled = withdrawal;
                 if (withdrawal) end.value = '';
                 startLabel.textContent = withdrawal ? '退学日' : '休学の初日';
             };
             type.addEventListener('change', sync);
             document.getElementById('leave-form').addEventListener('submit', (e) => {
-                if (type.value === 'withdrawal' && !confirm('退学を登録すると、照合の対象から外し、入校証を使用停止にします。登録しますか？')) {
+                if (type.value === withdrawalType && !confirm('退学を登録すると、照合の対象から外し、入校証を使用停止にします。登録しますか？')) {
                     e.preventDefault();
                 }
             });

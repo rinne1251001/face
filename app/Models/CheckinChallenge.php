@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Casts\MillisecondDateTime;
 use App\Models\Concerns\ReadsClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -42,9 +43,9 @@ class CheckinChallenge extends Model
             'camera_id' => 'integer',
             'teacher_id' => 'integer',
             'remote_link_id' => 'integer',
-            'issued_at' => 'immutable_datetime',
-            'expires_at' => 'immutable_datetime',
-            'used_at' => 'immutable_datetime',
+            'issued_at' => MillisecondDateTime::class, // ミリ秒まで残す
+            'expires_at' => MillisecondDateTime::class,
+            'used_at' => MillisecondDateTime::class,
         ];
     }
 

@@ -20,6 +20,7 @@ use Illuminate\Validation\Rule;
 //     ・教師コピー … 画面に出ていた教師（listed）のうち、チェック（copy）を外した教師のID（teachers_off）
 //   クラスや授業が多い年度だと項目が1000個を超えることがあるので、最後まで届いていなければ、チェックする前に断る（RequiresFormEnd）
 //   コピー元の年度（いちばん新しい年度）と進級の対象は、コントローラーでも使うので from()・targets() で渡す
+//   チェックを通った値は、型の決まった形で渡す（yearAttributes()・adjustments()・teachersOff()・classRows()・subjectRows()）
 class AcademicYearRequest extends FormRequest
 {
     use RequiresFormEnd; // フォームの最後の印（form_end）がなければ、保存しない
@@ -143,6 +144,84 @@ class AcademicYearRequest extends FormRequest
             'subjects.*.name' => ':position行目の授業名',
             'subjects.*.grade' => ':position行目の授業の学年',
         ];
+    }
+
+    /** @return array{year: int, start_date: string, end_date: string} 登録する年度（academic_years の列。チェックを通った値） */
+    public function yearAttributes(): array
+    {
+        $data = $this->safe();
+
+        return [
+            'year' => $data->integer('year'),
+            'start_date' => $data->string('start_date')->toString(),
+            'end_date' => $data->string('end_date')->toString(),
+        ];
+    }
+
+    /**
+     * 個別調整（生徒ID => 処理と、留年のときの次の年度の学年。学年の指定がなければ null）
+     *
+     * @return array<int, array{action: string, grade: int|null}>
+     */
+    public function adjustments(): array
+    {
+        $adjustments = [];
+        foreach ($this->validatedRows('adjustments') as $row) {
+            $action = $row['action'] ?? null;
+            if (is_string($action)) {
+                $adjustments[self::toInt($row['student_id'] ?? null)] = ['action' => $action, 'grade' => self::toIntOrNull($row['grade'] ?? null)];
+            }
+        }
+
+        return $adjustments;
+    }
+
+    /** @return list<int> 「教師コピー」のチェックを外した教師の ID */
+    public function teachersOff(): array
+    {
+        return array_values(array_map(self::toInt(...), (array) $this->safe()->input('teachers_off', [])));
+    }
+
+    /** @return list<array{name: string, grade: int, classroom_id: int|null}> 新しい年度のクラス */
+    public function classRows(): array
+    {
+        return array_map(static fn (array $row): array => [
+            'name' => self::toText($row['name'] ?? null),
+            'grade' => self::toInt($row['grade'] ?? null),
+            'classroom_id' => self::toIntOrNull($row['classroom_id'] ?? null),
+        ], $this->validatedRows('classes'));
+    }
+
+    /** @return list<array{name: string, grade: int, rooms_by_class?: bool}> 新しい年度の授業（rooms_by_class は、コピー元がある行だけ。なければ列の既定値） */
+    public function subjectRows(): array
+    {
+        return array_map(static fn (array $row): array => [
+            'name' => self::toText($row['name'] ?? null),
+            'grade' => self::toInt($row['grade'] ?? null),
+            ...(isset($row['rooms_by_class']) ? ['rooms_by_class' => (bool) $row['rooms_by_class']] : []),
+        ], $this->validatedRows('subjects'));
+    }
+
+    /** @return list<array<array-key, mixed>> 表の行（チェックを通った値だけ） */
+    private function validatedRows(string $key): array
+    {
+        return array_values(array_filter((array) $this->safe()->input($key, []), is_array(...)));
+    }
+
+    // チェックを通った値（integer・string のルール）を、型の決まった値にする
+    private static function toInt(mixed $value): int
+    {
+        return is_numeric($value) ? (int) $value : 0;
+    }
+
+    private static function toIntOrNull(mixed $value): ?int
+    {
+        return is_numeric($value) ? (int) $value : null;
+    }
+
+    private static function toText(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : '';
     }
 
     // コピー元の年度（いちばん新しい年度。最初の年度を作るときは null）

@@ -95,7 +95,8 @@ return new class extends Migration
             $table->foreignId('student_id')->constrained('students')->cascadeOnDelete(); // この特徴量で照合した相手の生徒
             $table->foreignId('match_log_id')->nullable()->constrained('match_logs')->nullOnDelete();
             $table->uuid('request_id');
-            $table->text('embedding');
+            // 比べるのは、生徒ごとに新しい max_compare 件だけなので、それより古い分は特徴量を消して（null）、下の fingerprint だけを残す（ReplayGuard::forgetOldEmbeddings()）
+            $table->text('embedding')->nullable();
             // 正規化した特徴量の HMAC（鍵は生体データ用の鍵 FACE_DATA_KEY から作る。空なら APP_KEY。App\Services\Face\FaceDataEncrypter）
             // まったく同じ値の送り直しを、復号せずに索引で見つける
             $table->char('fingerprint', 64);

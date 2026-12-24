@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Casts\MillisecondDateTime;
 use App\Enums\TimeSource;
 use App\Models\Concerns\ReadsClock;
 use Carbon\CarbonImmutable;
@@ -66,7 +67,7 @@ class MatchLog extends Model
             'live_score' => 'float',
             'spoof' => 'boolean',
             'replay' => 'boolean',
-            'captured_at' => 'immutable_datetime',
+            'captured_at' => MillisecondDateTime::class, // ミリ秒まで残す
             'time_source' => TimeSource::class,
         ];
     }

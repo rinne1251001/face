@@ -50,32 +50,21 @@ final readonly class MatchFace
     ) {}
 
     /**
-     * 同じ request_id の送信が、すでにこの端末から届いていたか（照合ログがある）
-     *   返事だけが回線で失われて、端末が送り直した受付。最初の送信は受け付けてよいと確かめたあとで照合しているので、
-     *   そのあとで一時停止・受付の方法の切り替えがあっても、断らずに handle() の手順 0（再送）に進めてよい
-     *   （Camera\MatchController::store()。中身が最初の送信と同じかは、手順 0 の fromExistingLog() が確かめる）
+     * 同じ request_id の最初の送信が、この端末から届いていれば、その照合ログ（なければ null）
+     *   返事だけが回線で失われて、端末が送り直した受付。最初の送信は、受け付けてよいと確かめたあとで照合しているので、
+     *     ・そのあとで一時停止・受付の方法の切り替えがあっても、断らずに handle() の手順 0（再送）に進めてよい
+     *     ・判定には、最初の送信で決めた時刻を使う（CheckinTime::resent()。記録できていたのに「受付時間外」と返さないように）
+     *   別の端末の受付なら null（そのまま進めると、手順 0 が 409 にする）
+     *   中身が最初の送信と同じか（特徴量・使い捨ての値）と、いつの送信かは、手順 0 の fromExistingLog() が確かめる
+     *     handle() には、最初の送信の時刻に直す前の OccurredAt を渡す（この送信が届いた時刻で、送り直しの期限を確かめるため）
      *
      * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
      */
-    public function wasReceived(string $requestId, array $source): bool
-    {
-        return $this->firstReceivedAt($requestId, $source) !== null;
-    }
-
-    /**
-     * 同じ request_id の最初の送信が、この端末から届いた時刻（届いていなければ null）
-     *   出席URLは、判定に使う時刻がサーバーに届いた時刻なので、送り直しが受付時間を過ぎて届いても、
-     *   最初の送信が届いた時刻で判定し直す（RemoteCheckinController::store()。記録できていたのに「受付は終わりました」と出さないように）
-     *
-     * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source
-     */
-    public function firstReceivedAt(string $requestId, array $source): ?CarbonImmutable
+    public function firstLog(string $requestId, array $source): ?MatchLog
     {
         $log = MatchLog::query()->where('request_id', $requestId)->first();
 
-        return $log !== null && $log->isFrom($source) && $log->created_at !== null
-            ? CarbonImmutable::instance($log->created_at)
-            : null;
+        return $log?->isFrom($source) === true ? $log : null;
     }
 
     /**
@@ -84,6 +73,7 @@ final readonly class MatchFace
      * @param  Student|null  $cardOwner  入校証の持ち主（入校証を使わない受付なら null。出席URLは、学籍番号の生徒）
      * @param  list<int>  $candidateIds  入校証あり：持ち主と比べる相手（持ち主は含めない）／入校証なし：照合する候補（この中にいなければ unknown）
      * @param  array{teacher_id: int}|array{camera_id: int}|array{remote_link_id: int}  $source  だれの受付か（照合ログに入れる）
+     * @param  OccurredAt  $occurred  判定に使う時刻（送り直しなら、最初の送信の時刻に直す前のもの。firstLog()）
      * @param  array{ip_address?: string|null, user_agent?: string|null, device_hash?: string|null}  $client  照合ログに残す、送ってきた端末の情報（出席URLのときだけ渡す）
      */
     #[\NoDiscard('照合の結果（status）を見ないと、本人か確かめずに記録してしまいます')]
