@@ -11,6 +11,7 @@ use App\Services\SchoolCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
 // テスト用の、過去の年度と、今年度の初めからの出席記録（生徒の分析の「推移が似ている卒業生・退学生」の確認用）
@@ -46,6 +47,9 @@ class TestPastAttendanceSeeder extends Seeder
             $total += $this->seedYear($year, $calendar, $monthStats);
         }
         $this->command?->info("過去の年度と、今年度の初めからの出席記録：{$total}件");
+
+        // 終わった年度の推移を数えておく（ふだんは夜に数える。すぐに画面で確かめられるように）
+        Artisan::call('attendance:past-trends', ['--fresh' => true]);
     }
 
     private function seedYear(AcademicYear $year, SchoolCalendar $calendar, AttendanceMonthStats $monthStats): int

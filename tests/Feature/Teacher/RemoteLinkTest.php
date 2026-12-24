@@ -144,18 +144,50 @@ class RemoteLinkTest extends TestCase
         CalendarDay::query()->create(['date' => '2027-01-20', 'timetable_date' => null]);          // 休校
         CalendarDay::query()->create(['date' => '2027-01-23', 'timetable_date' => '2027-01-20']); // 土曜に、水曜の時間割（振替）
 
-        $this->store(['date' => '2027-01-13', 'period' => 2])->assertSessionHasNoErrors();
-        $this->store(['date' => '2027-01-23'])->assertSessionHasNoErrors();
+        $this->storeOutsideTerm(['date' => '2027-01-13', 'period' => 2]);
+        $this->storeOutsideTerm(['date' => '2027-01-23']);
         $this->store(['date' => '2027-01-13', 'period' => 3])->assertSessionHasErrors([
             'period' => '1/13（水）の3限に、この授業はありません。この授業の時間割は「水曜 1〜2限」です（祝日・休校・授業変更でなくなった日は発行できません）。',
         ]);
         $this->store(['date' => '2027-01-14'])->assertSessionHasErrors('period'); // 木曜
         $this->store(['date' => '2027-01-20'])->assertSessionHasErrors('period'); // 休校
-        $this->store(['date' => '2026-12-23'])->assertSessionHasNoErrors();
-        $this->store(['date' => '2027-02-24'])->assertSessionHasNoErrors();
+        $this->storeOutsideTerm(['date' => '2026-12-23']);
+        $this->storeOutsideTerm(['date' => '2027-02-24']);
         $this->store(['date' => '2027-04-07'])->assertSessionHasErrors('period'); // 次の年度
 
         $this->assertSame(4, RemoteLink::query()->count());
+    }
+
+    // 期間の外の日は、確かめてから発行する。確かめたのとは別の日・別の授業に変えて送ったら、もう一度聞く
+    public function test_asks_before_issuing_outside_the_term(): void
+    {
+        $this->subject->update(['start_date' => '2026-04-01', 'end_date' => '2026-09-30']);
+        $message = "2026/12/23（水）は、「{$this->subject->name}」の授業の期間（4月1日 - 9月30日）の外です。";
+
+        $page = $this->from(route('teacher.remote-links.create'))->followingRedirects()->store(['date' => '2026-12-23', 'keyword' => 'さくら'])->assertOk()
+            ->assertSee('<dialog id="outside-term"', false)
+            ->assertSeeText([$message, '出席を取らなかった受講生は欠席になります', 'この日で発行する'])
+            ->assertSee('name="outside_term_ok" value="'.$this->subject->id.'|2026-12-23"', false);
+        $this->assertSame(['2026-12-23', 'さくら'], [$this->formValues($page)['date'], $this->formValues($page)['keyword']]); // 入力はそのまま
+        $this->assertSame(0, RemoteLink::query()->count());
+
+        $this->store(['date' => '2026-12-30', 'outside_term_ok' => $this->subject->id.'|2026-12-23'])->assertSessionHasErrors('outside_term');
+        $this->store(['date' => '2026-12-23', 'outside_term_ok' => $this->subject->id.'|2026-12-23'])->assertSessionHasNoErrors();
+        $link = RemoteLink::query()->sole();
+
+        // 編集：コマを変えなければ聞かない。期間の外の別の日に変えるときは、また聞く
+        $update = fn (array $values): TestResponse => $this->put(route('teacher.remote-links.update', $link), $this->values($values));
+        $update(['date' => '2026-12-23', 'keyword' => 'もみじ'])->assertSessionHasNoErrors();
+        $this->assertSame('もみじ', $link->refresh()->keyword);
+        $this->from(route('teacher.remote-links.edit', $link))->followingRedirects();
+        $update(['date' => '2026-12-30'])->assertOk()->assertSeeText('この日に変える');
+        $update(['date' => '2026-12-30', 'outside_term_ok' => $this->subject->id.'|2026-12-30'])->assertSessionHasNoErrors();
+        $this->assertSame('2026-12-30', $link->refresh()->date);
+
+        // 期間の中の日は、聞かない
+        $this->subject->update(['end_date' => '2027-03-31']);
+        $this->store()->assertSessionHasNoErrors();
+        $this->get(route('teacher.remote-links.create'))->assertOk()->assertDontSee('<dialog id="outside-term"', false);
     }
 
     // 授業を選んだときに日付の欄に入れる日：担当する曜日の、いちばん近い授業の日。期間が終わっている授業は、曜日だけで決める
@@ -281,6 +313,14 @@ class RemoteLinkTest extends TestCase
     private function store(array $values = []): TestResponse
     {
         return $this->post(route('teacher.remote-links.store'), $this->values($values));
+    }
+
+    // 授業の期間の外の日に、確かめてから発行する
+    /** @param  array<string, mixed>  $values */
+    private function storeOutsideTerm(array $values): void
+    {
+        $this->store($values)->assertSessionHasErrors('outside_term');
+        $this->store($values + ['outside_term_ok' => $this->subject->id.'|'.$values['date']])->assertSessionHasNoErrors();
     }
 
     /**

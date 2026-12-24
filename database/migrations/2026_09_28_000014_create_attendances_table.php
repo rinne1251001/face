@@ -96,10 +96,25 @@ return new class extends Migration
             $table->mediumText('payload')->nullable();
             $table->unique(['subject_id', 'month']);
         });
+
+        // 終わった年度の、生徒ごとの月別の出席率・公欠率・遅刻率・欠席率（年度・学年ごとに1行。App\Services\PastYearTrends）
+        //   生徒の分析の「推移が似ている卒業生・退学生」で使う。夜のうちに数えておき、画面は読むだけにする
+        //   source  … 数えたときの、もとの状態の印（変わっていたら、次の夜に数え直す）
+        //   payload … 生徒ID => 線 => 割合（年度の月の順）の JSON
+        Schema::create('past_year_trends', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('academic_year_id')->constrained()->cascadeOnDelete();
+            $table->unsignedTinyInteger('grade');
+            $table->string('source', 100);
+            $table->mediumText('payload');
+            $table->timestamp('built_at');
+            $table->unique(['academic_year_id', 'grade']);
+        });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('past_year_trends');
         Schema::dropIfExists('attendance_month_stats');
         Schema::dropIfExists('attendance_changes');
         Schema::dropIfExists('attendances');

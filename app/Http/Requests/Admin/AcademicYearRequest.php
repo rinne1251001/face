@@ -99,6 +99,7 @@ class AcademicYearRequest extends FormRequest
             'subjects' => ['array', 'max:500'],
             'subjects.*.name' => ['required', 'string', 'max:100'],
             'subjects.*.grade' => ['required', 'integer', "between:1,{$maxGrade}"],
+            'subjects.*.rooms_by_class' => ['sometimes', 'boolean'], // コピー元の値（「追加」した行にはない）
         ];
 
         // 期間は、前の年度と重ならないようにする

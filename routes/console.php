@@ -23,6 +23,11 @@ Schedule::command('records:prune')->dailyAt('03:10')->withoutOverlapping();
 //   cron がない環境でも、古い記録を消すときと、一覧を開いたときに進む
 Schedule::command('match-logs:aggregate')->dailyAt('00:30')->withoutOverlapping();
 
+// 終わった年度の、生徒ごとの月別の出席率などを数えておく（生徒の分析の「推移が似ている卒業生・退学生」。PastYearTrends）
+//   数えるのは、まだ数えていない年度と、過去の出席を変えた年度だけ（ふだんは年に1回）
+//   cron がない環境では、1日1回の処理（App\Jobs\PruneExpiredRecords）が、少しずつ進める
+Schedule::command('attendance:past-trends')->dailyAt('01:00')->withoutOverlapping();
+
 // 顔が似ている生徒どうしの紐づけを、必要なときだけ計算し直す（照合の索引の版が変わっていて、まだ計算していないとき）
 //   受付の通信のあとでは、授業の時間帯は計算せず、それ以外の時間も変わった生徒の分しか計算しない
 //   （FaceLookalikes::refreshAfterCheckin()）。授業の時間帯に写真を変えたときや、キャッシュを消した直後などに

@@ -29,6 +29,22 @@
     .copy-button.is-copied {
         color: var(--color-font-light);
     }
+    /* 授業の期間の外の日のときの確認 */
+    #outside-term .flash-modal-content {
+        display: grid;
+        gap: 16px;
+        padding: 32px 24px;
+    }
+    #outside-term h2 {
+        color: var(--color-main);
+        font-weight: bold;
+    }
+    #outside-term p {
+        text-align: left;
+    }
+    #outside-term .button-group {
+        justify-content: center;
+    }
     .records {
         margin-top: 40px;
         display: grid;
@@ -80,7 +96,7 @@
             {{-- 1コマ（授業・日付・時限）に1本。授業は、今年度の、自分が担当する曜日がある授業（編集のときは、その出席URLの授業も）
                  授業名には、自分が担当する曜日と時限だけを添える（$dayLabels。RemoteLinkController::dayLabels()）
                  この出席URLで記録した出席があるときは、授業・日付・時限は変えられない（受付時間とキーワードは変えられる。RemoteLinkRequest） --}}
-            <form class="form" method="POST" action="{{ $link->exists ? route('teacher.remote-links.update', $link) : route('teacher.remote-links.store') }}">
+            <form class="form" id="remote-link-form" method="POST" action="{{ $link->exists ? route('teacher.remote-links.update', $link) : route('teacher.remote-links.store') }}">
                 @csrf
                 @if ($link->exists)
                     @method('PUT')
@@ -121,6 +137,9 @@
                             <input type="date" id="date" name="date" value="{{ old('date', $link->date) }}" required>
                         </div>
                         @error('date')
+                            <p class="input-error">{{ $message }}</p>
+                        @enderror
+                        @error('outside_term')
                             <p class="input-error">{{ $message }}</p>
                         @enderror
                     </div>
@@ -203,10 +222,33 @@
         </div>
     </main>
 
+    {{-- 授業の期間の外の日のときの確認（RemoteLinkRequest が outside_term のエラーで戻したとき。下のスクリプトで、開いたらすぐに出す）
+         「発行する」を押すと、確かめた印（outside_term_ok）を付けて、上のフォームをそのまま送る --}}
+    @error('outside_term')
+        <dialog id="outside-term" class="flash-modal" aria-labelledby="outside-term-title">
+            <div class="flash-modal-content">
+                <h2 id="outside-term-title">授業の期間の外の日です</h2>
+                <p>{{ $message }}</p>
+                <p>この日に1人でも出席を記録すると、授業があった日として数えるので、出席を取らなかった受講生は欠席になります。</p>
+                <div class="button-group">
+                    <button type="button" class="btn-white" id="outside-term-back">戻って直す</button>
+                    <button class="btn" form="remote-link-form" name="outside_term_ok" value="{{ \App\Http\Requests\Teacher\RemoteLinkRequest::outsideTermKey((int) old('subject_id'), (string) old('date')) }}">{{ $link->exists ? 'この日に変える' : 'この日で発行する' }}</button>
+                </div>
+            </div>
+        </dialog>
+    @enderror
+
 @endsection
 @push('scripts')
     @include('teacher.remote-links.partials.copy-script')
     <script nonce="{{ Vite::cspNonce() }}">
+        // 授業の期間の外の日のときの確認（戻してきたときだけある）
+        {
+            const dialog = document.getElementById('outside-term');
+            dialog?.showModal();
+            document.getElementById('outside-term-back')?.addEventListener('click', () => dialog.close());
+        }
+
         // 授業を選んだら、日付の欄に、その授業の次の日付を入れる（先生が日付を変えたあとは、そのままにする）
         {
             const date = document.getElementById('date');

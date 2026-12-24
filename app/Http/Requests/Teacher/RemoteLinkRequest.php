@@ -18,6 +18,9 @@ use Illuminate\Validation\Validator;
 //   ・授業は、自分が担当している授業だけ
 //   ・その日のその時限に、この授業があること（曜日・祝日・休校・クラスの授業変更。生徒の受付と同じ LessonGate::hasRemoteLesson()）
 //     授業の期間（前期など）の外でも、曜日と時限が時間割どおりなら発行できる（補講など）
+//     ただし、日付の間違いのこともあるので、そのまま発行せずに画面で確かめる（outside_term のエラーで戻すと、form.blade.php が確認を出す）
+//       確認で「発行する」を押すと、outside_term_ok に「授業ID|日付」（outsideTermKey()）が入って、もう一度送られてくる
+//       編集で、コマ（授業・日付・時限）を変えていないときは、発行したときに確かめてあるので、聞かない
 //   ・1コマ（授業・日付・時限）に1本
 //   ・受付時間（opens_at 〜 closes_at）は先生が自由に決める（教室のカメラの受付時間とは別）。終わりは始まりより後
 //   ・この出席URLで記録した出席があるときは、授業・日付・時限を変えられない（記録が別のコマの出席URLにつながってしまうため）
@@ -42,6 +45,7 @@ class RemoteLinkRequest extends FormRequest
             'opens_at' => ['required', 'date_format:H:i'],
             'closes_at' => ['required', 'date_format:H:i', 'after:opens_at'],
             'keyword' => ['required', 'string', 'max:'.RemoteLink::KEYWORD_MAX],
+            'outside_term_ok' => ['nullable', 'string', 'max:50'], // 授業の期間の外の日でもよいと、確かめた印
         ];
     }
 
@@ -68,7 +72,7 @@ class RemoteLinkRequest extends FormRequest
     }
 
     /**
-     * ほかのルールを通ったあとで、担当の授業か・授業があるコマか・1コマに1本かを確かめる
+     * ほかのルールを通ったあとで、担当の授業か・授業があるコマか・1コマに1本か・授業の期間の外でもよいかを確かめる
      *
      * @return list<callable(Validator): void>
      */
@@ -112,9 +116,29 @@ class RemoteLinkRequest extends FormRequest
                     ->exists();
                 if ($taken) {
                     $validator->errors()->add('period', 'このコマの出席URLは、もう発行されています。一覧から編集してください。');
+
+                    return;
+                }
+
+                if (! $lessonGate->hasLesson($subject, $day, $period)
+                    && ! ($current?->isForLesson($subject->id, $date, $period) ?? false)
+                    && $this->string('outside_term_ok')->toString() !== self::outsideTermKey($subject->id, $date)) {
+                    $validator->errors()->add('outside_term', sprintf(
+                        '%s（%s）は、「%s」の授業の期間（%s）の外です。',
+                        $day->format('Y/n/j'),
+                        Subject::DAYS[$day->dayOfWeekIso],
+                        $subject->name,
+                        $subject->term_label,
+                    ));
                 }
             },
         ];
+    }
+
+    // 授業の期間の外の日でもよいと確かめた印（ほかの授業・日付に変えて送ったら、もう一度確かめるように、授業と日付を入れる）
+    public static function outsideTermKey(int $subjectId, string $date): string
+    {
+        return "{$subjectId}|{$date}";
     }
 
     /**

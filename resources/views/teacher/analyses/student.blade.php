@@ -148,7 +148,7 @@
                         @endforelse
 
                         @unless ($similar['complete'])
-                            <p class="muted">過去の年度の出席を集計している途中です。画面を開き直すと、続きを集計して、残りの年度とも比べます。</p>
+                            <p class="muted">過去の年度のうち、まだ集計していない年度があります。夜のあいだに集計するので、その年度の生徒とは、明日から比べます。</p>
                         @endunless
                     @endif
                 </div>

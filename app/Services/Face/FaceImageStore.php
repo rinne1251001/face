@@ -68,13 +68,9 @@ final readonly class FaceImageStore
         if ($image === false) {
             throw $fail();
         }
-        try {
-            ob_start();
-            $ok = imagejpeg($image, null, $this->jpegQuality);
-            $jpeg = (string) ob_get_clean();
-        } finally {
-            imagedestroy($image);
-        }
+        ob_start();
+        $ok = imagejpeg($image, null, $this->jpegQuality);
+        $jpeg = (string) ob_get_clean();
         if (! $ok || $jpeg === '') {
             throw $fail();
         }

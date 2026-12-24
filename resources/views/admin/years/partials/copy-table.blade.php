@@ -2,6 +2,7 @@
      $field … 送信するときの名前（'classes' か 'subjects'）
      $label … 名前の列の見出し
      $rows  … 最初から出しておく行（['copy' => 1, 'name' => '1T1', 'grade' => 1, 'classroom_id' => 3] の配列）
+               授業の行の rooms_by_class（クラスごとの時間割にするか）は、欄を出さずに、コピー元の値をそのまま送る
      $classrooms … 教室の一覧を渡したときだけ「ホームルームの教室」の列を出す（クラスコピー。授業コピーでは null を渡す） --}}
 @php
     $classrooms ??= null;
@@ -18,6 +19,9 @@
                     <td>
                         {{-- added … この行は送信の対象（予備の行と区別するための印） --}}
                         <input type="hidden" name="{{ $field }}[{{ $i }}][added]" value="1">
+                        @isset($row['rooms_by_class'])
+                            <input type="hidden" name="{{ $field }}[{{ $i }}][rooms_by_class]" value="{{ (int) $row['rooms_by_class'] }}">
+                        @endisset
                         <label class="checkbox">
                             <input type="checkbox" name="{{ $field }}[{{ $i }}][copy]" value="1" @checked(! empty($row['copy'])) aria-label="コピーする">
                             <svg><use href="#check" /></svg>

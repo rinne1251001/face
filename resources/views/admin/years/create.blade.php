@@ -146,7 +146,7 @@
             // 入力エラーで戻ってきたときは、さっき入力していた行。そうでなければ、コピー元の年度のクラス・授業
             $rowsFor = fn (string $field, $source) => session()->hasOldInput()
                 ? collect((array) old($field, []))->filter(fn ($row) => is_array($row) && ! empty($row['added']))->values()->all()
-                : $source->map(fn ($item) => ['copy' => 1, 'name' => $item->name, 'grade' => $item->grade, 'classroom_id' => $item->classroom_id ?? null])->all();
+                : $source->map(fn ($item) => ['copy' => 1, 'name' => $item->name, 'grade' => $item->grade, 'classroom_id' => $item->classroom_id ?? null, 'rooms_by_class' => $item->rooms_by_class ?? null])->all();
         @endphp
 
         {{-- novalidate：隠れているステップの入力欄でブラウザのチェックが止まらないように、チェックはサーバーに任せる --}}
@@ -327,7 +327,7 @@
                     </div>
                 </div>
 
-                {{-- 5. 授業コピー（名前と学年だけ。期間・時間割・担当は、あとで授業の画面から登録する） --}}
+                {{-- 5. 授業コピー（名前と学年と、クラスごとの時間割にするか。期間・時間割・担当は、あとで授業の画面から登録する） --}}
                 <div class="form">
                     <div>授業コピー</div>
                     @include('admin.years.partials.copy-table', [

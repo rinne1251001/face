@@ -5,6 +5,8 @@
 #   tests-sqlite   … ふだんのテスト（phpunit.xml のとおり、SQLite のメモリ上の DB）
 #   tests-mariadb  … 同じテストを MariaDB で（本番と同じ種類の DB。READ COMMITTED・一意制約違反の読み直しなど、
 #                     MySQL・MariaDB だけの動きを確かめる。tests/Feature/Database/AttendanceWritesTest.php）
+#   js             … JavaScript のテスト（Vitest。受付を端末にためておく・送り直す処理。tests/js/）
+#                     手元では npm ci のあとで npm test（Node.js 22.12 以上）
 #   時間がかかる負荷テスト（グループ load）は、phpunit.xml でふだんは外している
 name: tests
 
@@ -25,6 +27,17 @@ env:
   PHP_EXTENSIONS: gd, intl, mbstring, pdo_sqlite, pdo_mysql, bcmath, zip
 
 jobs:
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   pint:
     runs-on: ubuntu-latest
     steps:

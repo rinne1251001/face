@@ -78,14 +78,16 @@ sudo timedatectl set-ntp true
 | 時刻 | コマンド | すること |
 | --- | --- | --- |
 | 0:30 | `match-logs:aggregate` | 照合ログを日ごとに集計する（顔写真の一覧の成功率・そっくり一覧の件数） |
+| 1:00 | `attendance:past-trends` | 終わった年度の、生徒ごとの月別の出席率などを数えておく（生徒の分析の「推移が似ている卒業生・退学生」）。まだ数えていない年度と、過去の出席を変えた年度だけ |
 | 3:00 | `roster:year-end` | 年度が終わって、卒業・退学した生徒を停止し、続けない教師の「ログイン可」を外す（年度更新で決めておいた日になった人だけ） |
 | 3:10 | `records:prune` | 保持期間を過ぎた記録・データベースに行がない顔写真のファイル・期限が切れたキャッシュを消す |
 | 10分ごと | `faces:lookalikes --if-stale` | 顔が似ている生徒どうしの紐づけを、必要なときだけ計算し直す |
 
-cron を動かせない環境でも、一覧を開いたときや、ふつうのリクエストをきっかけに少しずつ進む（`roster:year-end` と `records:prune` は、同じきっかけで続けて動く）。
+cron を動かせない環境でも、一覧を開いたときや、ふつうのリクエストをきっかけに少しずつ進む（`roster:year-end`・`records:prune`・`attendance:past-trends` は、同じきっかけで続けて動く。授業の時間帯には動かない）。
 
 - 行がない顔写真のファイルは、置いてから1日たったものだけを消す。`face_samples` に写真の行が1つもないときは、何も消さずに `storage/logs/laravel-*.log` に残す（つなぐデータベースを間違えたときのため）。
 - 期限が切れたキャッシュは、動かしたサーバーの分だけを消す。Web サーバーが2台以上なら、それぞれで cron を動かす。
+- 「推移が似ている卒業生・退学生」は、画面を開いたときには数えない。過去の年度の編集を許可して直した出欠は、次の日から反映される。すぐに反映したいときや、データベースを直接直したときは、授業のない時間に `php artisan attendance:past-trends --fresh` を動かす。
 
 ### 生体データ・入校証の鍵（`FACE_DATA_KEY`）
 
@@ -137,6 +139,66 @@ cron を動かせない環境でも、一覧を開いたときや、ふつうの
 ### 2026-12-23 の2回目の更新（受講の期間など）
 
 受講の表（`2026_09_28_000013`）に開始日と終了日を足し、生徒の外部キー（`000010`・`000012`）を変えたので、データベースを作り直す。上の「2026-12-23 の更新」の 1・3〜7 をもう一度する（`.env`・`php.ini` の変更と `npm run build` はいらない）。
+
+### 2026-12-24 の更新（クラスごとの時間割・似ている卒業生の夜の集計など）
+
+表と列が増えている。どれも**既存のマイグレーションに組み込んである**ので、もう動いているデータベースでは、`php artisan migrate` をしても「Nothing to migrate」と出るだけで、足されない。足さないまま新しいコードを動かすと、授業の画面などがエラーになる。A か B のどちらかをする。
+
+| ファイル | 増えたもの |
+| --- | --- |
+| `2026_09_28_000006` | 表 `past_classes` |
+| `2026_09_28_000007` | `subjects.rooms_by_class` |
+| `2026_09_28_000014` | `attendances.conflict_at`・表 `past_year_trends` |
+| `2026_09_28_000016` | `match_logs.device_hash`（前に渡した `2026_09_28_000017_add_device_hash_to_match_logs_table.php` は、ここに入れたので消す。もう動かしてあれば、列はそのままでよい） |
+
+1. コードを入れ替えて、`2026_09_28_000017_add_device_hash_to_match_logs_table.php` が残っていれば消す。
+2. `npm ci && npm run build`（受付の画面の JavaScript が変わっている）
+3. `php artisan optimize:clear`
+4. データベースを、A か B で新しくする。
+   - **A. 作り直す（いまあるデータはすべて消える）**：`php artisan migrate:fresh --seed`（使う Seeder に合わせる）→ `php artisan cache:clear`
+   - **B. データを残す**：控えを取ってから、下の SQL を1回だけ動かす。
+5. `php artisan attendance:past-trends`（終わった年度の推移を、はじめの1回だけ手で数える。終わるまで、生徒の分析の「推移が似ている卒業生・退学生」には、数えていない年度の生徒が出ない。授業のない時間に動かす）
+6. キューのワーカーを動かしているなら `php artisan queue:restart`
+7. 開いたままの受付の画面を読み込み直す。
+
+B の SQL（MariaDB・MySQL）。12/23 の2回目の更新まで入れてあるデータベースに足す分。12/24 の途中の版を入れていて、もう入っているものは、その文を飛ばす（`SHOW COLUMNS FROM subjects` などで確かめる）。
+
+```sql
+ALTER TABLE subjects ADD COLUMN rooms_by_class TINYINT(1) NOT NULL DEFAULT 1 AFTER grade;
+ALTER TABLE attendances ADD COLUMN conflict_at TIMESTAMP(3) NULL AFTER client_captured_at;
+-- 2026_09_28_000017 を動かしていないときだけ：ALTER TABLE match_logs ADD COLUMN device_hash CHAR(64) NULL AFTER user_agent;
+
+CREATE TABLE past_classes (
+  enrollment_id BIGINT UNSIGNED NOT NULL,
+  school_class_id BIGINT UNSIGNED NOT NULL,
+  attend_number VARCHAR(20) NULL,
+  starts_on DATE NOT NULL,
+  ends_on DATE NOT NULL,
+  PRIMARY KEY (enrollment_id, ends_on),
+  CONSTRAINT past_classes_enrollment_id_foreign FOREIGN KEY (enrollment_id) REFERENCES enrollments (id) ON DELETE CASCADE,
+  CONSTRAINT past_classes_school_class_id_foreign FOREIGN KEY (school_class_id) REFERENCES school_classes (id) ON DELETE RESTRICT
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE past_year_trends (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  academic_year_id BIGINT UNSIGNED NOT NULL,
+  grade TINYINT UNSIGNED NOT NULL,
+  source VARCHAR(100) NOT NULL,
+  payload MEDIUMTEXT NOT NULL,
+  built_at TIMESTAMP NOT NULL,
+  UNIQUE KEY past_year_trends_academic_year_id_grade_unique (academic_year_id, grade),
+  CONSTRAINT past_year_trends_academic_year_id_foreign FOREIGN KEY (academic_year_id) REFERENCES academic_years (id) ON DELETE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+### 本番に入れたあとは、表の変更を別のマイグレーションにする
+
+既存のマイグレーションに書き足すのは、作り直してよい開発の間だけにする。Laravel は、一度動かしたマイグレーションのファイル名を `migrations` の表に覚えていて、同じファイルは二度と動かさない。本番のデータベースができたあとで書き足すと、上の B のように、手で SQL を動かさないと列が足されない。
+
+1. `php artisan make:migration add_○○_to_△△_table` で新しいファイルを作り、足す列だけを書く（いまある `2026_09_28_*` は、もう変えない）。
+2. 足す列は、`nullable()` か `default()` を付ける（もうある行に入れる値を決めておく）。
+3. 本番の控えから作った別のデータベースで、先に試す。
+4. 本番では、控えを取り、授業のない時間に、コードを入れ替えてから `php artisan migrate --force`。`migrate:fresh` は、本番では使わない（データがすべて消える）。
 
 ### 作り直したら、キャッシュも消す
 

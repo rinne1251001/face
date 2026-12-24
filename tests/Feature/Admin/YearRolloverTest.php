@@ -6,6 +6,7 @@ namespace Tests\Feature\Admin;
 
 use App\Enums\CheckinMode;
 use App\Jobs\PruneExpiredRecords;
+use App\Models\AcademicYear;
 use App\Models\Attendance;
 use App\Models\Camera;
 use App\Models\Student;
@@ -15,6 +16,7 @@ use App\Services\Face\FaceIndexVersion;
 use Carbon\CarbonImmutable;
 use Database\Factories\ClassroomFactory;
 use Database\Factories\DepartmentFactory;
+use Database\Factories\SubjectFactory;
 use Database\Factories\TeacherFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -122,6 +124,26 @@ class YearRolloverTest extends TestCase
         ]);
     }
 
+    // 授業のコピー：「クラスごとの時間割にする」のチェックも、コピー元のまま引き継ぐ
+    public function test_copied_subjects_keep_rooms_by_class(): void
+    {
+        $this->at('2027-03-10 13:00');
+        SubjectFactory::new()->create(['academic_year_id' => $this->year->id, 'name' => '合同授業', 'grade' => 1, 'rooms_by_class' => false]);
+        SubjectFactory::new()->create(['academic_year_id' => $this->year->id, 'name' => 'クラス別', 'grade' => 1, 'rooms_by_class' => true]);
+
+        // 画面が送る値（クラスコピーの行には入らない）
+        $html = (string) $this->get(route('admin.years.create'))->assertOk()->getContent();
+        preg_match_all('/name="((?:subjects|classes)\[\d+\]\[(?:added|rooms_by_class|name)\])" value="([^"]*)"/', $html, $inputs, PREG_SET_ORDER);
+        parse_str(implode('&', array_map(static fn (array $input): string => $input[1].'='.rawurlencode($input[2]), $inputs)), $sent);
+        $rows = array_filter((array) $sent['subjects'], static fn (array $row): bool => isset($row['name']));
+        $this->assertEquals(['合同授業' => '0', 'クラス別' => '1'], array_intersect_key(array_column($rows, 'rooms_by_class', 'name'), ['合同授業' => true, 'クラス別' => true]));
+        $this->assertStringNotContainsString('classes[0][rooms_by_class]', $html);
+
+        $this->rollOver(['subjects' => array_map(static fn (array $row): array => $row + ['copy' => '1', 'grade' => '1'], $rows)]);
+        $copied = AcademicYear::query()->where('year', 2027)->sole()->subjects()->pluck('rooms_by_class', 'name');
+        $this->assertSame([false, true], [$copied['合同授業'], $copied['クラス別']]);
+    }
+
     // 続けない教師：3月31日いっぱいは、授業の画面も使える。4月1日の 0 時に、1日1回の処理を待たずにログアウトになり、ログインもできない
     public function test_leaving_teachers_can_log_in_until_the_last_day_of_the_year(): void
     {
@@ -221,14 +243,15 @@ class YearRolloverTest extends TestCase
      *
      * @return TestResponse<\Symfony\Component\HttpFoundation\Response>
      */
-    private function rollOver(): TestResponse
+    /** @param  array<string, mixed>  $values */
+    private function rollOver(array $values = []): TestResponse
     {
         return $this->post(route('admin.years.store'), [
             'year' => 2027, 'start_date' => '2027-04-01', 'end_date' => '2028-03-31',
             'adjustments' => [['student_id' => $this->withdrawn->id, 'action' => 'withdraw']],
             'teachers' => [$this->leavingTeacher->id => ['listed' => '1']], // 「コピー」のチェックは外れている
             'form_end' => '1',
-        ])->assertSessionHasNoErrors()->assertRedirect(route('admin.years.index', ['year' => 2027]));
+        ] + $values)->assertSessionHasNoErrors()->assertRedirect(route('admin.years.index', ['year' => 2027]));
     }
 
     /** @return TestResponse<\Symfony\Component\HttpFoundation\Response> */

@@ -8,13 +8,12 @@ use App\Models\AcademicYear;
 use App\Models\Enrollment;
 use App\Models\Student;
 use App\Models\StudentLeave;
-use App\Models\Subject;
-use Illuminate\Contracts\Cache\Repository;
-use Illuminate\Database\Eloquent\Builder;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Psr\Clock\ClockInterface;
 
 /**
  * 今年度の出席率・公欠率・遅刻率・欠席率の推移が、いまの時点で似ている卒業生・退学生を探す（生徒の分析の「推移」）
@@ -33,10 +32,9 @@ use Illuminate\Support\Facades\DB;
  *
  * 返すもの（find()）に、名前・学籍番号・生徒の ID は入れない（画面には、どの生徒かがわかるものを出さない）
  *
- * 過去の年度の推移は、年度と学年ごとにキャッシュする（trendsOf()。数え方は、画面のほかの出席率と同じ AttendanceStats）
- *   はじめて開いたときは、過去の出欠を数えるので時間がかかる。BUILD_SECONDS 秒を超えたら、残りの年度は次に開いたときに数える（complete が false）
- *   過去の年度の出欠を先生が変えたら、すぐに数え直す（キーに入れる revision。AttendanceMonthStats::touch()）
- *   過去の年度の受講生や休校などを直したときは、CACHE_SECONDS 秒たつと反映される
+ * 過去の年度の推移は、夜のうちに数えて表に入れてある（PastYearTrends）。ここでは読んで比べるだけで、出欠の記録は読まない
+ *   画面を開いたときに数えると、先生が同時に開いたときに PHP のワーカーがふさがって、受付が止まるため
+ *   まだ数えていない年度があれば、その年度は比べない（complete が false）
  *
  * @phpstan-type Rates array<string, array<string, int|null>>
  * @phpstan-type Leaver array{entered: int, left: int, result: string, label: string, years: int, department: string, year: int, grade: int, gap: int, trend: array<string, list<array{label: string, rate: int|null}>>}
@@ -53,21 +51,15 @@ final readonly class SimilarLeavers
 
     private const COVERAGE = 2 / 3; // 相手の記録が、比べる月のどれだけにあればよいか
 
-    private const BUILD_SECONDS = 5.0;
-
-    private const CACHE_SECONDS = 7 * 24 * 3600;
-
-    private const FORMAT = 1; // キャッシュの中身の形・数え方を変えたら上げる
-
     public function __construct(
-        private AttendanceStats $stats,
-        private Repository $cache,
+        private PastYearTrends $pastTrends,
+        private ClockInterface $clock,
     ) {}
 
     /**
      * 似ている順に COUNT 人まで
      *   enough   … 比べるだけの月がたまっているか
-     *   complete … 比べる年度を、すべて数え終えているか（false なら、画面を開き直すと続きを数える）
+     *   complete … 比べる年度が、すべて数えてあるか（false なら、次の夜に数える。PastYearTrends）
      *
      * @param  Collection<int, AttendanceRecord>  $records  いまの生徒の、今年度のすべての授業の出欠
      * @param  int  $grade  いまの生徒の、今年度の学年
@@ -87,16 +79,9 @@ final readonly class SimilarLeavers
 
         // 生徒ごとの、いちばん似ている年度（生徒ID => 差・年度・推移）
         $best = [];
-        $complete = true;
-        $deadline = microtime(true) + self::BUILD_SECONDS;
+        $trends = $this->pastTrends->load($years, $grade);
         foreach ($years as $past) {
-            $trends = $this->trendsOf($past, $grade, $deadline);
-            if ($trends === null) {
-                $complete = false;
-
-                continue;
-            }
-            foreach (array_intersect_key($trends, $leavers) as $studentId => $trend) {
+            foreach (array_intersect_key($trends[$past->id] ?? [], $leavers) as $studentId => $trend) {
                 $gap = self::gap($now, $trend, $months);
                 if ($gap !== null && $gap <= self::MAX_GAP && $gap < ($best[$studentId]['gap'] ?? INF)) {
                     $best[$studentId] = ['gap' => $gap, 'year' => $past->year, 'trend' => $trend];
@@ -120,7 +105,7 @@ final readonly class SimilarLeavers
             ];
         }
 
-        return ['enough' => true, 'complete' => $complete, 'leavers' => $found];
+        return ['enough' => true, 'complete' => count($trends) === $years->count(), 'leavers' => $found];
     }
 
     /**
@@ -132,7 +117,7 @@ final readonly class SimilarLeavers
      */
     private function leavers(): array
     {
-        $today = $this->stats->now()->toDateString();
+        $today = $this->today();
 
         // 最後の在籍の結果が、卒業か退学の生徒（年度が終わっているか、退学の日を過ぎている）
         $last = DB::table('enrollments')
@@ -215,66 +200,10 @@ final readonly class SimilarLeavers
 
         return AcademicYear::query()
             ->whereIn('year', array_keys($years))
-            ->where('end_date', '<', $this->stats->now()->toDateString())
+            ->where('end_date', '<', $this->today())
             ->orderByDesc('year')
             ->limit(self::MAX_YEARS)
             ->get();
-    }
-
-    /**
-     * ある年度の、ある学年だった生徒全員の推移（キャッシュ）。まだ数えていなくて、$deadline を過ぎていれば null
-     *
-     * @return array<int, Rates>|null 生徒ID => 線（present など）=> 月 => 割合
-     */
-    private function trendsOf(AcademicYear $year, int $grade, float $deadline): ?array
-    {
-        $revision = DB::table('attendance_month_stats')
-            ->whereIn('subject_id', $year->subjects()->select('id'))
-            ->sum('revision');
-        // created_at … migrate:fresh でデータベースを作り直したあとに、前のデータの推移を使わないように（ファイルのキャッシュは残るため）
-        $key = sprintf('past_trends:f%d:%d:%d:g%d:r%d', self::FORMAT, $year->id, $year->created_at->timestamp ?? 0, $grade, self::int($revision));
-
-        /** @var array<int, Rates>|null $cached */
-        $cached = $this->cache->get($key);
-        if ($cached !== null) {
-            return $cached;
-        }
-        if (microtime(true) >= $deadline) {
-            return null;
-        }
-
-        $trends = $this->buildTrends($year, $grade);
-        $this->cache->put($key, $trends, self::CACHE_SECONDS);
-
-        return $trends;
-    }
-
-    /** @return array<int, Rates> trendsOf() と同じ形 */
-    private function buildTrends(AcademicYear $year, int $grade): array
-    {
-        $inGrade = static fn (Builder $enrollment): Builder => $enrollment
-            ->where('academic_year_id', $year->id)
-            ->where('grade', $grade);
-        $studentIds = Student::query()->whereHas('enrollments', $inGrade)->pluck('id', 'id');
-        $subjects = Subject::query()
-            ->where('academic_year_id', $year->id)
-            ->whereHas('everStudents', static fn (Builder $student): Builder => $student->whereHas('enrollments', $inGrade))
-            ->with(['academicYear', 'schedules'])
-            ->get();
-
-        $stats = clone $this->stats; // 集計した授業を覚えておく入れ物を、年度ごとに分ける（数え終えたら捨てる）
-        $records = [];
-        foreach ($subjects as $subject) {
-            foreach ($stats->forSubject($subject) as $record) {
-                if ($studentIds->has($record->student_id)) {
-                    $records[$record->student_id][] = $record;
-                }
-            }
-        }
-
-        $months = AttendanceStats::yearMonths($year);
-
-        return array_map(static fn (array $own): array => self::compact(AttendanceStats::monthlyTrend(collect($own), $months)), $records);
     }
 
     /**
@@ -304,7 +233,7 @@ final readonly class SimilarLeavers
     }
 
     /**
-     * グラフの4本分の点を、月 => 割合 にする（キャッシュを小さくする・月どうしを比べやすくする）
+     * グラフの4本分の点を、月 => 割合 にする（PastYearTrends の形に合わせる・月どうしを比べやすくする）
      *
      * @param  array<string, list<array{label: string, rate: int|null}>>  $trend  AttendanceStats::monthlyTrend()
      * @return Rates
@@ -312,6 +241,11 @@ final readonly class SimilarLeavers
     private static function compact(array $trend): array
     {
         return array_map(static fn (array $line): array => array_column($line, 'rate', 'label'), $trend);
+    }
+
+    private function today(): string
+    {
+        return CarbonImmutable::instance($this->clock->now())->toDateString();
     }
 
     private static function int(mixed $value): int

@@ -28,7 +28,7 @@ use Psr\Clock\ClockInterface;
 //   ・クラスと出席番号は、決まっていないので空のまま登録する（あとで生徒ごとに設定する）
 //   ・新入生は、ここでは登録しない（あとで生徒の画面から登録する）
 //   ・教師は年度ごとに作り直さない。「教師コピー」のチェックを外した教師を、ログインできない設定にするだけ
-//   ・クラスと授業は、名前と学年だけを新しい行としてコピーする（教室・担任・時間割・期間はあとで登録する）
+//   ・クラスは名前・学年・ホームルームの教室、授業は名前・学年・クラスごとの時間割にするか を、新しい行としてコピーする（担任・時間割・期間はあとで登録する）
 //   ・年度が終わる前に年度更新をしても、コピー元の年度の最終日までは、残りの授業をこれまでどおりできるようにする。次の日に、
 //       卒業・退学（個別調整）する生徒 … 照合の対象から外して、入校証も使用停止にする（DeactivateStudents）
 //       「教師コピー」のチェックを外した教師 … ログインできない設定にする（EndTeacherLogins）
@@ -85,9 +85,9 @@ class AcademicYearController extends Controller
             'teachers' => Teacher::query()->where('can_login', true)->orderBy('name')->orderBy('id')->get(['id', 'name', 'login_id']),
             // 卒業・退学する生徒と、続けない教師を、いつまでこれまでどおりにしておくか（null なら、登録するとすぐに停止する）
             'activeUntil' => self::lastDayOf($from, $this->now()),
-            // コピー元のクラスと授業（クラスは名前・学年・ホームルームの教室、授業は名前と学年だけ使う）
+            // コピー元のクラスと授業（クラスは名前・学年・ホームルームの教室、授業は名前・学年と、クラスごとの時間割にするか（rooms_by_class）を使う）
             'classes' => $from ? $from->schoolClasses()->orderBy('grade')->orderBy('name')->get(['name', 'grade', 'classroom_id']) : collect(),
-            'subjects' => $from ? $from->subjects()->orderBy('grade')->orderBy('name')->get(['name', 'grade']) : collect(),
+            'subjects' => $from ? $from->subjects()->orderBy('grade')->orderBy('name')->get(['name', 'grade', 'rooms_by_class']) : collect(),
         ]);
     }
 
@@ -164,7 +164,7 @@ class AcademicYearController extends Controller
                 : $endTeacherLogins->immediately($offIds);
 
             // 4. クラスと授業（新しい行として作る。コピー元とは別のクラス・授業になる）
-            //    クラスは名前・学年・ホームルームの教室、授業は名前と学年だけ
+            //    クラスは名前・学年・ホームルームの教室、授業は名前・学年と、クラスごとの時間割にするか（rooms_by_class）だけ
             $year->schoolClasses()->createMany(array_values($data['classes'] ?? []));
             $year->subjects()->createMany(array_values($data['subjects'] ?? []));
 
