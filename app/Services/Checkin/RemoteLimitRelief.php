@@ -12,6 +12,7 @@ use Psr\Clock\ClockInterface;
  * 出席URLの回数制限を、しばらくの間だけ緩める（管理者の画面。Admin\RemoteLinkController）
  *   教室では、生徒みんなが学校の同じ接続元（IP）から送るので、だれか1人がわざと送り続けると、
  *   「出席URL＋接続元」ごとの枠（rate_limits の remote_*_link）を使い切って、ほかの生徒も受け付けられなくなる（429）
+ *   一度出席できたブラウザは、この枠では数えないので止まらない（KnownStudentBrowser）。緩めるのは、はじめてのブラウザの生徒が受け付けられないとき
  *   緩めている間は、
  *     ・それまでに数えた回数を使わない（回数のキーに、緩めるたびに変わる値を入れる。AppServiceProvider::remoteLinkLimit()）
  *     ・「出席URL＋接続元」ごとの上限を、multiplier 倍にする（なくしはしない。キーワードを試し続けられないように）

@@ -47,7 +47,11 @@ class LoginController extends Controller
         $attempts->attempt('camera', $credentials['login_id'], $ip, device: $device);
 
         // can_login が false のカメラは、IDとパスワードが合っていてもログインできない
-        if (! Auth::guard('camera')->attempt($credentials + ['can_login' => true], $request->boolean('remember'))) {
+        //   ログイン状態は、いつも保持する（remember）。教室のカメラのそばには、ログインし直す人がいない
+        //     保持しないと、回線が切れて SESSION_LIFETIME（120分）を過ぎたあと、つながってもログイン画面で止まり、端末にためた受付を送れない
+        //     （日付が変わる・max_delayed_seconds を過ぎると、期限切れで記録できなくなる）
+        //     やめさせるとき：画面のログアウト（パスワードがいる）・「ログインできる」を外す・カメラのパスワードを変える
+        if (! Auth::guard('camera')->attempt($credentials + ['can_login' => true], remember: true)) {
             return back()
                 ->withErrors(['login_id' => 'ログインIDまたはパスワードが違います。'])
                 ->onlyInput('login_id');

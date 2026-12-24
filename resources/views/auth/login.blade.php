@@ -1,4 +1,4 @@
-{{-- 管理者・教師で共通のログイン画面（$title と $action はコントローラーから渡す） --}}
+{{-- 管理者・教師・カメラで共通のログイン画面（$title と $action はコントローラーから渡す） --}}
 @extends('layouts.app')
 @section('title', $title)
 @push('styles')
@@ -35,11 +35,16 @@
                 @endforeach
             </div>
 
-            <label class="checkbox">
-                <input type="checkbox" name="remember" value="1">
-                <svg><use href="#check" /></svg>
-                ログイン状態を保持する
-            </label>
+            @if (request()->routeIs('camera.*'))
+                {{-- カメラは、いつも保持する（Camera\LoginController::login()） --}}
+                <p>ログアウトするまで、ログインしたままになります。</p>
+            @else
+                <label class="checkbox">
+                    <input type="checkbox" name="remember" value="1">
+                    <svg><use href="#check" /></svg>
+                    ログイン状態を保持する
+                </label>
+            @endif
 
             <div class="form-btn-container">
                 <button class="btn">ログイン</button>

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Http\Controllers\Camera\MatchController as CameraMatchController;
-use App\Http\Requests\Remote\RemoteIdentifyRequest;
 use App\Logging\RedactingLogManager;
 use App\Models\CardRead;
 use App\Models\CheckinChallenge;
@@ -20,6 +19,7 @@ use App\Services\Checkin\ChallengeIssuer;
 use App\Services\Checkin\CheckinAudit;
 use App\Services\Checkin\CheckinTime;
 use App\Services\Checkin\ClassroomLessonCache;
+use App\Services\Checkin\KnownStudentBrowser;
 use App\Services\Checkin\QueuedCheckin;
 use App\Services\Checkin\RemoteLimitRelief;
 use App\Services\Checkin\SubjectLessonCache;
@@ -401,18 +401,36 @@ class AppServiceProvider extends ServiceProvider
         //   出席URLだけ（接続元なし）では数えない（URL を知っている人が外から送り続けて、教室の全員を締め出せてしまうため）
         //   わざと送り続けられて、授業の枠を使い切られたときは、管理者がしばらくの間だけ緩められる（remoteLinkLimit()）
         //   学籍番号は、入れられたとおりではなく、全角・半角と大文字・小文字をそろえて数える（書き方を変えて枠を増やされないように）
-        RateLimiter::for('remote-identify', fn (Request $request): array => [
-            Limit::perMinute(self::perMinute('remote_identify'))
-                ->by('remote-identify:'.mb_strtolower(RemoteIdentifyRequest::normalizeNumber($request->string('student_number')->toString())).'|'.$request->ip()),
-            Limit::perMinute(self::perMinute('remote_identify_session'))->by('remote-identify-session:'.$request->session()->getId()),
-            $this->remoteLinkLimit($request, 'remote_identify_link'),
-        ]);
+        //   その学籍番号で出席したことがあるブラウザ（KnownStudentBrowser）は、接続元で数える2つの枠の代わりに、学籍番号ごとに数える
+        //     （同じ回線のだれかに、接続元の枠を使い切られても止まらない。はじめてのブラウザは、上の3つの枠で数える）
+        RateLimiter::for('remote-identify', function (Request $request): array {
+            $studentNumber = $request->string('student_number')->toString();
+            $session = Limit::perMinute(self::perMinute('remote_identify_session'))->by('remote-identify-session:'.$request->session()->getId());
+
+            $known = $this->app->make(KnownStudentBrowser::class)->identifying($request, $studentNumber);
+            if ($known !== null) {
+                return [Limit::perMinute(self::perMinute('remote_identify'))->by('remote-identify-known:'.$known), $session];
+            }
+
+            return [
+                Limit::perMinute(self::perMinute('remote_identify'))->by('remote-identify:'.KnownStudentBrowser::normalize($studentNumber).'|'.$request->ip()),
+                $session,
+                $this->remoteLinkLimit($request, 'remote_identify_link'),
+            ];
+        });
 
         // 出席URLの顔認証：ブラウザ（セッション）ごと・出席URL＋接続元ごと（分け方の理由は、上の remote-identify と同じ）
-        RateLimiter::for('remote-checkin', fn (Request $request): array => [
-            Limit::perMinute(self::perMinute('remote_checkin_session'))->by('remote-checkin-session:'.$request->session()->getId()),
-            $this->remoteLinkLimit($request, 'remote_checkin_link'),
-        ]);
+        //   出席したことがあるブラウザは、出席URL＋接続元ごとの代わりに、学籍番号ごとに数える
+        RateLimiter::for('remote-checkin', function (Request $request): array {
+            $session = Limit::perMinute(self::perMinute('remote_checkin_session'))->by('remote-checkin-session:'.$request->session()->getId());
+
+            $known = $this->app->make(KnownStudentBrowser::class)->checkingIn($request, self::remoteLinkToken($request));
+            if ($known !== null) {
+                return [$session, Limit::perMinute(self::perMinute('remote_checkin_session'))->by('remote-checkin-known:'.$known)];
+            }
+
+            return [$session, $this->remoteLinkLimit($request, 'remote_checkin_link')];
+        });
 
         // CSP の違反の知らせ（だれでも送れる）：接続元ごと（ログをあふれさせないように）
         RateLimiter::for('csp-report', fn (Request $request) => Limit::perMinute(self::perMinute('csp_report'))
@@ -436,8 +454,21 @@ class AppServiceProvider extends ServiceProvider
             : Limit::perMinute(self::perMinute($name) * $relief->multiplier())->by("{$name}:{$token}|{$request->ip()}|{$reliefId}");
     }
 
-    // どの出席URLか（回数制限のキー）。回数制限はモデルを読み込む前に動くので、ふつうは URL の文字列（token）のまま
+    /**
+     * どの出席URLか（回数制限のキー）
+     *   ・データベースにある出席URLの乱数（token）を使う。送られてきた文字列は使わない
+     *     MySQL・MariaDB は大文字・小文字を区別せずに探すので、文字列のままだと、書き方を変えるだけで枠を増やせてしまう
+     *   ・ない出席URLは、全部まとめて1つの枠にする（でたらめな URL に替えながら送られても、接続元ごとに止まる。ある出席URLの枠には影響しない）
+     */
     private static function remoteLinkKey(Request $request): string
+    {
+        $token = RemoteLink::query()->where('token', self::remoteLinkToken($request))->value('token'); // 一意の索引で探す
+
+        return is_string($token) ? $token : 'unknown'; // 乱数は40文字なので、重ならない
+    }
+
+    // URL に付いている出席URLの乱数（回数制限はモデルを読み込む前に動くので、ふつうは文字列のまま）
+    private static function remoteLinkToken(Request $request): string
     {
         $link = $request->route('remoteLink');
 

@@ -191,12 +191,15 @@ return [
     // ログインしたことがある端末（App\Services\Auth\KnownDevices）
     //   ログインに成功した端末に、暗号化したクッキーを置く。次からは、そのログインIDの、その端末の枠だけで数える
     //   （rate_limits の login 回／分と、password_attempts の max 回）。同じ学校の回線（IP）のだれかがわざと間違え続けても、本人は止まらない
-    //   days … クッキーを残す日数（ログインするたびに延びる）
+    //   出席URLで一度出席できたブラウザも、同じクッキーで見分けて、接続元の枠ではなく、学籍番号ごとの枠で数える
+    //   （rate_limits の remote_identify・remote_checkin_session 回／分。App\Services\Checkin\KnownStudentBrowser）
+    //   days … クッキーを残す日数（ログイン・出席URLでの出席のたびに延びる）
     'known_devices' => [
         'days' => 180,
     ],
 
     // 出席URLの回数制限を、管理者がしばらくの間だけ緩める（App\Services\Checkin\RemoteLimitRelief。管理者の「照合」→「出席URLの回数制限」）
+    //   一度出席できたブラウザは、もともと別の枠なので止まらない（上の known_devices）。はじめてのブラウザの生徒のためのもの
     //   minutes    … 緩めておく時間（分）。過ぎたら、自動でもとに戻る
     //   multiplier … 緩めている間、出席URL＋接続元ごとの上限（rate_limits の remote_identify_link・remote_checkin_link）を何倍にするか
     'remote_limit_relief' => [

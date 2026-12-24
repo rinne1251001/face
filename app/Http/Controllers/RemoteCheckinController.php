@@ -25,6 +25,7 @@ use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\CheckinTime;
+use App\Services\Checkin\KnownStudentBrowser;
 use App\Services\Checkin\LessonGate;
 use App\Services\Checkin\LessonSlot;
 use App\Services\Face\FaceLookalikes;
@@ -61,6 +62,7 @@ class RemoteCheckinController extends Controller
         private readonly LessonGate $lessonGate,
         private readonly FaceLookalikes $lookalikes,
         private readonly CheckinAudit $audit,
+        private readonly KnownStudentBrowser $knownBrowser, // 出席したことがあるブラウザ（回数制限を別の枠で数える）
     ) {}
 
     // 受付の画面（検索結果に出ないように、noindex を付ける）
@@ -134,6 +136,7 @@ class RemoteCheckinController extends Controller
         //    もう記録があっても、ここでは言わない（顔が一致するまでは、本人かわからないため。記録済みは store() が、顔が一致したあとで返す）
         //    まだ使われていない値は、出席URL・ブラウザのセッションごとに数える（多すぎると 0 個。ChallengeIssuer::issue()）
         $request->session()->put(self::SESSION_KEY.$remoteLink->id, $student->id);
+        $this->knownBrowser->identified($request, $remoteLink->token, $student->student_number); // 顔認証の回数制限も、別の枠で数えるか
         $source = ['remote_link_id' => $remoteLink->id];
         $batch = $issuer->issue($source, $issuer->loginKey($request->session(), 'remote'), $now, 1);
         if ($batch->limitReached) {
@@ -229,8 +232,12 @@ class RemoteCheckinController extends Controller
 
         // 5. 受け付けている間に、先生がこの出席URLを別のコマに変えていたら、つながりを外す
         // 6. 同じ端末から、この出席URLでほかの生徒も記録していたら「要確認」を付ける（生徒への返事には出さない）
-        if ($outcome->recorded !== [] && ! $this->detachIfMoved($remoteLink, $outcome)) {
-            $this->flagSharedDevice($remoteLink, $client['device_hash']);
+        // 7. このブラウザに、この学籍番号で出席したことを覚えさせる（次からは、回数制限を別の枠で数える。KnownStudentBrowser）
+        if ($outcome->recorded !== []) {
+            if (! $this->detachIfMoved($remoteLink, $outcome)) {
+                $this->flagSharedDevice($remoteLink, $client['device_hash']);
+            }
+            $this->knownBrowser->remember($request, $student->student_number);
         }
 
         return CheckinResource::reply(CheckinResponse::from($outcome));
@@ -283,7 +290,11 @@ class RemoteCheckinController extends Controller
             return;
         }
 
-        Attendance::query()
+        // 先に付ける記録を読んでから、主キーで付ける（1つの UPDATE … NOT EXISTS にしない）
+        //   UPDATE の中で attendance_changes を調べると、その索引の隙間までロックする。先生が同時に「確認済みにする」・表から変えると、
+        //   先生の側は 出席の行 → attendance_changes の順にロックするので、お互いに待ち合ってデッドロックになる
+        //   読んでから付けるまでの間に先生が確認した記録には、もう一度「要確認」が付くことがある（もう一度確認すればよい。出欠は変わらない）
+        $targets = Attendance::query()
             ->whereKey($ids->pluck('id')->all())
             ->where('needs_review', false)
             ->whereNotExists(static fn (QueryBuilder $reviewed): QueryBuilder => $reviewed
@@ -296,7 +307,12 @@ class RemoteCheckinController extends Controller
                 ->where('attendance_changes.action', AttendanceChange::ACTION_REVIEW)
                 // 記録を消して取り直したときは、前の記録の確認を引き継がない
                 ->whereColumn('attendance_changes.created_at', '>=', 'attendances.created_at'))
-            ->update(['needs_review' => true]);
+            ->orderBy('id')
+            ->pluck('id')
+            ->all();
+        if ($targets !== []) {
+            Attendance::query()->whereKey($targets)->where('needs_review', false)->update(['needs_review' => true]);
+        }
     }
 
     // 学籍番号かキーワードが違う・受講者でないときの返事（どれかは教えない）

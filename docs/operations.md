@@ -59,6 +59,40 @@ map $request_uri $fpm_pool {
 
 確かめ方：`php-fpm8.5 -tt 2>&1 | grep -E "\[www\]|\[checkin\]|request_terminate_timeout|net_read_timeout"` で、`www` が `30s`、`checkin` が `15s` と `10` であること（`0s` は上限なし）。
 
+### nginx：出席URLとログイン画面の、送り過ぎを止める（`limit_req`）
+
+アプリの回数制限（429）は、セッションを用意したあとで数える。出席URL（`/remote/…`）とログイン画面はだれでも開けるので、大量に送られると、断るだけでも受付用のプールのワーカーがふさがり、セッションのファイルも増え続ける。その前に、nginx で止める。
+
+```nginx
+# http { } の中：接続元（IP）ごとの、1秒あたりの回数
+limit_req_zone $binary_remote_addr zone=remote:10m rate=30r/s;
+limit_req_zone $binary_remote_addr zone=login:10m  rate=10r/s;
+limit_req_status 429;
+```
+
+```nginx
+# server { } の中：location / と同じ try_files に、limit_req を足す
+location ^~ /remote/ {
+    limit_req zone=remote burst=200 nodelay;
+    try_files $uri $uri/ /index.php?$query_string;
+}
+location ~ ^/(admin|teacher|camera)/login$ {
+    limit_req zone=login burst=50 nodelay;
+    try_files $uri $uri/ /index.php?$query_string;
+}
+# /index.php/remote/… という書き方で、上の制限をすり抜けられないように
+location ^~ /index.php/ {
+    return 404;
+}
+```
+
+- 学校の中では、みんなが同じ接続元（IP）になることがあるので、1人分ではなく学校全体の分で決める。上の値は、いくつもの授業で同時に出席URLを使っても足りる目安（1人が使うのは、ふつう3〜4回）。足りなければ `rate` を上げる。
+- 教室のカメラと先生の受付（`/camera/checkin…`・`/teacher/subjects/…/checkin`）には付けない。出席URLに送り続けられても、こちらは止まらない。
+- 同じ接続元から毎秒30回を超えて送り続けられている間は、出席URLはほかの生徒も使えなくなる。アクセスログと Wi-Fi の管理画面で、送っている端末を探して切断する。その間は、教室のカメラか先生の受付を使う。
+- リバースプロキシの後ろに置くときは、`set_real_ip_from`・`real_ip_header` も設定する（でないと、接続元がみなプロキシの IP になる）。
+
+確かめ方：`nginx -t` のあと再読み込みして、ほかの端末から `for i in $(seq 400); do curl -s -o /dev/null -w '%{http_code}\n' https://（サーバー）/remote/test & done; wait` を動かすと、`404` のほかに `429` が出ること。
+
 ### APCu（必須）
 
 照合に使う特徴量は、暗号化してデータベースに置いてある。APCu には、復号したものを PHP-FPM のワーカーどうしで共有して置く。APCu がなくてもエラーにはならないが、**受付のたびに、受講生全員分の写真を復号し直す**ので、受付が重なると CPU を使い切る。
@@ -165,6 +199,8 @@ root など、ほかのユーザーで動かすと、その日の最初のログ
 | 3:10 | `records:prune` | 保持期間を過ぎた記録・データベースに行がない顔写真のファイル・期限が切れたキャッシュを消す |
 | 10分ごと | `faces:lookalikes --if-stale` | 顔が似ている生徒どうしの紐づけを、必要なときだけ計算し直す |
 
+同じコマンドは重ねて動かさない（`withoutOverlapping()`）。停電や強制終了で途中で止まると、そのロックが残り、10分ごとのものは最大30分、1日1回のものは最大6時間、動かない（`routes/console.php`）。すぐに動かしたいときは `php artisan schedule:clear-cache` で外す。
+
 cron を動かせない環境でも、一覧を開いたときや、ふつうのリクエストをきっかけに少しずつ進む（`roster:year-end`・`records:prune`・`attendance:past-trends` は、同じきっかけで続けて動く。授業の時間帯には動かない）。
 
 - 行がない顔写真のファイルは、置いてから1日たったものだけを消す。`face_samples` に写真の行が1つもないときは、何も消さずに `storage/logs/laravel-*.log` に残す（つなぐデータベースを間違えたときのため）。
@@ -185,13 +221,25 @@ cron を動かせない環境でも、一覧を開いたときや、ふつうの
 - はじめて使う端末・クッキーを消した端末は、接続元ごとに数えるので、止まることがある。時間（画面に出る分）を待つか、いつもの端末からログインする。
 - この仕組みを入れた更新の直後は、どの端末にもクッキーがない。次にログインに成功したときから効く。先に、よく使う端末で一度ずつログインし直しておく。
 
-### 出席URLで「回数が多すぎます」（429）
+### 出席URLで「混み合っています」と出て、受け付けられない（429）
 
-管理者の「照合」→「出席URLの回数制限」で、その授業の「緩める」を押す。それまでに数えた回数をなかったことにして、10分間だけ、同じ接続元から送れる回数を5倍にする（`config/school.php` の `remote_limit_relief`）。過ぎたら、自動でもとに戻る。
+- **一度出席できたブラウザ**は、ログインしたことがある端末と同じく、暗号化したクッキー（`known-device`。180日）で見分けて、学籍番号ごとの枠で数える。同じ回線のだれかが送り続けても、アプリの回数制限では止まらない。
+- 止まるのは、はじめて出席URLを使うブラウザ・クッキーを消したブラウザ・ほかの人のスマホを借りたとき。
+
+止まった生徒がいたら、管理者の「照合」→「出席URLの回数制限」で、その授業の「緩める」を押す。それまでに数えた回数をなかったことにして、10分間だけ、同じ接続元から送れる回数を5倍にする（`config/school.php` の `remote_limit_relief`）。過ぎたら、自動でもとに戻る。
 
 - 学籍番号ごと・ブラウザごとの枠は、緩めている間もそのまま。
+- 緩めても、また使い切られることがある。続くときは、送っている端末を探して切断し（上の「nginx：出席URLとログイン画面の、送り過ぎを止める」）、残りの生徒は教室のカメラか先生の受付で受け付ける。
 - 緩めている間は、キーワードを試し続けることへの守りが弱くなる。受付が落ち着いたら「もとに戻す」を押し、出席一覧の「要確認」も見ておく。
 - だれが・いつ緩めたかは、監査ログの `checkin.remote_limit_relief` に残る。
+
+## 停電・長い断線のあと
+
+教室のカメラは、いつもログイン状態を保持する（ログイン画面に選択肢はない）。セッションが切れるほど（`SESSION_LIFETIME`。120分）長く回線が切れていても、つながれば自動でログインし直して、端末にためた受付を送る。人が操作しなくてよい。
+
+- 受け付けるのは、かざした日のうちで、6時間以内のものだけ（`config/school.php` の `max_delayed_seconds`）。過ぎた分は、画面の「記録されなかった受付」に残るので、出席一覧で直す。
+- 端末の電源が切れたときは、カメラの画面を開き直すと送られる（ためた受付は、ブラウザの中に残っている）。
+- 端末をなくした・盗まれたときは、管理者の画面で、そのカメラのパスワードを変える（保持しているログインも使えなくなる）。
 
 ## 2026-12-22 の更新を入れる手順
 
@@ -293,18 +341,33 @@ CREATE TABLE past_year_trends (
 
 ### 2026-12-24 の2回目の更新（レビューの指摘の修正）
 
-データは消さない（`migrate:fresh` はいらない）。`npm run build` もいらない。
+`checkin_embeddings.embedding` を空にできるようにした（`2026_09_28_000010` に組み込んである）ので、データベースを作り直す。`npm run build` はいらない。
 
-1. コードを入れ替える（`composer.lock` も。前のものは npm の中身になっていて、`composer install` ができなかった）。
-2. `composer install --no-dev --optimize-autoloader`
+1. コードを入れ替える（`composer.lock` も。前のものは npm の中身になっていて、`composer install` ができなかった）。前に分けて渡した `2026_12_24_000001_make_checkin_embeddings_embedding_nullable.php` があれば消す。
+2. `composer install`（本番では `--no-dev --optimize-autoloader` を付ける）
 3. サーバーの設定を変える：受付用のプール・APCu・`CACHE_LIMITER=redis`・cron のユーザー（どれも、上の「必ず設定するもの」）。
-4. `php artisan migrate --force`（`2026_12_24_000001`。`checkin_embeddings.embedding` を空にできるようにする）
-5. `php artisan optimize:clear`
+4. `php artisan optimize:clear`
+5. データベースを、A か B で新しくする。しないままだと、1人の生徒の受付が21回目になったときに、エラーになる。
+   - **A. 作り直す（いまあるデータはすべて消える）**：`php artisan migrate:fresh --seed`（使う Seeder に合わせる）→ `php artisan cache:clear`
+   - **B. データを残す**：`ALTER TABLE checkin_embeddings MODIFY embedding TEXT NULL;` を1回だけ動かす（分けて渡したマイグレーションをもう動かしてあれば、いらない）。
 6. PHP-FPM を再起動する。キューのワーカーを動かしているなら `php artisan queue:restart`
 7. 監査ログに書けることを確かめる：受付を1回して、`storage/logs/checkin-*.log` の持ち主が、PHP-FPM のユーザーであること。
 8. 先生・管理者・カメラのいつもの端末で、一度ログインし直す（上の「出席・ログインの回数制限で、止まってしまったとき」）。
 
 使い回しの確認に使った古い特徴量（生徒ごとに新しい20件より前）は、その生徒が受け付けるたびに100件ずつ消える。受け付けない生徒の分も、これまでどおり、保持期間が過ぎれば行ごと消える。
+
+### 2026-12-24 の3回目の更新（回数制限・カメラのログインなど）
+
+データベースと JavaScript の変更はない（`migrate`・`migrate:fresh`・`npm run build` はいらない）。2回目の更新をまだ入れていなければ、先に上の手順の 3〜5 をする。
+
+1. PHP が 8.5 であることを確かめる（`php -v`）。`composer.json` を `^8.5` にしたので、8.4 では `composer install` が止まる。
+2. コードを入れ替える（`composer.json` と `composer.lock` は、必ず両方）。
+3. `composer install`（本番では `--no-dev --optimize-autoloader` を付ける。パッケージの版は変わらない）
+4. nginx に `limit_req` を足す（上の「nginx：出席URLとログイン画面の、送り過ぎを止める」）。
+5. `php artisan optimize:clear`
+6. PHP-FPM を再起動する。キューのワーカーを動かしているなら `php artisan queue:restart`
+7. **教室のカメラを、1台ずつログアウトして、ログインし直す**（画面の「未送信」が0件のときに。ログアウトすると、端末にためた受付は消える）。ログイン状態は、ログインしたときから保持するので、前からログインしているカメラには効かない。
+8. 出席URLのブラウザの見分けは、次に出席できたときから効く。
 
 ### 本番に入れたあとは、表の変更を別のマイグレーションにする
 
