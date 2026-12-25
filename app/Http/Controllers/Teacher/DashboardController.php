@@ -52,7 +52,7 @@ class DashboardController extends Controller
         };
         $subjects = $classMap->apply($teacher->subjects()
             ->where('subjects.academic_year_id', $yearId)
-            ->with(['academicYear', 'schedules'])
+            ->with(['academicYear', 'schedules', 'pastSchedules'])
             ->withCount(['students' => $countStudents])
             ->orderBySchedule()
             ->get());
@@ -118,7 +118,7 @@ class DashboardController extends Controller
         //   academicYear … 授業の期間（前期・後期など）を調べるため。授業変更でどのクラスの授業かは、SubjectClassMap で求める
         $mySubjects = $classMap->apply($teacher->subjects()
             ->whereIn('subjects.academic_year_id', $weekYearIds)
-            ->with(['academicYear', 'schedules.rooms']) // rooms … カレンダーの教室名（LessonPlaces）
+            ->with(['academicYear', 'schedules.rooms', 'pastSchedules.rooms']) // rooms … カレンダーの教室名（LessonPlaces）
             ->orderBy('name')
             ->get());
 
@@ -150,7 +150,7 @@ class DashboardController extends Controller
             : $classMap->apply(Subject::query()
                 ->whereKey($relatedSubjectIds)
                 ->whereIn('academic_year_id', $weekClasses->pluck('academic_year_id')->unique())
-                ->with(['academicYear', 'schedules.rooms']) // rooms … カレンダーの教室名（LessonPlaces）
+                ->with(['academicYear', 'schedules.rooms', 'pastSchedules.rooms']) // rooms … カレンダーの教室名（LessonPlaces）
                 ->orderBy('name')
                 ->get());
         $classWeeks = $weekClasses->map(fn (SchoolClass $schoolClass) => [

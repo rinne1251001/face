@@ -25,9 +25,10 @@ use App\Services\Checkin\CheckinReply;
 use App\Services\Checkin\CheckinResponse;
 use App\Services\Checkin\CheckinResult;
 use App\Services\Checkin\CheckinTime;
-use App\Services\Checkin\KnownStudentBrowser;
 use App\Services\Checkin\LessonGate;
 use App\Services\Checkin\LessonSlot;
+use App\Services\Checkin\RemoteTicket;
+use App\Services\Checkin\WrongKeywords;
 use App\Services\Face\FaceLookalikes;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -51,7 +52,9 @@ use Illuminate\Http\Response;
 //   監査：照合ログに、送ってきた端末の IP アドレス・ブラウザ・端末の目印も残す（断った照合も含む）。
 //         照合ログに残らない断り（学籍番号・キーワードの間違いなど）は、受付の監査ログに残す（CheckinAudit::remoteRejected()）
 //   同じ端末から：同じ出席URLで、同じ端末からほかの生徒も記録したら、どちらの出席にも「要確認」を付ける（flagSharedDevice()）
-//   回数制限は、ルートの throttle:remote-identify（学籍番号＋接続元・ブラウザ・出席URLごと）と throttle:remote-checkin（ブラウザ・出席URLごと）
+//   整理券：画面を開いたブラウザに配る（RemoteTicket）。送信は整理券を持っているブラウザからだけ受け付け、回数制限も整理券ごとに数える
+//     （学校の中では、みんなが同じ接続元なので、接続元で数えると、1人が送り続けるだけで全員が止まる）
+//     キーワードの間違いが多すぎる接続元からの、はじめてのブラウザの記録には「要確認」を付ける（WrongKeywords）
 class RemoteCheckinController extends Controller
 {
     // セッションに入れる、学籍番号とキーワードが合った生徒（後ろに出席URLの id を付ける）
@@ -62,16 +65,19 @@ class RemoteCheckinController extends Controller
         private readonly LessonGate $lessonGate,
         private readonly FaceLookalikes $lookalikes,
         private readonly CheckinAudit $audit,
-        private readonly KnownStudentBrowser $knownBrowser, // 出席したことがあるブラウザ（回数制限を別の枠で数える）
+        private readonly RemoteTicket $tickets,       // 整理券（ブラウザごとの、署名付きのクッキー）
+        private readonly WrongKeywords $wrongKeywords, // キーワードの間違いの回数（多すぎる接続元からの記録に「要確認」を付ける）
     ) {}
 
     // 受付の画面（検索結果に出ないように、noindex を付ける）
-    public function show(RemoteLink $remoteLink): Response
+    //   整理券を配る（このあとの送信に付いてくる。すでに持っていれば、そのまま使ってもらう。RemoteTicket）
+    //   セッションは使わない（ルートで外してある。画面を開くだけの送信が続いても、セッションが増えないように）
+    public function show(Request $request, RemoteLink $remoteLink): Response
     {
         $now = $this->checkinTime->now();
         $window = $remoteLink->window();
 
-        return response()
+        $response = response()
             ->view('remote.checkin', [
                 'link' => $remoteLink,
                 'subject' => $this->subjectOf($remoteLink),
@@ -79,6 +85,9 @@ class RemoteCheckinController extends Controller
                 'ended' => $window->hasClosed($now),    // 受付が終わったか
             ])
             ->header('X-Robots-Tag', 'noindex, nofollow');
+        $ticket = $this->tickets->forPage($request);
+
+        return $ticket === null ? $response : $response->withCookie($ticket);
     }
 
     // 学籍番号とキーワード（合っていれば、顔認証に進む）
@@ -99,6 +108,8 @@ class RemoteCheckinController extends Controller
 
         // 2. キーワード（違っていれば、学籍番号は調べない）
         if (! $remoteLink->keywordMatches($request->keyword())) {
+            $this->wrongKeywords->record($remoteLink, $request->ip());
+
             return $this->rejected($request, $remoteLink, null, 'invalid', self::invalidReply());
         }
 
@@ -136,7 +147,6 @@ class RemoteCheckinController extends Controller
         //    もう記録があっても、ここでは言わない（顔が一致するまでは、本人かわからないため。記録済みは store() が、顔が一致したあとで返す）
         //    まだ使われていない値は、出席URL・ブラウザのセッションごとに数える（多すぎると 0 個。ChallengeIssuer::issue()）
         $request->session()->put(self::SESSION_KEY.$remoteLink->id, $student->id);
-        $this->knownBrowser->identified($request, $remoteLink->token, $student->student_number); // 顔認証の回数制限も、別の枠で数えるか
         $source = ['remote_link_id' => $remoteLink->id];
         $batch = $issuer->issue($source, $issuer->loginKey($request->session(), 'remote'), $now, 1);
         if ($batch->limitReached) {
@@ -232,12 +242,19 @@ class RemoteCheckinController extends Controller
 
         // 5. 受け付けている間に、先生がこの出席URLを別のコマに変えていたら、つながりを外す
         // 6. 同じ端末から、この出席URLでほかの生徒も記録していたら「要確認」を付ける（生徒への返事には出さない）
-        // 7. このブラウザに、この学籍番号で出席したことを覚えさせる（次からは、回数制限を別の枠で数える。KnownStudentBrowser）
+        // 7. 同じ接続元で、キーワードの間違いが続いている間に、はじめてのブラウザで記録したら「要確認」を付ける（WrongKeywords）
+        // 8. このブラウザの整理券を、出席できたブラウザのものに替える（次からは、nginx の接続元ごとの合計では数えない。RemoteTicket）
         if ($outcome->recorded !== []) {
             if (! $this->detachIfMoved($remoteLink, $outcome)) {
                 $this->flagSharedDevice($remoteLink, $client['device_hash']);
             }
-            $this->knownBrowser->remember($request, $student->student_number);
+            if (! ($this->tickets->read($request)['known'] ?? false) && $this->wrongKeywords->tooMany($remoteLink, $request->ip())) {
+                Attendance::query()
+                    ->whereKey(array_map(static fn (array $row): int => $row['attendance']->id, $outcome->recorded))
+                    ->update(['needs_review' => true]);
+            }
+
+            return CheckinResource::reply(CheckinResponse::from($outcome))->withCookie($this->tickets->issue(known: true));
         }
 
         return CheckinResource::reply(CheckinResponse::from($outcome));

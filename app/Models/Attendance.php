@@ -122,7 +122,8 @@ class Attendance extends Model
 
     // 「要確認」の理由（出席一覧・担任の表の「要確認」の印に、マウスを乗せると出る文）
     //   食い違う打刻が、あとから届いた（conflict_at がある。RecordAttendance::flagConflict()。どんな打刻かは attendance_changes の conflict）
-    //   出席URLの記録 … 同じ端末から、ほかの生徒の出席も記録された（RemoteCheckinController::flagSharedDevice()）
+    //   出席URLの記録 … 同じ端末から、ほかの生徒の出席も記録された（RemoteCheckinController::flagSharedDevice()）か、
+    //                   同じ接続元からキーワードの間違いが続いている間に、はじめてのブラウザで記録した（WrongKeywords）
     //   それ以外      … 回線が切れていて、あとから届いた打刻（端末の時刻で判定した境目の打刻も含む。OccurredAt::needsReviewFor()）
     public function reviewNote(): string
     {
@@ -134,7 +135,7 @@ class Attendance extends Model
                 : "この記録（{$this->checked_at?->format('H:i:s')}）より先の打刻が、あとから届きました（かざした・写した時刻 {$punched}）。出欠が合っているか確かめてください。";
         }
         if ($this->method === AttendanceMethod::Url) {
-            return '出席URLで、同じ端末からほかの生徒の出席も記録されています。本人が記録したか確かめてください。';
+            return '出席URLで、同じ端末からほかの生徒の出席も記録されたか、同じ回線からキーワードの間違いが続いている間に記録されました。本人が記録したか確かめてください。';
         }
 
         // かざした・写した時刻は、判定に使った時刻（端末の時計がずれていたときは、直したあとの時刻。CheckinTime::resolve()）

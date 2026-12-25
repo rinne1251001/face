@@ -34,7 +34,7 @@ final readonly class PastYearTrends
 {
     private const TABLE = 'past_year_trends';
 
-    private const FORMAT = 1; // payload の形・数え方を変えたら上げる（source に入れるので、数え直しになる）
+    private const FORMAT = 2; // 2 … 時間割は、その日の時間割で決める。payload の形・数え方を変えたら上げる（source に入れるので、数え直しになる）
 
     public function __construct(
         private AttendanceStats $stats,
@@ -134,7 +134,7 @@ final readonly class PastYearTrends
         $subjects = Subject::query()
             ->where('academic_year_id', $year->id)
             ->whereHas('everStudents', static fn (Builder $student): Builder => $student->whereHas('enrollments', $inGrade))
-            ->with(['academicYear', 'schedules'])
+            ->with(['academicYear', 'schedules', 'pastSchedules'])
             ->get();
 
         $stats = clone $this->stats; // 集計した授業を覚えておく入れ物を、学年ごとに分ける（数え終えたら捨てる）

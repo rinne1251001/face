@@ -24,6 +24,11 @@ return new class extends Migration
             //   paused_at    … 一時停止した日時（受付中なら null）
             $table->string('checkin_mode', 20)->default('card_face');
             $table->timestamp('paused_at')->nullable();
+            // 教室のパソコンが動いているか（画面を開いている間、1分ごとに授業の一覧を聞きに来るので、そのときに書く。App\Models\Camera::markSeen()）
+            //   last_seen_at  … 最後に通信した日時（まだ一度もなければ null）
+            //   pending_count … そのときに、端末にたまっていた未送信の受付の件数（わからなければ null）
+            $table->timestamp('last_seen_at')->nullable();
+            $table->unsignedSmallInteger('pending_count')->nullable();
             $table->rememberToken();     // 「ログインしたままにする」ために使う
             $table->timestamps();
         });

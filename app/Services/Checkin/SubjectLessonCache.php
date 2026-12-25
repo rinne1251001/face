@@ -48,7 +48,7 @@ final readonly class SubjectLessonCache
         $key = sprintf('subject_lessons:f%d:%s:v%s:%d', self::FORMAT, $day, $this->timetable->withRoster(), $subject->id);
 
         return $this->cache->remember($key, $this->ttlSeconds, function () use ($subject, $date): array {
-            $subject->loadMissing(['academicYear', 'schedules']);
+            $subject->loadMissing(['academicYear', 'schedules', 'pastSchedules']);
             $this->classMap->apply(collect([$subject]), $date);
 
             $classIds = [];

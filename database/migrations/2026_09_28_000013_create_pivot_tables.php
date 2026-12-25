@@ -32,7 +32,7 @@ return new class extends Migration
 
         // 受講生ごとの教室（授業の画面の「生徒入力」で、曜日ごとに選ぶ。その曜日の「教室と担当教師」の行の教室から選ぶ）
         //   選んでいない生徒・曜日は行がない（クラスの行の教室など、いままでどおりの決め方）
-        //   曜日の時間割（subject_schedules）は保存のたびに作り直すので、時間割ではなく「授業・曜日」で持つ
+        //   曜日の時間割（subject_schedules）は、年度の途中で変えると別の行になるので、時間割ではなく「授業・曜日」で持つ
         //   授業・生徒・教室を消すと、この行も一緒に消える（生徒は「指定なし」に戻る）
         Schema::create('subject_student_rooms', function (Blueprint $table) {
             $table->id();

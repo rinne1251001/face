@@ -29,6 +29,10 @@
                         <th>ログイン</th>
                         <td>{{ $camera->can_login ? '可' : '不可' }}</td>
                     </tr>
+                    <tr>
+                        <th>最後の通信</th>
+                        <td>{{ $camera->last_seen_at?->format('Y/m/d H:i') ?? 'まだありません' }}{{ $camera->pending_count > 0 ? "（未送信の受付 {$camera->pending_count}件）" : '' }}</td>
+                    </tr>
                 </table>
             </div>
 

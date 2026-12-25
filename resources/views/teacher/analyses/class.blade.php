@@ -268,20 +268,20 @@
 
                                             @foreach ($history['days'] as $day)
                                                 @foreach ($day['periods'] as $period)
-                                                    @php($cell = $history['cells'][$student->id][$day['date']->toDateString().'|'.$period] ?? \App\Services\AttendanceStats::CELL_OFF)
+                                                    @php($cell = $history['cells'][$student->id][$day['date']->toDateString().'|'.$period] ?? \App\Services\AttendanceHistory::CELL_OFF)
 
                                                     @switch($cell)
                                                         @case('absent')
                                                             <td class="absent">欠席</td>
                                                             @break
 
-                                                        @case(\App\Services\AttendanceStats::CELL_MISSING)
+                                                        @case(\App\Services\AttendanceHistory::CELL_MISSING)
                                                             <td class="absent" title="記録なし（受付が終わっても、顔認証・入校証の記録がありませんでした）">
                                                                 欠席
                                                             </td>
                                                             @break
 
-                                                        @case(\App\Services\AttendanceStats::CELL_OFF)
+                                                        @case(\App\Services\AttendanceHistory::CELL_OFF)
                                                             <td class="off" title="このコマを受けない（受けていない授業・休学中・退学後・授業変更）">
                                                                 －
                                                             </td>

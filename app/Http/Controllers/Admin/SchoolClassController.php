@@ -212,7 +212,7 @@ class SchoolClassController extends Controller
         //   （在籍は、この年度の分だけ読み込めばよい。授業の受講生のクラスは、授業の年度の在籍で決まるため）
         $subjects = Subject::query()
             ->where('academic_year_id', $year->id)
-            ->with(['academicYear', 'schedules.rooms', 'students.enrollments' => fn ($query) => $query->where('academic_year_id', $year->id)])
+            ->with(['academicYear', 'schedules.rooms', 'pastSchedules.rooms', 'students.enrollments' => fn ($query) => $query->where('academic_year_id', $year->id)])
             ->orderBy('name')
             ->get();
         // 授業名の下には、このクラスが受ける教室を出す（schedules.rooms … 教室を決める「教室と担当教師」の行）

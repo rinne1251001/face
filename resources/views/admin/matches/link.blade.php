@@ -61,10 +61,6 @@
             <a class="link" href="{{ route('admin.cards.match.show') }}">
                 <h2>入校証テスト</h2>
             </a>
-
-            <a class="link" href="{{ route('admin.remote-links.index') }}">
-                <h2>出席URLの回数制限</h2>
-            </a>
         </div>
     </div>
 </main>

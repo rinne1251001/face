@@ -120,6 +120,7 @@ final readonly class OpenedSubject
             $input->teacherIds,
             $classIds,
             $input->students === null ? null : ['rooms' => $this->mergeStudentRooms($input->students, $current, $roomsByDay)] + $input->students,
+            $input->scheduleSince,
         );
     }
 

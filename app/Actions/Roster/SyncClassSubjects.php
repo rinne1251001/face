@@ -9,6 +9,7 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
 use App\Models\SubjectScheduleRoom;
+use App\Services\TakingPeriod;
 use App\Services\TimetableVersion;
 use Illuminate\Support\Facades\DB;
 
@@ -91,7 +92,7 @@ final readonly class SyncClassSubjects
         }
         SubjectScheduleRoom::query()
             ->where('school_class_id', $schoolClass->id)
-            ->whereIn('subject_schedule_id', SubjectSchedule::query()->whereIn('subject_id', $subjectIds)->select('id'))
+            ->whereIn('subject_schedule_id', SubjectSchedule::query()->whereIn('subject_id', $subjectIds)->where('ends_on', TakingPeriod::NO_END)->select('id')) // いまの時間割だけ（前の時間割の行は、記録として残す）
             ->delete();
 
         return $stopped;
@@ -110,6 +111,7 @@ final readonly class SyncClassSubjects
         $changed = false;
         $schedules = SubjectSchedule::query()
             ->whereIn('subject_id', Subject::query()->whereKey($subjectIds)->where('rooms_by_class', true)->select('id'))
+            ->where('ends_on', TakingPeriod::NO_END) // いまの時間割だけ
             ->with(['rooms' => fn ($query) => $query->where('school_class_id', $schoolClass->id)])
             ->get();
 

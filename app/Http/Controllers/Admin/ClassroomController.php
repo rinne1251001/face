@@ -17,9 +17,13 @@ use App\Services\ClassroomLessons;
 use App\Services\LessonPlaces;
 use App\Services\WeekTimetable;
 use App\Support\Like;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
 
@@ -57,7 +61,8 @@ class ClassroomController extends Controller
         // 教室に紐づくクラスは、今年度（今年度がなければ、いちばん新しい年度）のものだけを使う
         // （クラスは年度ごとに別の行なので、絞らないと過去の年度のクラスまで出てしまう）
         $yearId = AcademicYear::currentOrNewest()?->id;
-        $inYear = fn ($c) => $c->where('school_classes.academic_year_id', $yearId);
+        //   with() にはリレーション（HasMany）、whereHas() にはクエリ（Builder）が渡される
+        $inYear = static fn (Builder|HasMany $c): Builder|HasMany => $c->where('school_classes.academic_year_id', $yearId);
 
         $query = Classroom::query()
             ->with('schoolClasses', fn ($c) => $inYear($c)->orderBy('name'))
@@ -81,7 +86,7 @@ class ClassroomController extends Controller
         $rooms = $query
             ->orderBy('name') // 同じ値どうしは教室名の順（同じ階の中など）
             ->orderBy('id')
-            ->paginate(config('app.per_page'))
+            ->paginate(config()->integer('app.per_page'))
             ->withQueryString();
 
         // 階の選択肢（登録されている階だけ。小さい順）
@@ -157,12 +162,34 @@ class ClassroomController extends Controller
     // 削除処理
     public function destroy(Classroom $room): RedirectResponse
     {
-        // カメラがある教室は削除しない（削除すると、カメラの登録も一緒に消えてしまうため）
-        if ($room->camera()->exists()) {
-            return back()->with('error', "「{$room->name}」にはカメラが登録されているため削除できません。先にカメラを削除するか、別の教室に移してください。");
-        }
+        // 行をロックしてから調べて、同じトランザクションで消す
+        //   （この教室を選んで保存する側は、外部キーの確認でこの行のロックを待つ。調べたあと・消す前に、使われ始めることはない）
+        $refused = DB::transaction(function () use ($room): ?string {
+            Classroom::query()->whereKey($room->id)->lockForUpdate()->firstOrFail(['id']);
 
-        $room->delete();
+            // カメラがある教室は削除しない（削除すると、カメラの登録も一緒に消えてしまうため）
+            if ($room->camera()->exists()) {
+                return "「{$room->name}」にはカメラが登録されているため削除できません。先にカメラを削除するか、別の教室に移してください。";
+            }
+
+            // 使っている教室は削除しない（削除すると、時間割の教室が「未設定」に、生徒ごとの教室が「指定なし」に、黙って変わってしまうため）
+            $usage = $room->usage(CarbonImmutable::instance($this->clock->now()));
+            $places = array_filter([
+                $usage['schedules'] > 0 ? "授業の時間割（{$usage['schedules']}件）" : null,
+                $usage['homerooms'] > 0 ? "ホームルーム（{$usage['homerooms']}クラス）" : null,
+                $usage['students'] > 0 ? "生徒ごとの教室（{$usage['students']}人）" : null,
+            ]);
+            if ($places !== []) {
+                return "「{$room->name}」は、".implode('・', $places).'で使われているため削除できません。先に、授業・クラス・生徒の画面で、別の教室に変えてください。';
+            }
+
+            $room->delete();
+
+            return null;
+        });
+        if ($refused !== null) {
+            return back()->with('error', $refused);
+        }
 
         return redirect()->route('admin.rooms.index')->with('status', '教室を削除しました。');
     }

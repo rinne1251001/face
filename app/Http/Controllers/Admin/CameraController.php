@@ -71,10 +71,11 @@ class CameraController extends Controller
             'classroom' => Classroom::select('name')->whereColumn('classrooms.id', 'cameras.classroom_id'),
             'login_id' => 'login_id',
             'can_login' => 'can_login',
+            'last_seen' => 'last_seen_at', // 昇順なら、通信が途絶えて長いカメラから
         ], 'classroom');
         $cameras = $query
             ->orderBy('id') // 同じ値どうしは登録した順
-            ->paginate(config('app.per_page'))
+            ->paginate(config()->integer('app.per_page'))
             ->withQueryString();
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示と、0件のときの文に使う）

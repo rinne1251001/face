@@ -138,7 +138,7 @@ class CameraCheckinTest extends TestCase
         $today = CarbonImmutable::parse(self::TODAY);
         $built = 0;
         DB::listen(function ($query) use (&$built): void {
-            $built += (int) preg_match('/from .subject_schedules./', $query->sql);
+            $built += (int) preg_match('/from .subject_schedules..*ends_on. = /', $query->sql);
         });
 
         $this->assertCount(1, $cache->forClassroom($this->camera->classroom_id, $today));

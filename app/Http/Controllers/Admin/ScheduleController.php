@@ -71,7 +71,7 @@ class ScheduleController extends Controller
             ->whereDate('start_date', '<=', $sunday)
             ->whereDate('end_date', '>=', $monday)
             ->pluck('id');
-        $subjects = $this->classMap->apply(Subject::with(['academicYear', 'schedules'])
+        $subjects = $this->classMap->apply(Subject::with(['academicYear', 'schedules', 'pastSchedules'])
             ->whereIn('academic_year_id', $weekYearIds)
             ->orderBy('name')
             ->get());
@@ -558,7 +558,7 @@ class ScheduleController extends Controller
         }
 
         // その授業を受けるクラスは SubjectClassMap で求める（受講生と在籍のモデルは読み込まない）
-        $subject = Subject::with('schedules')->find($subjectId);
+        $subject = Subject::with(['schedules', 'pastSchedules'])->find($subjectId);
         if ($subject !== null) {
             $this->classMap->apply(collect([$subject]));
         }
@@ -608,7 +608,7 @@ class ScheduleController extends Controller
         // このクラスの生徒が受けている授業（その授業の年度の在籍で、このクラスの生徒。SQL 1本）と、授業変更で代わりにする授業
         //   授業を受けるクラスも SubjectClassMap で入れる（受講生と在籍のモデルは読み込まない）
         $takenIds = $this->classMap->subjectIdsTakenBy([$classId]);
-        $subjects = $this->classMap->apply(Subject::with('schedules')
+        $subjects = $this->classMap->apply(Subject::with(['schedules', 'pastSchedules'])
             ->where(fn ($q) => $q
                 ->whereKey($takenIds)
                 ->orWhereIn('id', $changedIds))

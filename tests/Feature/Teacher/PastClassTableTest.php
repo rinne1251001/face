@@ -13,6 +13,7 @@ use App\Models\Student;
 use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Services\AttendanceHistory;
 use App\Services\AttendanceStats;
 use App\Services\TimetableVersion;
 use Carbon\CarbonImmutable;
@@ -105,20 +106,20 @@ class PastClassTableTest extends TestCase
         $stats = app(AttendanceStats::class);
 
         $this->assertSame(['present' => 1, 'absent' => 3], array_intersect_key(AttendanceStats::summarize($stats->forClass($this->class)), ['present' => 0, 'absent' => 0]));
-        $days = $stats->classLessonDays($this->class, CarbonImmutable::parse('2026-11-30'), CarbonImmutable::parse('2026-12-09'));
+        $days = $stats->history()->classLessonDays($this->class, CarbonImmutable::parse('2026-11-30'), CarbonImmutable::parse('2026-12-09'));
         $this->assertSame(['2026-12-09', '2026-12-03', '2026-12-02'], $days); // 12/3 は、いまの時間割（木曜）の授業の日
-        $history = $stats->classLessonCells($this->class, ['2026-12-02', '2026-12-09']);
+        $history = $stats->history()->classLessonCells($this->class, ['2026-12-02', '2026-12-09']);
         $this->assertSame([[1], [1]], array_column($history['days'], 'periods'));
         $this->assertSame([
-            $this->present->id => ['2026-12-02|1' => AttendanceStats::CELL_MISSING, '2026-12-09|1' => 'present'],
-            $this->missing->id => ['2026-12-02|1' => AttendanceStats::CELL_MISSING, '2026-12-09|1' => AttendanceStats::CELL_MISSING],
+            $this->present->id => ['2026-12-02|1' => AttendanceHistory::CELL_MISSING, '2026-12-09|1' => 'present'],
+            $this->missing->id => ['2026-12-02|1' => AttendanceHistory::CELL_MISSING, '2026-12-09|1' => AttendanceHistory::CELL_MISSING],
         ], $history['cells']);
 
         // このクラスだけ休講だった日は、欠席に数えないので、出さない
         ClassLessonChange::query()->create(['group_id' => (string) Str::uuid(), 'type' => 'cancel', 'school_class_id' => $this->class->id, 'date' => '2026-12-03', 'period_start' => 2, 'period_end' => 2, 'from_subject_id' => $this->subject->id]);
         AttendanceFactory::new()->create(['student_id' => $this->neighbor->id, 'subject_id' => $this->subject->id, 'date' => '2026-12-03', 'period' => 2, 'status' => 'present']);
         $this->app->forgetInstance(AttendanceStats::class);
-        $this->assertSame([], app(AttendanceStats::class)->classLessonDays($this->class, CarbonImmutable::parse('2026-12-03'), CarbonImmutable::parse('2026-12-03')));
+        $this->assertSame([], app(AttendanceStats::class)->history()->classLessonDays($this->class, CarbonImmutable::parse('2026-12-03'), CarbonImmutable::parse('2026-12-03')));
         $this->get(route('teacher.analyses.class', [$this->class, 'date' => '2026-12-02', 'tab' => 'history']))->assertOk();
     }
 

@@ -19,6 +19,7 @@ import {
     init, startCamera, warmupDetection, attachOverlay, analyze, averageEmbedding, sleep, MODEL_VERSION,
 } from './face-engine.js';
 import { ACTION_TIMEOUT, ACTION_CHECKS } from './face-actions.js';
+import { send } from './remote-api.js';
 
 window.faceAppStarted = true;
 
@@ -45,7 +46,6 @@ const formErrorEl = document.getElementById('identifyError');
 const FRAMES_PER_MATCH = 3;   // 平均に使うフレーム数
 const FRAME_ATTEMPTS = 40;    // 条件のよいフレームを探す回数（およそ 6 秒）
 const FACE_TRIES = 3;         // 顔認証をやり直せる回数（これを超えたら、学籍番号から入れ直す）
-const REQUEST_TIMEOUT = 15000; // サーバーの返事を待つ時間（ミリ秒。自宅の回線でも待てるように、教室より長め）
 const SEND_ATTEMPTS = 2;      // 顔認証の送信が通信エラーになったとき、同じ request_id で送る回数（再送はサーバーが二重に記録しない）
 
 const DEVICE_KEY = 'rollin.remote-device-id'; // 端末ID を入れておく localStorage の名前
@@ -72,47 +72,13 @@ let finished = false;  // 記録できた（これ以上は何もしない）
 // サーバーとのやり取り
 // =====================================================================
 
-// 送る。返事の JSON（result・message）を返す。HTTP のエラーは、画面に出せる文の Error にする
-//   422（入力のチェック）のときは、項目ごとの文を error.fields に入れる
-//   200 でも、中身を読めない・result がない（本文の途中で回線が切れた・フィルターやプロキシが返した画面 など）ときは、
-//   返事がなかったのと同じ通信エラーにする（顔認証は sendCheckin() が、同じ request_id で送り直す）
-async function post(url, body) {
-    let res;
-    try {
-        res = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
-            },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT),
-        });
-    } catch (e) {
-        const error = new Error(e.name === 'TimeoutError'
-            ? 'サーバーの返事がありませんでした。通信を確かめて、もう一度お願いします。'
-            : 'サーバーにつながりませんでした。通信を確かめて、もう一度お願いします。', { cause: e });
-        error.network = true;
-        throw error;
-    }
-    const data = await res.json().catch(() => null) ?? {};
-    if (res.ok) {
-        if (typeof data.result === 'string') return data;
-        const error = new Error('サーバーの返事を読み取れませんでした。通信を確かめて、もう一度お願いします。');
-        error.network = true;
-        throw error;
-    }
-
-    const messages = {
-        419: '画面を開いてから時間がたちました。ページを再読み込みしてください。',
-        429: '混み合っています。少し待ってから、もう一度お願いします。',
-    };
-    const error = new Error(messages[res.status] ?? data.message ?? `通信エラー（${res.status}）`);
-    error.status = res.status;
-    error.fields = res.status === 422 ? (data.errors ?? {}) : {};
-    throw error;
-}
+// 混み合って断られている間は、自動で送り直す（remote-api.js）。そのあいだの案内
+const onBusy = () => {
+    const text = '混み合っています。自動で送り直しています。このままお待ちください…';
+    if (dialog.open) formErrorEl.textContent = text;
+    else setStatus(text);
+};
+const post = (url, body) => send(url, body, { onBusy });
 
 // 送り直しを見分けるキー（UUID）。crypto.randomUUID が使えない古いブラウザでも作れるようにする
 function uuid() {
@@ -243,6 +209,7 @@ function openIdentify(message = '') {
 //   silent … やり直しのために、合った学籍番号とキーワードで使い捨ての値を取り直すとき（入力の画面は出さない）
 async function identify(values, { silent = false } = {}) {
     const r = await post(root.dataset.identifyUrl, values);
+    formErrorEl.textContent = ''; // 「自動で送り直しています」を消す
     if (r.result === 'ready') {
         identity = values;
         challenge = r.challenge_nonce ? { nonce: r.challenge_nonce, action: r.challenge_action } : null;

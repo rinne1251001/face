@@ -24,6 +24,7 @@ final readonly class SubjectInput
      * @param  list<int>  $teacherIds  担当教師（空なら全員外す）
      * @param  list<int>  $classIds  受けるクラス（空なら全部外す）
      * @param  array{ids: list<int>, starts: array<int, string>, before: list<int>, never: bool, rooms: list<array{student_id: int, day_of_week: int, classroom_id: int}>}|null  $students
+     * @param  string|null  $scheduleSince  新しい時間割になる日（'Y-m-d' か TakingPeriod::FROM_START。画面から送られてこなければ null … ChangeTimetable が決める）
      */
     public function __construct(
         public array $attributes,
@@ -31,6 +32,7 @@ final readonly class SubjectInput
         public array $teacherIds,
         public array $classIds,
         public ?array $students,
+        public ?string $scheduleSince = null,
     ) {}
 
     /**

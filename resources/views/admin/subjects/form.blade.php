@@ -286,7 +286,7 @@
             $openStep = match (true) {
                 $errors->hasAny(['name', 'grade', 'start_date', 'end_date'])
                     || $errors->has('teacher_ids*') || $errors->has('class_ids*') => 1,
-                $errors->has('days*') || $errors->has('schedules*') => 2,
+                $errors->has('days*') || $errors->has('schedules*') || $errors->has('schedule_since') => 2,
                 $errors->has('student_ids*') || $errors->has('student_rooms*') || $errors->has('student_starts*') || $errors->has('students_before') || $errors->has('schedules_before') => 3,
                 default => 1,
             };
@@ -514,6 +514,28 @@
                                 @endforeach
                             </div>
                         </div>
+
+                        {{-- 年度の途中で曜日・時限を変えたとき：いつから新しい時間割か。前の日までの出欠は、前の時間割で数える（Subjects\ChangeTimetable）
+                             曜日・時限を変えたとき（と、前の時間割があるとき）だけ出す。出していないときは送らない（disabled） --}}
+                        @if ($timetableHistory !== null)
+                            @php($showSince = old('schedule_since') !== null || $timetableHistory['past'] !== [])
+                            <div class="input" id="schedule-since" style="margin-top: 10px;" @if (! $showSince) hidden @endif
+                                data-slots="{{ json_encode((object) $timetableHistory['slots']) }}" data-since="{{ $timetableHistory['since'] }}"
+                                data-default="{{ $timetableHistory['default'] }}" data-keep="{{ $timetableHistory['past'] !== [] ? '1' : '0' }}">
+                                <label for="schedule_since">この時間割になる日 <span class="note">空なら、年度の最初から（入力の間違いを直すとき）</span></label>
+                                <input type="date" id="schedule_since" name="schedule_since" min="{{ $timetableHistory['min'] }}" max="{{ $timetableHistory['max'] }}"
+                                    value="{{ old('schedule_since', $timetableHistory['since']) }}" @disabled(! $showSince)>
+                                <small>この日より前の授業・出席率は、前の時間割のまま残ります。
+                                    @if ($timetableHistory['past'] !== [])
+                                        前の時間割：{{ collect($timetableHistory['past'])->map(fn ($past) => "{$past['label']}（{$past['until']}まで）")->implode(' → ') }}
+                                    @endif
+                                </small>
+                            </div>
+                            @foreach ($errors->get('schedule_since') as $message)
+                                <p class="input-error">{{ $message }}</p>
+                            @endforeach
+                        @endif
+
                         {{-- 同じ文が何行分も出ないように、同じ文は1つにまとめる --}}
                         @foreach (collect($errors->get('days'))->merge($errors->get('days.*'))->merge($errors->get('schedules.*'))->flatten()->unique() as $message)
                             <p class="input-error">{{ $message }}</p>
@@ -610,6 +632,34 @@
                     copyFrom(e.target.closest('.schedule-row'));
                 }
             });
+        });
+
+        // 曜日・時限を変えたら、「この時間割になる日」の欄を出す（上の「全ての曜日を同じ時限にする」が時限をそろえたあとで比べる）
+        document.addEventListener('DOMContentLoaded', () => {
+            const box = document.getElementById('schedule-since');
+            const list = document.getElementById('schedule-list');
+            if (!box) return; // 授業の追加（前の時間割がない）
+            const input = box.querySelector('input');
+            const saved = JSON.parse(box.dataset.slots); // { 曜日: '開始-終了' }（保存してある時間割）
+            const isMoved = () => {
+                const days = [...list.querySelectorAll('.schedule-row')].filter((row) => row.querySelector('input[name="days[]"]').checked);
+                return days.length !== Object.keys(saved).length || days.some((row) => (
+                    saved[row.querySelector('input[name="days[]"]').value] !== `${row.querySelector('.period-start').value}-${row.querySelector('.period-end').value}`
+                ));
+            };
+            let moved = isMoved(); // 入力エラーで戻ってきたときは、はじめから変わっている（日付は、さっきの入力のまま）
+            const update = () => {
+                const now = isMoved();
+                if (now !== moved) {
+                    moved = now;
+                    input.value = moved ? box.dataset.default : box.dataset.since;
+                }
+                box.hidden = !moved && box.dataset.keep !== '1';
+                input.disabled = box.hidden; // 出していないときは送らない
+            };
+            list.addEventListener('change', update);
+            document.getElementById('same-periods').addEventListener('change', update);
+            update();
         });
 
         // 担当教師・学科・クラス（検索して選ぶ）と、教室・担当教師の欄

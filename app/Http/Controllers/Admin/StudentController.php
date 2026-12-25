@@ -302,7 +302,7 @@ class StudentController extends Controller
         // どのクラスの授業か（授業変更の反映に使う）は、SubjectClassMap で SQL 1本で求める（受講生と在籍を読み込まない）
         $subjects = $classMap->apply($student->subjects()
             ->where('subjects.academic_year_id', $year->id)
-            ->with(['academicYear', 'schedules.rooms'])
+            ->with(['academicYear', 'schedules.rooms', 'pastSchedules.rooms'])
             ->orderBy('name')
             ->get());
 

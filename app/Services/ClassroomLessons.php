@@ -8,6 +8,7 @@ use App\Models\AcademicYear;
 use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectSchedule;
+use App\Models\SubjectScheduleRoom;
 use App\Services\Checkin\LessonSlot;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -67,7 +68,7 @@ class ClassroomLessons
 
         // その日に授業がある授業だけにしぼってから、受講生のクラスを調べる
         $subjects = $this->classMap->apply(Subject::where('academic_year_id', $year->id)
-            ->with(['schedules.rooms', 'academicYear'])
+            ->with(['schedules.rooms', 'pastSchedules.rooms', 'academicYear'])
             ->orderBy('name')
             ->get()
             ->filter(fn (Subject $subject) => $subject->plannedPeriodsOn($date) !== []
@@ -167,9 +168,14 @@ class ClassroomLessons
             $classId === null ? $todayRows->merge($otherRows) : collect(),
         ];
         foreach ($candidates as $rows) {
-            $ids = array_values($rows->pluck('classroom_id')->filter()->map(fn ($id) => (int) $id)->unique()->all());
+            $ids = [];
+            foreach ($rows as $row) {
+                if ($row instanceof SubjectScheduleRoom && $row->classroom_id !== null) {
+                    $ids[$row->classroom_id] = $row->classroom_id;
+                }
+            }
             if ($ids !== []) {
-                return $ids;
+                return array_values($ids);
             }
         }
 
@@ -183,6 +189,12 @@ class ClassroomLessons
     /** @return Collection<int, int|null> */
     public function homerooms(AcademicYear $year): Collection
     {
-        return SchoolClass::where('academic_year_id', $year->id)->pluck('classroom_id', 'id');
+        /** @var Collection<int, int|null> $homerooms */
+        $homerooms = new Collection;
+        foreach (SchoolClass::query()->where('academic_year_id', $year->id)->get(['id', 'classroom_id']) as $class) {
+            $homerooms->put($class->id, $class->classroom_id);
+        }
+
+        return $homerooms;
     }
 }

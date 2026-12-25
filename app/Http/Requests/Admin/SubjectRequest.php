@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Actions\Subjects\ChangeTimetable;
 use App\Actions\Subjects\OpenedSubject;
 use App\Actions\Subjects\SubjectInput;
 use App\Http\Controllers\Concerns\UsesAcademicYear;
@@ -60,6 +61,8 @@ class SubjectRequest extends FormRequest
             'start_date' => ['nullable', 'date', "after_or_equal:{$first}", "before_or_equal:{$last}"],
             // 終了日は開始日と同じか、それより後
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date', "after_or_equal:{$first}", "before_or_equal:{$last}"],
+            // 曜日・時限を変えたとき：新しい時間割になる日（空なら年度の最初から）。この年度の中で、明日まで（ChangeTimetable::latestDay()）
+            'schedule_since' => ['nullable', 'date_format:Y-m-d', "after_or_equal:{$first}", 'before_or_equal:'.$this->container->make(ChangeTimetable::class)->latestDay($year)],
             // 担当教師（0人でもよい。複数可）
             'teacher_ids' => ['nullable', 'array'],
             'teacher_ids.*' => ['integer', 'distinct', 'exists:teachers,id'],
@@ -107,6 +110,9 @@ class SubjectRequest extends FormRequest
             'start_date.after_or_equal' => "開始日は、{$year->label}（{$range}）の中から選んでください。",
             'start_date.before_or_equal' => "開始日は、{$year->label}（{$range}）の中から選んでください。",
             'end_date.before_or_equal' => "終了日は、{$year->label}（{$range}）の中から選んでください。",
+            'schedule_since.date_format' => 'この時間割になる日は、日付を入れてください。',
+            'schedule_since.after_or_equal' => "この時間割になる日は、{$year->label}の中で、明日までの日付を入れてください。",
+            'schedule_since.before_or_equal' => "この時間割になる日は、{$year->label}の中で、明日までの日付を入れてください。",
             'schedules.*.rooms.*.school_class_id.in' => ':attributeは、上の「クラス」で選んだクラスにしてください。',
             'schedules.*.rooms.*.teacher_id.in' => ':attributeは、上の「担当教師」で選んだ教師から選んでください。',
             'student_starts.*.date_format' => '受講の開始日は、日付を入れてください。',
@@ -128,6 +134,7 @@ class SubjectRequest extends FormRequest
             'days' => '曜日',
             'start_date' => '開始日',
             'end_date' => '終了日',
+            'schedule_since' => 'この時間割になる日',
             'teacher_ids' => '担当教師',
             'teacher_ids.*' => '担当教師',
             'class_ids' => 'クラス',
@@ -217,7 +224,19 @@ class SubjectRequest extends FormRequest
             teacherIds: $teacherIds,
             classIds: $classIds,
             students: $students,
+            scheduleSince: $this->scheduleSince(),
         );
+    }
+
+    // 新しい時間割になる日（空・年度の最初の日なら TakingPeriod::FROM_START。送られてこなければ null … ChangeTimetable が決める）
+    private function scheduleSince(): ?string
+    {
+        if (! $this->has('schedule_since')) {
+            return null;
+        }
+        $day = $this->string('schedule_since')->toString();
+
+        return $day > $this->year()->start_date->toDateString() ? $day : TakingPeriod::FROM_START;
     }
 
     // 画面を開いたときの、クラス・教室と担当教師の行・受講生ごとの教室（送られてこなければ null … 送られてきたとおりに保存する）

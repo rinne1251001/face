@@ -861,7 +861,8 @@ async function refreshLessons() {
     let wait = 10000; // うまくいかなかったら10秒後にもう一度
     try {
         const sentAt = Date.now();
-        const res = await fetch(root.dataset.lessonsUrl, {
+        // 未送信の件数も知らせる（管理者の画面で、受付がたまったまま止まっているカメラがわかるように）
+        const res = await fetch(`${root.dataset.lessonsUrl}?pending=${queue.pendingCount}`, {
             headers: { Accept: 'application/json' },
             signal: AbortSignal.timeout(REQUEST_TIMEOUT), // 返事がないまま止まって、次の読み込みが予約されなくなるのを防ぐ
         });

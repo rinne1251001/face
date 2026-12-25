@@ -17,6 +17,7 @@ use App\Models\Subject;
 use App\Models\Teacher;
 use App\Services\AttendanceStats;
 use App\Services\Checkin\CheckinAudit;
+use App\Services\Checkin\RemoteTicket;
 use Carbon\CarbonImmutable;
 use Database\Factories\TeacherFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -86,6 +87,8 @@ class RemoteCheckinTest extends TestCase
             'keyword' => 'Sakura',
             'teacher_id' => $this->teacher->id,
         ]);
+
+        $this->withCredentials()->withUnencryptedCookies([RemoteTicket::COOKIE => $this->ticket()]); // 画面を開いてもらった整理券
 
         // 受付の監査ログを、ファイルではなくテスト用の入れ物に書く
         $this->audit = new TestHandler;
@@ -411,58 +414,100 @@ class RemoteCheckinTest extends TestCase
         ] + $payload)->assertOk()->assertJsonPath('result', 'challenge_failed');
     }
 
-    // 回数制限は「学籍番号＋接続元」と「接続元」：ほかの接続元から間違いを送り続けても、本人は締め出されない
-    public function test_identify_limit_cannot_be_used_to_lock_out_a_student_from_another_ip(): void
+    // 画面を開くと整理券をもらう。もう持っていれば、同じものを使い続ける（枠を増やせないように）。期限の半分を過ぎたら、新しくする
+    //   開くだけなら、セッションも作らない
+    public function test_page_gives_a_ticket_without_starting_a_session(): void
     {
-        config(['school.rate_limits.remote_identify' => 3]);
+        $open = fn (?string $ticket) => $this->withUnencryptedCookies([RemoteTicket::COOKIE => $ticket ?? ''])->get($this->link->url())->assertOk();
 
-        for ($i = 0; $i < 3; $i++) {
-            $this->identifyFrom('198.51.100.9', ['keyword' => "x{$i}"])->assertOk();
+        $cookie = $open(null)->assertCookieMissing(config()->string('session.cookie'))->assertCookieMissing('XSRF-TOKEN')->getCookie(RemoteTicket::COOKIE, false);
+        $this->assertNotNull($cookie);
+        $this->assertSame(['/remote', true, 'lax'], [$cookie->getPath(), $cookie->isHttpOnly(), $cookie->getSameSite()]);
+        $this->assertMatchesRegularExpression('/^n\.[0-9]{10}\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22}$/', (string) $cookie->getValue());
+
+        $open($cookie->getValue())->assertCookieMissing(RemoteTicket::COOKIE);
+        $this->travel(13)->hours();
+        $this->assertNotSame($cookie->getValue(), $open($cookie->getValue())->getCookie(RemoteTicket::COOKIE, false)?->getValue());
+    }
+
+    // 署名は、nginx の secure_link_md5 "種類.期限.乱数 秘密の値" で確かめられる形（docs/operations.md の設定と同じ）
+    public function test_ticket_signature_matches_the_nginx_settings(): void
+    {
+        config(['school.remote_ticket.secret' => 'abc123']);
+        [$kind, $expires, $random, $signature] = explode('.', (string) app(RemoteTicket::class)->issue(false)->getValue());
+
+        $this->assertSame(strtr(base64_encode(md5("{$kind}.{$expires}.{$random} abc123", true)), ['+' => '-', '/' => '_', '=' => '']), $signature);
+    }
+
+    // 整理券がない・書き換えた・期限切れ・ほかのサイトからの送信は断る（セッションも作らない）
+    public function test_requests_without_a_valid_ticket_are_refused(): void
+    {
+        $valid = $this->ticket();
+        $known = 'k'.substr($valid, 1); // 種類だけを書き換えた
+        foreach ([null, '', 'x', $known, substr($valid, 0, -1).(str_ends_with($valid, 'A') ? 'B' : 'A')] as $value) {
+            $this->withUnencryptedCookies([RemoteTicket::COOKIE => $value ?? '']);
+            $this->identify()->assertForbidden()->assertJsonPath('result', 'ticket')->assertCookieMissing(config()->string('session.cookie'));
+            $this->checkin([])->assertForbidden();
         }
-        $this->identifyFrom('198.51.100.9')->assertStatus(429); // 同じ接続元からは止める
-
-        $this->identifyFrom('203.0.113.5')->assertOk()->assertJsonPath('result', 'ready'); // 本人は別の接続元から入れる
+        $this->withUnencryptedCookies([RemoteTicket::COOKIE => $valid]);
+        $this->withHeader('Sec-Fetch-Site', 'cross-site');
+        $this->identify()->assertForbidden();
+        $this->withHeader('Sec-Fetch-Site', 'same-origin');
+        $this->identify()->assertOk()->assertJsonPath('result', 'ready');
+        $this->travel(25)->hours();
+        $this->identify()->assertForbidden();
     }
 
-    // 1台の端末（ブラウザ）が、授業全体の枠を使い切らないように、セッションごとにも数える
-    public function test_identify_is_limited_per_session(): void
+    // 回数は、整理券（ブラウザ）ごとに数える。同じ接続元から、ほかの整理券で送り続けられても・同じ学籍番号で間違い続けられても、本人は止まらない
+    public function test_limits_are_counted_per_ticket_not_per_address_or_number(): void
     {
-        config(['school.rate_limits.remote_identify_session' => 2]);
-        $browser = fn (string $id) => $this->withCredentials()->withCookie(config()->string('session.cookie'), str_repeat($id, 40));
+        config(['school.rate_limits.remote_identify' => 2, 'school.rate_limits.remote_checkin' => 1]);
+        $use = fn (string $ticket) => $this->withUnencryptedCookies([RemoteTicket::COOKIE => $ticket]);
 
-        $browser('a');
-        $this->identifyFrom('198.51.100.9', ['student_number' => '1000001'])->assertOk();
-        $this->identifyFrom('198.51.100.9', ['student_number' => '1000002'])->assertOk();
-        $this->identifyFrom('198.51.100.9', ['student_number' => '1000003'])->assertStatus(429);
-
-        $browser('b'); // 同じ接続元の、ほかの生徒の端末は止まらない
-        $this->identifyFrom('198.51.100.9')->assertOk()->assertJsonPath('result', 'ready');
+        for ($i = 0; $i < 5; $i++) {
+            $use($this->ticket());
+            $this->identify(['keyword' => 'x'])->assertOk();
+            $this->identify(['keyword' => 'x'])->assertOk();
+            $this->identify(['keyword' => 'x'])->assertStatus(429);
+        }
+        $use($this->ticket());
+        $this->identify()->assertOk()->assertJsonPath('result', 'ready');
+        $this->checkin($this->payload($this->student))->assertOk()->assertJsonPath('result', 'recorded');
+        $this->checkin([])->assertStatus(429);
     }
 
-    // 同じ接続元（学校の IP）から、2つの授業が同時に出席URLを使っても、枠は出席URLごとに別々
-    public function test_links_do_not_share_the_limit_of_the_school_address(): void
+    // 出席できたブラウザには、別の種類の整理券を配る（nginx が、接続元の合計では数えない）
+    public function test_recorded_browsers_get_a_known_ticket(): void
     {
-        config(['school.rate_limits.remote_identify_link' => 1, 'school.rate_limits.remote_checkin_link' => 1]);
-        $this->identifyFrom('198.51.100.9')->assertOk();
-        $this->identifyFrom('198.51.100.9')->assertStatus(429);
+        $this->identify()->assertOk()->assertCookieMissing(RemoteTicket::COOKIE);
+        $cookie = $this->checkin($this->payload($this->student))->assertJsonPath('result', 'recorded')->getCookie(RemoteTicket::COOKIE, false);
+        $this->assertStringStartsWith('k.', (string) $cookie?->getValue());
 
-        $other = $this->link->replicate();
-        $other->subject_id = $this->wednesdaySubject($this->teacher)->id;
-        $other->token = Str::random(strlen($this->link->token));
-        $other->save();
-        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])
-            ->postJson(route('remote.identify', $other), ['student_number' => $this->student->student_number, 'keyword' => 'x'])
-            ->assertOk();
+        // 画面を開き直しても、そのまま。期限の半分を過ぎたら、同じ種類の新しい整理券
+        $this->withUnencryptedCookies([RemoteTicket::COOKIE => (string) $cookie?->getValue()])->get($this->link->url())->assertCookieMissing(RemoteTicket::COOKIE);
+        $this->travel(100)->days();
+        $this->assertStringStartsWith('k.', (string) $this->get($this->link->url())->getCookie(RemoteTicket::COOKIE, false)?->getValue());
     }
 
-    // 出席URL＋接続元ごとの枠：学籍番号を替えながら送っても、同じ接続元からは止める
-    public function test_identify_is_limited_per_link_and_ip_across_student_numbers(): void
+    // キーワードの間違いが続いている接続元：止めずに、はじめてのブラウザの記録に「要確認」を付ける。ほかの接続元・出席できたことがあるブラウザには付けない
+    public function test_many_wrong_keywords_flag_first_time_browsers_of_that_address(): void
     {
-        config(['school.rate_limits.remote_identify_link' => 2]);
+        config(['school.remote_wrong_keywords.max' => 3]);
+        $third = $this->studentOf($this->subject);
+        $this->registerFace($third);
+        for ($i = 0; $i < 3; $i++) {
+            $this->identify(['keyword' => "x{$i}"])->assertOk();
+        }
 
-        $this->identifyFrom('198.51.100.9', ['student_number' => '1000001'])->assertOk();
-        $this->identifyFrom('198.51.100.9', ['student_number' => '1000002'])->assertOk();
-        $this->identifyFrom('198.51.100.9', ['student_number' => '1000003'])->assertStatus(429);
+        foreach ([[$this->student, false, '127.0.0.1', true], [$this->classmate, true, '127.0.0.1', false], [$third, false, '203.0.113.5', false]] as [$student, $known, $ip, $flagged]) {
+            $this->withUnencryptedCookies([RemoteTicket::COOKIE => $this->ticket($known)]);
+            $this->identifyFrom($ip, ['student_number' => $student->student_number])->assertJsonPath('result', 'ready');
+            $this->withServerVariables(['REMOTE_ADDR' => $ip])
+                ->postJson(route('remote.checkin', ['remoteLink' => $this->link->token]), $this->payload($student))
+                ->assertJsonPath('result', 'recorded')->assertJsonPath('needs_review', false);
+            $this->assertSame($flagged, $this->attendanceOf($student)->needs_review);
+        }
+        $this->assertStringContainsString('キーワードの間違い', $this->attendanceOf($this->student)->reviewNote());
     }
 
     // プロキシの後ろ：信頼するプロキシ（config/trustedproxy.php）から届いたときだけ、X-Forwarded-For の接続元を使う
@@ -481,6 +526,11 @@ class RemoteCheckinTest extends TestCase
 
         $ips = array_map(static fn ($r): mixed => $r->context['ip'], $this->audit->getRecords());
         $this->assertSame(['203.0.113.7', '198.51.100.9'], $ips); // 信頼しない接続元の X-Forwarded-For は使わない
+    }
+
+    private function ticket(bool $known = false): string
+    {
+        return (string) app(RemoteTicket::class)->issue($known)->getValue();
     }
 
     /** @param  array<string, string>  $values */

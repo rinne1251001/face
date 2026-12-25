@@ -192,6 +192,11 @@
         </div>
     @endif
 
+    {{-- 通信が止まっている教室のカメラ（管理者の画面だけ） --}}
+    @if (request()->routeIs('admin.*') && auth('admin')->check())
+        @include('admin.partials.silent-cameras')
+    @endif
+
     @yield('content')
 
     <svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="display: none;">

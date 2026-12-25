@@ -18,6 +18,7 @@ use App\Queries\Concerns\FiltersSubjects;
 use App\Services\AttendanceStats;
 use App\Services\CheckinWindow;
 use App\Services\SchoolCalendar;
+use App\Services\TakingPeriod;
 use App\Support\Like;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -61,7 +62,7 @@ class SubjectController extends Controller
         // 教室：担当授業で使う教室だけ受け付ける（選択肢。教室名の順）
         $classrooms = Classroom::query()
             ->whereIn('id', SubjectScheduleRoom::query()
-                ->whereHas('schedule', fn ($s) => $s->whereIn('subject_id', $mine()->select('subjects.id')))
+                ->whereHas('schedule', fn ($s) => $s->where('ends_on', TakingPeriod::NO_END)->whereIn('subject_id', $mine()->select('subjects.id'))) // いまの時間割
                 ->whereNotNull('classroom_id')
                 ->select('classroom_id'))
             ->orderBy('name')
@@ -90,12 +91,14 @@ class SubjectController extends Controller
             'term' => 'subjects.start_date',
             // 時限：いちばん早い曜日・時限の順（月曜1限 → 100＋1 = 101）
             'schedule' => SubjectSchedule::selectRaw('min(day_of_week * 100 + period_start)')
-                ->whereColumn('subject_schedules.subject_id', 'subjects.id'),
+                ->whereColumn('subject_schedules.subject_id', 'subjects.id')
+                ->where('subject_schedules.ends_on', TakingPeriod::NO_END),
             // 教室：名前がいちばん前の教室の順（教室が登録されていない授業は、昇順で先頭）
             'classroom' => Classroom::selectRaw('min(classrooms.name)')
                 ->join('subject_schedule_rooms', 'subject_schedule_rooms.classroom_id', '=', 'classrooms.id')
                 ->join('subject_schedules', 'subject_schedules.id', '=', 'subject_schedule_rooms.subject_schedule_id')
-                ->whereColumn('subject_schedules.subject_id', 'subjects.id'),
+                ->whereColumn('subject_schedules.subject_id', 'subjects.id')
+                ->where('subject_schedules.ends_on', TakingPeriod::NO_END),
             'students' => 'students_count', // withCount('students') で作られる「受講生徒数」の列
         ], 'schedule');
 
@@ -139,9 +142,10 @@ class SubjectController extends Controller
         $subject->load([
             'academicYear',
             'schedules',
+            'pastSchedules', // 年度の途中で時間割を変えていたら、授業数・これまでの出席は、その日の時間割で数える
             'students' => fn ($students) => $students->enrolledIn($subject->academic_year_id)->with('enrollments.schoolClass'),
         ]);
-        $year = $subject->academicYear;
+        $year = $subject->academicYear ?? abort(404); // 授業には必ず年度がある（外部キー）
 
         // クラスごとの受講生徒数（この授業の年度の在籍で数える）。例：['1T1' => 16, '1T2' => 3, '未定' => 1]
         // クラスが決まっていない生徒は「未定」として最後に出す
@@ -167,11 +171,11 @@ class SubjectController extends Controller
         $records = $stats->forSubject($subject);
         $summary = AttendanceStats::summarize($records);
 
-        // これまでの出席（生徒 × 授業があった日の時限）。出欠の決め方は、出席率の数え方と同じ（AttendanceStats::lessonCells()）
+        // これまでの出席（生徒 × 授業があった日の時限）。出欠の決め方は、出席率の数え方と同じ（AttendanceHistory::lessonCells()）
         //   ページの番号が範囲の外や、おかしな値なら、いちばん近いページ
         //   ページ送りは、ほかの一覧と同じ partials.pagination で出せるように、日の一覧を LengthAwarePaginator にする
         //   （押したあとは、表のところ（#history）から見えるように）
-        $lessonDays = $stats->lessonDays($subject);
+        $lessonDays = $stats->history()->lessonDays($subject);
         $lastPage = max(1, (int) ceil(count($lessonDays) / self::HISTORY_DAYS_PER_PAGE));
         $page = min(max(1, $request->integer('page', 1)), $lastPage);
         $pageDays = array_slice($lessonDays, ($page - 1) * self::HISTORY_DAYS_PER_PAGE, self::HISTORY_DAYS_PER_PAGE);
@@ -179,7 +183,7 @@ class SubjectController extends Controller
             'path' => $request->url(),
             'pageName' => 'page',
         ]))->fragment('history');
-        $history = $stats->lessonCells($subject, $pageDays);
+        $history = $stats->history()->lessonCells($subject, $pageDays);
 
         // 今日この授業があれば、出席を取る時限：受付中か、次に受付が始まる時限（全部終わっていれば最後の時限）
         $todayPeriods = collect($subject->periodsOn($today));

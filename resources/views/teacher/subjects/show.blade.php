@@ -102,7 +102,7 @@
         </div>
 
         {{-- これまでの出席（新しい日から）。日付を押すと、その日の出席一覧（出欠の変更）を開く
-             出欠の決め方は、出席率と同じ（AttendanceStats::lessonCells()）
+             出欠の決め方は、出席率と同じ（AttendanceHistory::lessonCells()）
                記録がない生徒は、出欠を取って受付が終わったコマなら「欠席」、まだ出欠を取っていないコマなら「未記録」 --}}
         <section class="mt-8" id="history">
             @if ($history['days'] === [])
@@ -146,10 +146,10 @@
                                                 @case('absent')
                                                     <td class="absent">欠席</td>
                                                     @break
-                                                @case(\App\Services\AttendanceStats::CELL_MISSING)
+                                                @case(\App\Services\AttendanceHistory::CELL_MISSING)
                                                     <td class="absent" title="記録なし（受付が終わっても、顔認証・入校証の記録がありませんでした）">欠席</td>
                                                     @break
-                                                @case(\App\Services\AttendanceStats::CELL_OFF)
+                                                @case(\App\Services\AttendanceHistory::CELL_OFF)
                                                     <td class="off" title="このコマを受けない（休学中・退学後・授業変更）">－</td>
                                                     @break
                                                 @case(\App\Enums\AttendanceStatus::UNRECORDED)

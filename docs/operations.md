@@ -31,10 +31,11 @@ php_admin_value[mysqlnd.net_read_timeout] = 10
 # http { } の中：URL で、どちらのプールに渡すかを決める
 upstream fpm_www     { server unix:/run/php/php8.5-fpm.sock; }
 upstream fpm_checkin { server unix:/run/php/php8.5-fpm-checkin.sock; }
+upstream fpm_remote  { server unix:/run/php/php8.5-fpm-remote.sock; }
 map $request_uri $fpm_pool {
     default                                   fpm_www;
     ~^/camera/                                fpm_checkin;
-    ~^/remote/                                fpm_checkin;
+    ~^/remote/                                fpm_remote;   # 出席URLは、さらに別のプール（下の nginx の節）
     ~^/teacher/subjects/[0-9]+/checkin        fpm_checkin;
 }
 # server { } の location ~ \.php$ の中：fastcgi_pass を、これに変える
@@ -59,22 +60,73 @@ map $request_uri $fpm_pool {
 
 確かめ方：`php-fpm8.5 -tt 2>&1 | grep -E "\[www\]|\[checkin\]|request_terminate_timeout|net_read_timeout"` で、`www` が `30s`、`checkin` が `15s` と `10` であること（`0s` は上限なし）。
 
-### nginx：出席URLとログイン画面の、送り過ぎを止める（`limit_req`）
+### nginx：出席URLとログイン画面の、送り過ぎを止める（`limit_req`）（必須）
 
-アプリの回数制限（429）は、セッションを用意したあとで数える。出席URL（`/remote/…`）とログイン画面はだれでも開けるので、大量に送られると、断るだけでも受付用のプールのワーカーがふさがり、セッションのファイルも増え続ける。その前に、nginx で止める。
+出席URL（`/remote/…`）は、だれでも開ける。学校の中では、生徒みんなが同じ接続元（IP）から送るので、接続元だけで回数を決めると、だれか1人が送り続けるだけで、その回線の全員が使えなくなる。そこで、画面を開いたブラウザに**整理券**（署名付きのクッキー `remote_ticket`）を配り、整理券ごとに数える。
+
+| 送ってきたもの | nginx がすること |
+| --- | --- |
+| 整理券のない送信（画面を開かずに送り続ける） | アプリに渡さずに断る（403）。ほかの生徒の枠は減らない |
+| 同じ整理券での送り過ぎ | その整理券だけを断る（429）。ほかの生徒の枠は減らない |
+| 画面を開く送信・整理券を集めて送り続ける | 接続元ごとの合計を、サーバーが処理できる量までに抑える（429）。断る分は選ばないので、生徒の画面が自動で送り直せば、そのうち必ず通る |
+| 出席URLで出席できたことがあるブラウザ | 整理券の種類が違い（`k`）、接続元ごとの合計では数えない |
+
+1. 秘密の値を1つ作り、`.env` に入れる。同じ値を、下の nginx の設定にも入れる（`php artisan config:cache` もやり直す）。
+
+```bash
+openssl rand -hex 32      # 出てきた値を .env の REMOTE_TICKET_SECRET= に入れる
+```
+
+2. nginx に、次の設定を足す。
 
 ```nginx
-# http { } の中：接続元（IP）ごとの、1秒あたりの回数
-limit_req_zone $binary_remote_addr zone=remote:10m rate=30r/s;
-limit_req_zone $binary_remote_addr zone=login:10m  rate=10r/s;
+# http { } の中
+# 出席URLの整理券（クッキー remote_ticket。アプリが、画面を開いたブラウザに配る）が本物かを確かめる
+#   中身は「種類.期限.乱数.署名」。種類は n（はじめての人）か k（出席URLで出席できたことがあるブラウザ）
+map $cookie_remote_ticket $remote_ticket_body {
+    "~^(?<remote_b>[nk]\.[0-9]+\.[0-9a-f]+)\.[A-Za-z0-9_-]+$" $remote_b;
+    default "";
+}
+map $cookie_remote_ticket $remote_ticket_link {
+    "~^[nk]\.(?<remote_e>[0-9]+)\.[0-9a-f]+\.(?<remote_s>[A-Za-z0-9_-]+)$" "$remote_s,$remote_e";
+    default "";
+}
+map $secure_link $remote_ticket { "1" $remote_ticket_body; default ""; }                          # 本物の整理券
+map $remote_ticket $remote_no_ticket { "" $binary_remote_addr; default ""; }                      # 整理券がない：接続元ごと
+map $remote_ticket $remote_first_time { "" ""; "~^n\." $binary_remote_addr; default ""; }         # はじめての人の合計：接続元ごと
+
+limit_req_zone $remote_no_ticket       zone=remote_page:10m   rate=100r/s;  # 画面を開く（整理券をもらう）
+limit_req_zone $remote_ticket          zone=remote_ticket:20m rate=2r/s;    # 整理券ごと
+limit_req_zone $remote_first_time      zone=remote_first:10m  rate=50r/s;   # はじめての人の送信の合計
+limit_req_zone $binary_remote_addr     zone=login:10m         rate=10r/s;
 limit_req_status 429;
 ```
 
 ```nginx
-# server { } の中：location / と同じ try_files に、limit_req を足す
+# server { } の中
 location ^~ /remote/ {
-    limit_req zone=remote burst=200 nodelay;
-    try_files $uri $uri/ /index.php?$query_string;
+    secure_link $remote_ticket_link;
+    secure_link_md5 "$remote_ticket_body ここに REMOTE_TICKET_SECRET と同じ値";
+
+    # 画面を開く
+    location ~ ^/remote/[A-Za-z0-9]+$ {
+        limit_req zone=remote_page burst=300 nodelay;
+        limit_req zone=remote_ticket burst=20 nodelay;
+        error_page 429 /remote-busy.html;
+        try_files $uri /index.php?$query_string;
+    }
+    # 学籍番号とキーワード・顔認証：整理券がなければ、アプリに渡さずに断る
+    location ~ ^/remote/[A-Za-z0-9]+/(identify|checkin)$ {
+        default_type application/json;
+        if ($remote_ticket = "") { return 403 '{"result":"ticket"}'; }
+        limit_req zone=remote_first burst=100 nodelay;
+        limit_req zone=remote_ticket burst=20 nodelay;
+        try_files $uri /index.php?$query_string;
+    }
+    return 404;
+}
+location = /remote-busy.html {
+    internal;
 }
 location ~ ^/(admin|teacher|camera)/login$ {
     limit_req zone=login burst=50 nodelay;
@@ -86,12 +138,33 @@ location ^~ /index.php/ {
 }
 ```
 
-- 学校の中では、みんなが同じ接続元（IP）になることがあるので、1人分ではなく学校全体の分で決める。上の値は、いくつもの授業で同時に出席URLを使っても足りる目安（1人が使うのは、ふつう3〜4回）。足りなければ `rate` を上げる。
-- 教室のカメラと先生の受付（`/camera/checkin…`・`/teacher/subjects/…/checkin`）には付けない。出席URLに送り続けられても、こちらは止まらない。
-- 同じ接続元から毎秒30回を超えて送り続けられている間は、出席URLはほかの生徒も使えなくなる。アクセスログと Wi-Fi の管理画面で、送っている端末を探して切断する。その間は、教室のカメラか先生の受付を使う。
+3. 秘密の値を入れたファイルは、ほかの人が読めないようにする（`sudo chmod 640`。持ち主は root）。
+
+4. **必ず確かめる。** `.env` と nginx の値が違うと、出席URLの送信が全部断られる。
+
+```bash
+nginx -t && sudo systemctl reload nginx
+U=https://（サーバー）/remote/（今日の出席URLの40文字）
+curl -s -o /dev/null -c /tmp/t "$U"                                        # 画面を開いて、整理券をもらう
+curl -s -o /dev/null -w '%{http_code}\n' -b /tmp/t -H 'Accept: application/json' -X POST "$U/identify"   # 422 ならよい（403 なら、2つの値が違う）
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$U/identify"             # 403（整理券がない）
+```
+
+- 出席URLは、受付用のプール（`checkin`）と分ける。上の `map $request_uri $fpm_pool` の `/remote/` を `fpm_remote` に変え、`checkin.conf` と同じ中身で、名前とソケットだけを変えたプール `remote`（`pm.max_children = 8`）を足す。出席URLに送り続けられても、教室のカメラと先生の受付のワーカーはふさがらない。
+- `rate` は、サーバーの速さに合わせる。画面を1回開くのに PHP が 10〜15ms 使うので、毎秒100回で CPU 1つ半くらい。CPU が2つ以下のサーバーなら、`remote_page` を `50r/s` に下げる。生徒が 1,000人でいっせいに開いても、数秒の自動の開き直しで、全員が開ける。
+- 教室のカメラと先生の受付（`/camera/checkin…`・`/teacher/subjects/…/checkin`）には、`limit_req` を付けない。
 - リバースプロキシの後ろに置くときは、`set_real_ip_from`・`real_ip_header` も設定する（でないと、接続元がみなプロキシの IP になる）。
 
-確かめ方：`nginx -t` のあと再読み込みして、ほかの端末から `for i in $(seq 400); do curl -s -o /dev/null -w '%{http_code}\n' https://（サーバー）/remote/test & done; wait` を動かすと、`404` のほかに `429` が出ること。
+効き目（CPU 2つの環境に、nginx・PHP・データベース・送り続ける側を全部置いて測った。はじめて出席URLを使う生徒40人が、8秒の間に開き始める。待ち時間は、画面を開く・学籍番号・顔認証の3回を合わせた、断られて自動で送り直した時間も含む）
+
+| 同じ接続元から送り続けた中身 | 全員が記録できたか | 待ち時間（まん中／いちばん長い） |
+| --- | --- | --- |
+| なし | 40/40 | 0.1秒／0.2秒 |
+| 整理券なしの送信を毎秒300回 | 40/40 | 0.1秒／0.2秒 |
+| 1つの整理券で毎秒300回 | 40/40 | 0.1秒／0.2秒 |
+| 画面を開くのを毎秒150回 | 40/40 | 0.1秒／10.4秒 |
+| 画面を開くのを毎秒300回 | 40/40 | 1.3秒／7.6秒 |
+| 整理券を集めながら、合わせて毎秒300回 | 40/40 | 6.2秒／22.7秒 |
 
 ### APCu（必須）
 
@@ -221,17 +294,16 @@ cron を動かせない環境でも、一覧を開いたときや、ふつうの
 - はじめて使う端末・クッキーを消した端末は、接続元ごとに数えるので、止まることがある。時間（画面に出る分）を待つか、いつもの端末からログインする。
 - この仕組みを入れた更新の直後は、どの端末にもクッキーがない。次にログインに成功したときから効く。先に、よく使う端末で一度ずつログインし直しておく。
 
-### 出席URLで「混み合っています」と出て、受け付けられない（429）
+### 出席URLで「混み合っています」と出る
 
-- **一度出席できたブラウザ**は、ログインしたことがある端末と同じく、暗号化したクッキー（`known-device`。180日）で見分けて、学籍番号ごとの枠で数える。同じ回線のだれかが送り続けても、アプリの回数制限では止まらない。
-- 止まるのは、はじめて出席URLを使うブラウザ・クッキーを消したブラウザ・ほかの人のスマホを借りたとき。
+だれかが同じ回線から送り続けているとき、サーバーは処理できる量までに抑えて、残りを断る。生徒の画面は、1〜2秒ごとに自動で送り直すので、**そのまま待てば通る**（上の「nginx：出席URLとログイン画面の、送り過ぎを止める」の表が目安）。
 
-止まった生徒がいたら、管理者の「照合」→「出席URLの回数制限」で、その授業の「緩める」を押す。それまでに数えた回数をなかったことにして、10分間だけ、同じ接続元から送れる回数を5倍にする（`config/school.php` の `remote_limit_relief`）。過ぎたら、自動でもとに戻る。
+- 1分たっても通らないときは、画面に「少し待ってから、もう一度お願いします」と出る。もう一度「送信」を押す。
+- 一度出席できたブラウザは、接続元ごとの合計では数えないので、画面を開ければ、ほとんど待たない。クッキーを消したブラウザ・ほかの人のスマホは、はじめての人と同じになる。
+- 長く続くときは、nginx のアクセスログ（`/remote/` の 403・429）と Wi-Fi の管理画面で、送っている端末を探して切断する。急ぐときは、教室のカメラか先生の受付で受け付ける。
+- 同じ整理券から1分に20回を超えて送ると、その画面だけが、しばらく止まる（`config/school.php` の `rate_limits` の `remote_identify`・`remote_checkin`）。
 
-- 学籍番号ごと・ブラウザごとの枠は、緩めている間もそのまま。
-- 緩めても、また使い切られることがある。続くときは、送っている端末を探して切断し（上の「nginx：出席URLとログイン画面の、送り過ぎを止める」）、残りの生徒は教室のカメラか先生の受付で受け付ける。
-- 緩めている間は、キーワードを試し続けることへの守りが弱くなる。受付が落ち着いたら「もとに戻す」を押し、出席一覧の「要確認」も見ておく。
-- だれが・いつ緩めたかは、監査ログの `checkin.remote_limit_relief` に残る。
+キーワードの間違いは、多すぎても受付を止めない（止めると、だれか1人が間違いを送り続けるだけで、ほかの生徒まで止まるため）。同じ出席URL・同じ接続元で、10分間に100回を超えたら、そのあいだに**はじめてのブラウザで記録した出席に「要確認」が付く**（`remote_wrong_keywords`）。先生は、出席一覧で本人が教室にいたかを確かめて、「確認済みにする」を押す。
 
 ## 停電・長い断線のあと
 
@@ -369,6 +441,34 @@ CREATE TABLE past_year_trends (
 7. **教室のカメラを、1台ずつログアウトして、ログインし直す**（画面の「未送信」が0件のときに。ログアウトすると、端末にためた受付は消える）。ログイン状態は、ログインしたときから保持するので、前からログインしているカメラには効かない。
 8. 出席URLのブラウザの見分けは、次に出席できたときから効く。
 
+### 2026-12-24 の4回目の更新（時間割の期間・カメラの見守り・出席URLの整理券）
+
+表に列を足した（`2026_09_28_000004`・`2026_09_28_000007` に組み込んである）。JavaScript も変わったので、`npm run build` がいる。
+
+1. コードを入れ替える。いらなくなった次の4つは消す：`app/Services/Checkin/RemoteLimitRelief.php`・`app/Services/Checkin/KnownStudentBrowser.php`・`app/Http/Controllers/Admin/RemoteLinkController.php`・`resources/views/admin/remote-links/index.blade.php`。
+2. `.env` に `REMOTE_TICKET_SECRET` を足し、nginx の設定を入れ替え、出席URLのプールを足す（上の「nginx：出席URLとログイン画面の、送り過ぎを止める」）。前の `location ^~ /remote/` と `limit_req_zone … zone=remote:10m` は消す。
+3. `npm run build`
+4. `php artisan optimize:clear`（本番では、続けて `php artisan optimize`）
+5. データベースを、A か B で新しくする。
+   - **A. 作り直す（いまあるデータはすべて消える）**：`php artisan migrate:fresh --seed`（使う Seeder に合わせる）→ `php artisan cache:clear`
+   - **B. データを残す**：下の SQL を1回だけ動かす。
+6. PHP-FPM を再起動する。キューのワーカーを動かしているなら `php artisan queue:restart`
+7. 整理券の確認（上の節の 4.）をする。出席URLの画面を開いたままの生徒がいれば、開き直してもらう。
+8. 教室のカメラの画面は、1分以内に自動で新しくなる。管理者のカメラ一覧で、全部の「最後の通信」に時刻が出ることを確かめる。
+
+```sql
+ALTER TABLE subject_schedules
+  ADD starts_on DATE NOT NULL DEFAULT '1970-01-01' AFTER period_end,
+  ADD ends_on DATE NOT NULL DEFAULT '9999-12-31' AFTER starts_on,
+  ADD UNIQUE KEY subject_schedules_subject_id_day_of_week_ends_on_unique (subject_id, day_of_week, ends_on),
+  DROP INDEX subject_schedules_subject_id_day_of_week_unique;
+ALTER TABLE cameras
+  ADD last_seen_at TIMESTAMP NULL AFTER paused_at,
+  ADD pending_count SMALLINT UNSIGNED NULL AFTER last_seen_at;
+```
+
+この更新より前に、年度の途中で時間割を変えてあった授業は、いまの時間割が年度の最初からのものになっている。授業の編集画面で、いちど前の曜日・時限に戻して「この時間割になる日」を空で保存し、もう一度いまの曜日・時限にして、実際に変わった日を入れて保存する。
+
 ### 本番に入れたあとは、表の変更を別のマイグレーションにする
 
 既存のマイグレーションに書き足すのは、作り直してよい開発の間だけにする。Laravel は、一度動かしたマイグレーションのファイル名を `migrations` の表に覚えていて、同じファイルは二度と動かさない。本番のデータベースができたあとで書き足すと、上の B のように、手で SQL を動かさないと列が足されない。
@@ -413,7 +513,6 @@ CREATE TABLE past_year_trends (
 - まちがって外した生徒は、その日のうちに戻せば、もとの期間に戻る。日があいてから戻すと、あいていた間は受講していなかったことになる（受けていたなら、受講の開始日を直す）。
 - 授業の編集の画面を開いている間に、ほかの画面から受講生が変わったときは、保存しないで知らせる。表はいまの受講生に合わせてあるので、確かめてから、もう一度保存する。
 - 生徒・クラスの編集の画面は、その画面で変えた授業だけを反映する。画面を開いている間に、ほかの画面で足した・外した授業は、そのままにして、保存のあとのメッセージで知らせる。
-- あとから時間割の曜日や時限を変えても、出欠の記録がある日は、担当授業の出席一覧と、担任のクラスの表（出席状況）、分析の「これまでの出席」で、これまでどおり見られる。
 
 ## 年度の途中で、クラスを替える生徒
 
@@ -430,7 +529,31 @@ CREATE TABLE past_year_trends (
 - 分析のクラスの画面は、いまのクラスの生徒で集計する（替わった生徒の分は、新しいクラスのほうに入る）。
 - 年度の途中までいた生徒がいるクラスは、削除できない。
 
-## 生徒・教師・カメラ・入校証を使わなくなったとき
+## 年度の途中で、時間割（曜日・時限）を変える授業
+
+授業の編集画面の「時間割入力」で曜日・時限を変えると、「この時間割になる日」の欄が出る。その前の日までの授業・出席率・登校時間は、前の時間割で判定する（過去の出席率は変わらない）。
+
+| 「この時間割になる日」 | 使うとき |
+| --- | --- |
+| 今日（きのうまでの出欠があるときの初期値） | 今日から変わる |
+| 明日（今日の出欠を、もう取っているときの初期値） | 次の授業から変わる |
+| 過去の日付 | 登録が遅れたとき |
+| 空（まだ出欠を取っていないときの初期値） | 曜日・時限の入力を間違えていたとき。年度の最初から、この時間割だったことになる |
+
+- 選べるのは、明日まで。それより先の変更は、変わる前の日（放課後や休みの日）に保存する。
+- 日付だけを、あとから直すこともできる。前の時間割は、同じ欄の下と、授業の詳細に出る。
+- 教室・担当教師だけを変えたときは、期間を分けない（その時間割の期間の全部に反映する。出席率には関係しない）。
+- 1日だけの変更は、時間割ではなく「スケジュール」の授業変更・変則授業で登録する。
+
+## 教室のカメラが止まったとき
+
+教室のパソコンは、画面を開いている間、1分ごとに通信してくる。授業の受付時間の中で、5分を超えて通信がないカメラと、未送信の受付が残ったまま止まっているカメラは、管理者のどの画面でも、上に「通信が止まっているカメラが○台あります」と出る（`config/school.php` の `camera_silent_after_seconds`）。
+
+- パソコンの電源・スリープ・Wi-Fi を確かめて、カメラの画面を開き直す。端末にためた受付は、つながれば自動で送られる。
+- 未送信の受付は、かざしてから6時間以内で、その日のうちに送らないと記録できない。間に合わなかった分は、その端末の「記録されなかった受付」を見て、出席一覧で直す。
+- 授業のない教室・授業のない日・放課後のカメラは、切ってあっても出さない。使わないカメラは、編集画面の「ログインできる」を外す。
+
+## 生徒・教師・カメラ・入校証・教室を使わなくなったとき
 
 記録が残っているものは削除できない（だれが・どこで記録したかが、わからなくなるため。データベースの外部キーでも断る）。削除できるのは、間違えて登録して、まだ一度も使っていないものだけ。
 
@@ -440,6 +563,8 @@ CREATE TABLE past_year_trends (
 | 教師 | 編集画面の「ログイン可」を外す | 出欠の登録・変更、受付、照合ログ、入校証のタッチ、発行した出席URL |
 | カメラ | 編集画面の「ログインできる」を外す。パソコンを取り替えたときは、同じカメラのパスワードを変えて使う | 出席の記録、照合ログ、入校証のタッチ |
 | 入校証 | 編集画面の「有効かどうか」を外す | 入校証のタッチ（90日で消えるので、そのあとなら削除できる） |
+
+教室は、今年度とこれからの年度の、授業の時間割・ホームルーム・生徒ごとの教室のどれかで使っていれば、削除できない（件数を出して断る）。別の教室に変えてから削除する。終わった年度でだけ使っていた教室は削除できる（過去のカレンダーに教室名が出なくなるだけで、出欠の記録と出席率は変わらない）。
 
 ## 「入校証のみ」の受付
 
@@ -453,6 +578,7 @@ CREATE TABLE past_year_trends (
 - 手動で付けた出欠と食い違う打刻が、あとから届いた
 - 記録した打刻より先の打刻が、あとから届いて、出席・遅刻が食い違う（例：8:55 にかざした分が端末にたまり、9:05 に別の端末でかざし直した分が「遅刻」で先に記録された）
 - 出席URLで、同じ端末からほかの生徒の出席も記録された
+- 出席URLで、同じ回線からキーワードの間違いが続いている間（10分間に100回を超えた）に、はじめてのブラウザで記録した
 
 ## 受付の監査ログ（`storage/logs/checkin-*.log`）
 
@@ -465,6 +591,5 @@ CREATE TABLE past_year_trends (
 | `checkin.challenge_failed` | 使い捨ての値の確認が合わなかった |
 | `checkin.challenge_limit_reached` | 使い捨ての値を発行できる数の上限に届いた。続くなら、端末の回線か保存の問題を疑う |
 | `checkin.remote_rejected` | 出席URLで断った受付 |
-| `checkin.remote_limit_relief` | 管理者が、出席URLの回数制限を緩めた（`until` がいつまでか）・もとに戻した（`until` が空） |
 
 監査ログに書けないとき（権限がない・ディスクがいっぱい）も、受付は止めない。書けなかった分は、PHP の `error_log`（`php.ini` で決めた場所。決めていなければ、Web サーバーのエラーログ）に「受付の監査ログに書けませんでした」で始まる行で残るので、続けて出ていたら、`storage/logs` の持ち主を確かめる（上の「cron」）。

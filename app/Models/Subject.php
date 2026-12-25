@@ -38,11 +38,20 @@ class Subject extends Model
         ];
     }
 
-    // 授業を行う曜日と時限（月曜→日曜の順）
+    // 授業を行う曜日と時限：いまの時間割（月曜→日曜の順）
+    //   画面に出す・編集するのはこれ。ある日の時間割は scheduleOn()（年度の途中で変えたら、過去の日は前の時間割）
     /** @return HasMany<SubjectSchedule, $this> */
     public function schedules(): HasMany
     {
-        return $this->hasMany(SubjectSchedule::class)->orderBy('day_of_week');
+        return $this->hasMany(SubjectSchedule::class)->where('subject_schedules.ends_on', TakingPeriod::NO_END)->orderBy('day_of_week');
+    }
+
+    // 前の時間割（年度の途中で曜日・時限を変えたとき、変える前の行。古い順）
+    //   ある日の授業を調べる画面では、schedules と一緒に読み込んでおく（読み込んでいなければ、使うときに授業ごとに SQL が出る）
+    /** @return HasMany<SubjectSchedule, $this> */
+    public function pastSchedules(): HasMany
+    {
+        return $this->hasMany(SubjectSchedule::class)->where('subject_schedules.ends_on', '<', TakingPeriod::NO_END)->orderBy('starts_on')->orderBy('day_of_week');
     }
 
     // どの年度の授業か
@@ -111,7 +120,7 @@ class Subject extends Model
     // 1日の最大時限（config/school.php に書いた時限の数。フォームの選択肢やバリデーションに使う）
     public static function maxPeriod(): int
     {
-        return count(config('school.periods'));
+        return count(config()->array('school.periods'));
     }
 
     // 時間割の順（いちばん早い曜日・時限の順 → 授業名の順）に並べる
@@ -122,6 +131,7 @@ class Subject extends Model
         $query->orderBy(
             SubjectSchedule::selectRaw('min(day_of_week * 100 + period_start)')
                 ->whereColumn('subject_schedules.subject_id', 'subjects.id')
+                ->where('subject_schedules.ends_on', TakingPeriod::NO_END) // いまの時間割
         )->orderBy('name');
     }
 
@@ -146,13 +156,13 @@ class Subject extends Model
     public function isInTerm(CarbonInterface $date): bool
     {
         $day = $date->toDateString();
-        $start = ($this->start_date ?? $this->academicYear->start_date)->toDateString();
-        $end = ($this->end_date ?? $this->academicYear->end_date)->toDateString();
+        $start = ($this->start_date ?? $this->academicYear?->start_date)?->toDateString();
+        $end = ($this->end_date ?? $this->academicYear?->end_date)?->toDateString();
 
-        return $start <= $day && $day <= $end;
+        return $start !== null && $end !== null && $start <= $day && $day <= $end; // 授業には必ず年度がある（外部キー）ので、null にはならない
     }
 
-    // ある日の、毎週の時間割（授業がない日は null）
+    // ある日の、毎週の時間割（授業がない日は null）。年度の途中で時間割を変えた授業は、その日に使っていた時間割
     // 祝日・休校の日は null、振替の日は「登録した日付の時間割」になる（SchoolCalendar が決める）
     public function scheduleOn(CarbonInterface $date): ?SubjectSchedule
     {
@@ -164,7 +174,21 @@ class Subject extends Model
             return null;
         }
 
-        return $this->schedules->firstWhere('day_of_week', $source->dayOfWeekIso);
+        return $this->weeklyScheduleOn($source);
+    }
+
+    // その日付の曜日の時間割（休校・祝日・授業の期間は見ない。授業がない曜日は null）
+    //   年度の途中で時間割を変えた授業は、その日に使っていた時間割から探す
+    //   時間割は、変えるときに全部の曜日をまとめて入れ替えるので、いまの時間割の期間に入っている日なら、前の時間割は見ない
+    private function weeklyScheduleOn(CarbonInterface $source): ?SubjectSchedule
+    {
+        $day = $source->toDateString();
+        $current = $this->schedules->filter(static fn (SubjectSchedule $schedule): bool => $schedule->isUsedOn($day));
+        $used = $current->isNotEmpty()
+            ? $current
+            : $this->pastSchedules->filter(static fn (SubjectSchedule $schedule): bool => $schedule->isUsedOn($day));
+
+        return $used->firstWhere('day_of_week', $source->dayOfWeekIso);
     }
 
     // ある日が授業の期間の外のときの、曜日で決まる時限（授業の期間の中の日・授業がない曜日・祝日・休校・授業の年度の外の日は空）
@@ -184,7 +208,7 @@ class Subject extends Model
             return [];
         }
 
-        return $this->schedules->firstWhere('day_of_week', $source->dayOfWeekIso)?->periods() ?? [];
+        return $this->weeklyScheduleOn($source)?->periods() ?? [];
     }
 
     // ある日の変則授業（なければ null）
@@ -256,12 +280,22 @@ class Subject extends Model
     /** @return list<int> */
     public function classIdsOn(CarbonInterface $date, int $period): array
     {
-        $changes = $this->lessonChangesOn($date)->filter(fn (ClassLessonChange $change) => $change->coversPeriod($period));
-        $removed = $changes->where('from_subject_id', $this->id)->pluck('school_class_id')->all();
-        $added = $changes->where('to_subject_id', $this->id)->pluck('school_class_id')->all();
+        $removed = [];
+        $added = [];
+        foreach ($this->lessonChangesOn($date) as $change) {
+            if (! $change->coversPeriod($period)) {
+                continue;
+            }
+            if ($change->from_subject_id === $this->id) {
+                $removed[] = $change->school_class_id;
+            }
+            if ($change->to_subject_id === $this->id) {
+                $added[] = $change->school_class_id;
+            }
+        }
         $planned = in_array($period, $this->plannedPeriodsOn($date), true) ? $this->classIds() : [];
 
-        $ids = array_values(array_unique(array_map('intval', [...array_diff($planned, $removed), ...$added])));
+        $ids = array_values(array_unique([...array_diff($planned, $removed), ...$added]));
         sort($ids);
 
         return $ids;
@@ -308,8 +342,9 @@ class Subject extends Model
     public function periodOrFirst(mixed $period, CarbonInterface $date): int
     {
         $periods = $this->periodsFor($date);
+        $period = is_numeric($period) ? (int) $period : 0;
 
-        return in_array((int) $period, $periods, true) ? (int) $period : ($periods[0] ?? 1);
+        return in_array($period, $periods, true) ? $period : ($periods[0] ?? 1);
     }
 
     // 画面表示用：「月曜 1限・水曜 3〜5限」（$subject->schedule_label で使える）

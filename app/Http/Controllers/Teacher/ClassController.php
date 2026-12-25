@@ -246,6 +246,7 @@ class ClassController extends Controller
             ->with([
                 'takenSubjects' => fn (BelongsToMany $query) => $query->where('subjects.academic_year_id', $yearId),
                 'takenSubjects.schedules',
+                'takenSubjects.pastSchedules',
                 'takenSubjects.academicYear',
             ])
             ->orderBy('id')
@@ -271,7 +272,7 @@ class ClassController extends Controller
         $subjects = $students->flatMap(fn (Student $student) => $student->takenSubjects)->unique('id');
         $others = $attendances->pluck('subject_id')->unique()->diff($subjects->pluck('id'));
         if ($others->isNotEmpty()) {
-            $subjects = $subjects->concat(Subject::query()->whereKey($others)->where('academic_year_id', $yearId)->with(['schedules', 'academicYear'])->get());
+            $subjects = $subjects->concat(Subject::query()->whereKey($others)->where('academic_year_id', $yearId)->with(['schedules', 'pastSchedules', 'academicYear'])->get());
         }
         $subjects = $this->classMap->apply($subjects->values(), $date);
 

@@ -1,15 +1,20 @@
 <?php
 
+use App\Exceptions\AlreadyRegistered;
 use App\Exceptions\ServerBusy;
 use App\Http\Controllers\Security\CspReportController;
+use App\Http\Middleware\RequireRemoteTicket;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TriggerRecordPruning;
 use App\Http\Middleware\UseCameraSessionCookie;
+use App\Services\Checkin\RemoteTicket;
 use App\Support\OldInput;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 
@@ -36,6 +41,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // セキュリティのためのレスポンスヘッダー（CSP・埋め込みの禁止・カメラと USB の使用・HSTS など。config/security.php）
         //   web グループではなく全体に入れる（ルートがない URL の 404 や、/up の返事にも付けるため）
         $middleware->append(SecurityHeaders::class);
+        // 出席URLの整理券は、nginx でも確かめるので、暗号化しない（署名が付いているので、書き換えられない。個人の情報も入っていない。RemoteTicket）
+        $middleware->encryptCookies(except: [RemoteTicket::COOKIE]);
+        // 出席URLの送信は、セッションのトークンの代わりに、整理券（SameSite=Lax のクッキー）で確かめる（RequireRemoteTicket）
+        //   セッションを始めるより前に確かめて、整理券のない送信で、セッションのファイルを増やさないようにする
+        $middleware->preventRequestForgery(except: ['remote/*']);
+        $middleware->prependToPriorityList(before: StartSession::class, prepend: RequireRemoteTicket::class);
         // カメラの画面（/camera/...）だけ、別のセッションのクッキーにする（セッションを始めるより前に動かす）
         $middleware->prependToGroup('web', UseCameraSessionCookie::class);
         // ふつうのリクエストをきっかけに、保持期間を過ぎた記録を1日1回消す（cron がなくても消せるように）
@@ -70,6 +81,10 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->withInput(OldInput::from($request, $e->validator))
                 ->withErrors($e->errors(), is_string($errorBag) ? $errorBag : $e->errorBag);
         });
+
+        // ほぼ同時に同じものが登録されて、一意制約に当たったエラー（管理者・教師の画面のフォーム）は、500 ではなく、入力を残して前の画面に戻す
+        //   受付の端末などの JSON の返事は変えない。くわしくは AlreadyRegistered
+        $exceptions->render(fn (UniqueConstraintViolationException $e, Request $request) => AlreadyRegistered::response($e, $request));
 
         // 混み合って処理できなかったエラー（デッドロック・ロック待ちの時間切れ・実行時間の上限）は、500 ではなく 503 + Retry-After
         //   受付の端末は 503 を Retry-After のあとで送り直す（受付の書き込みは request_id で冪等）。くわしくは ServerBusy

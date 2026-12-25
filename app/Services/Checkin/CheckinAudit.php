@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Checkin;
 
 use App\Logging\SensitiveText;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 use Psr\Log\LoggerInterface;
 use Throwable;
@@ -102,21 +101,6 @@ final readonly class CheckinAudit
             'student_id' => $studentId,
             'ip' => $ip,
             'user_agent' => $userAgent,
-        ]);
-    }
-
-    /**
-     * 管理者が、出席URLの回数制限を緩めた・もとに戻した（Admin\RemoteLinkController）
-     *
-     * @param  CarbonImmutable|null  $until  いつまで緩めるか（null なら、もとに戻した）
-     */
-    public function remoteLimitRelief(int $remoteLinkId, ?int $adminId, ?CarbonImmutable $until, ?string $ip): void
-    {
-        $this->write('checkin.remote_limit_relief', [
-            'remote_link_id' => $remoteLinkId,
-            'admin_id' => $adminId,
-            'until' => $until?->toIso8601String(),
-            'ip' => $ip,
         ]);
     }
 

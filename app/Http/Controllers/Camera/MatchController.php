@@ -67,6 +67,8 @@ use Throwable;
 //   記録した出席・タッチの記録には、このカメラ（camera_id）も残す（監査のため）
 class MatchController extends Controller
 {
+    private const MAX_PENDING = 65535; // 未送信の件数として残す上限（cameras.pending_count の列に入る大きさ）
+
     use AnswersCheckin; // answer()（返事を JSON にする。断った受付は監査ログに残す）
 
     public function __construct(
@@ -102,6 +104,9 @@ class MatchController extends Controller
     {
         $receivedAt = $this->checkinTime->now(); // このリクエストの「今」は1回だけ取る
         $camera = $this->camera($request);
+        $pending = $request->query('pending'); // 端末にたまっている、未送信の受付の件数（前の版の画面からは送られてこない）
+        $pendingCount = is_string($pending) && ctype_digit($pending) ? min((int) $pending, self::MAX_PENDING) : null;
+        defer(fn () => $camera->markSeen($receivedAt, $pendingCount)); // 返事のあとで書く（失敗しても、授業の一覧は返す）
         defer(fn () => $this->prepareFaces($camera, $receivedAt));
 
         return response()->json(

@@ -8,6 +8,7 @@ use App\Enums\CheckinMode;
 use App\Models\Concerns\ReadsClock;
 use App\Models\Concerns\RotatesRememberToken;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 
@@ -26,13 +27,17 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
  * @property bool $can_login
  * @property CheckinMode $checkin_mode 受付の方法（ふだんは card_face）
  * @property CarbonImmutable|null $paused_at 受付を一時停止した日時（受付中なら null）
+ * @property CarbonImmutable|null $last_seen_at 教室のパソコンが、最後に通信した日時（まだ一度もなければ null）
+ * @property int|null $pending_count そのときに、端末にたまっていた未送信の受付の件数（わからなければ null）
  */
 class Camera extends Authenticatable
 {
     use ReadsClock; // clockNow()（一時停止した時刻。受付と同じ時計）
     use RotatesRememberToken; // パスワードを変えたら remember_token を作り直す
 
-    // 受付の状態（checkin_mode・paused_at）は入れない（updateCheckinState() でだけ変える）
+    private const SEEN_INTERVAL_SECONDS = 60; // 通信した日時を書く間隔（markSeen()）
+
+    // 受付の状態（checkin_mode・paused_at）と、通信した日時（last_seen_at・pending_count）は入れない（updateCheckinState()・markSeen() でだけ変える）
     protected $fillable = ['classroom_id', 'login_id', 'password', 'can_login'];
 
     protected $hidden = ['password', 'remember_token'];
@@ -49,6 +54,8 @@ class Camera extends Authenticatable
             'can_login' => 'boolean', // ログインできるか（false ならログインできない）
             'checkin_mode' => CheckinMode::class,
             'paused_at' => 'immutable_datetime',
+            'last_seen_at' => 'immutable_datetime',
+            'pending_count' => 'integer',
         ];
     }
 
@@ -112,6 +119,37 @@ class Camera extends Authenticatable
 
         // この行の値も合わせる（このリクエストの残りで使う）。保存済みの値として扱い、あとの save() で書き直さない
         $this->forceFill($values)->syncOriginalAttributes(array_keys($values));
+    }
+
+    /**
+     * 教室のパソコンが通信してきたことを残す（管理者の画面で、止まっているカメラを探すため。App\Services\Checkin\SilentCameras）
+     *   書くのは1分に1回まで（同じカメラの画面が2つ開いていても。条件付きの UPDATE なので、先に書いたほうだけが残る）
+     *   updated_at は変えない（カメラの設定を変えた日時なので）
+     *
+     * @param  int|null  $pendingCount  端末にたまっている、未送信の受付の件数（送られてこなければ null）
+     */
+    public function markSeen(CarbonImmutable $at, ?int $pendingCount): void
+    {
+        $before = $at->subSeconds(self::SEEN_INTERVAL_SECONDS);
+        if ($this->last_seen_at?->greaterThan($before) === true) {
+            return; // さっき書いた（UPDATE も出さない）
+        }
+
+        static::query()
+            ->whereKey($this->getKey())
+            ->where(static fn (Builder $camera): Builder => $camera->whereNull('last_seen_at')->orWhere('last_seen_at', '<=', $before))
+            ->toBase()
+            ->update(['last_seen_at' => $this->fromDateTime($at), 'pending_count' => $pendingCount]);
+    }
+
+    // 画面表示用：最後に通信した日時（例：「08:31まで通信」。今日でなければ日付も。まだ一度もなければ「通信なし」）
+    public function lastSeenLabel(): string
+    {
+        return match (true) {
+            $this->last_seen_at === null => '通信なし',
+            $this->last_seen_at->isSameDay(self::clockNow()) => $this->last_seen_at->format('H:i').'まで通信',
+            default => $this->last_seen_at->format('Y/m/d H:i').'まで通信',
+        };
     }
 
     // ふだんの受付（入校証＋顔認証・受付中）に戻す（ログイン・ログアウトのとき。以前のセッションのときと同じ動き）

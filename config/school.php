@@ -75,6 +75,10 @@ return [
         // 遅れて届いた打刻（needs_review）を、ダッシュボードに何日前の分まで出すか
         'review_days' => 7,
 
+        // 教室のカメラの通信が、何秒途絶えたら「止まっている」とみなして、管理者の画面に出すか（App\Services\Checkin\SilentCameras）
+        //   教室のパソコンは、画面を開いている間、長くても1分ごとに通信してくる
+        'camera_silent_after_seconds' => 300,
+
         // 受付の監査ログを書くチャネル（config/logging.php の channels。CheckinAudit）
         //   使い捨ての値で断った受付など、照合ログに残らない受付を残す。'null' にすると残さない
         'audit_log_channel' => env('CHECKIN_AUDIT_LOG_CHANNEL', 'checkin'),
@@ -161,13 +165,9 @@ return [
         'face_match' => (int) env('RATE_LIMIT_FACE_MATCH', 60),                       // 照合テスト：管理者ごと
         'card_match' => (int) env('RATE_LIMIT_CARD_MATCH', 120),                      // 入校証の照合・登録（読み取り・生徒の検索・登録の合計）：管理者ごと
         'csp_report' => (int) env('RATE_LIMIT_CSP_REPORT', 30),                       // CSP の違反の知らせ（POST /csp-report。だれでも送れる）：接続元ごと
-        // 出席URL（/remote/{token}。だれでも送れる）。教室では生徒みんなが学校の同じ接続元から送ることがあるので、
-        //   接続元の枠は出席URLごとに分け（ほかの授業の受付と混ざらない）、1つの授業の人数に合わせて大きめにする
-        'remote_identify' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY', 10),             // 学籍番号とキーワード：学籍番号＋接続元ごと（ほかの接続元からは、本人を締め出せない）
-        'remote_identify_session' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_SESSION', 20), // 学籍番号とキーワード：ブラウザ（セッション）ごと
-        'remote_identify_link' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY_LINK', 200),  // 学籍番号とキーワード：出席URL＋接続元ごと（学籍番号やキーワードを替えながら試されないように）
-        'remote_checkin_session' => (int) env('RATE_LIMIT_REMOTE_CHECKIN_SESSION', 20), // 顔認証：ブラウザ（セッション）ごと
-        'remote_checkin_link' => (int) env('RATE_LIMIT_REMOTE_CHECKIN_LINK', 200),    // 顔認証：出席URL＋接続元ごと
+        // 出席URL（/remote/{token}。だれでも送れる）：整理券（ブラウザ）ごと。接続元では数えない（下の remote_ticket）
+        'remote_identify' => (int) env('RATE_LIMIT_REMOTE_IDENTIFY', 20),             // 学籍番号とキーワード
+        'remote_checkin' => (int) env('RATE_LIMIT_REMOTE_CHECKIN', 20),               // 顔認証
     ],
 
     // パスワードの間違い（App\Services\Auth\LoginAttempts）。どちらかを超えたら、decay_seconds 秒たつまで受け付けない
@@ -191,20 +191,29 @@ return [
     // ログインしたことがある端末（App\Services\Auth\KnownDevices）
     //   ログインに成功した端末に、暗号化したクッキーを置く。次からは、そのログインIDの、その端末の枠だけで数える
     //   （rate_limits の login 回／分と、password_attempts の max 回）。同じ学校の回線（IP）のだれかがわざと間違え続けても、本人は止まらない
-    //   出席URLで一度出席できたブラウザも、同じクッキーで見分けて、接続元の枠ではなく、学籍番号ごとの枠で数える
-    //   （rate_limits の remote_identify・remote_checkin_session 回／分。App\Services\Checkin\KnownStudentBrowser）
-    //   days … クッキーを残す日数（ログイン・出席URLでの出席のたびに延びる）
+    //   days … クッキーを残す日数（ログインのたびに延びる）
     'known_devices' => [
         'days' => 180,
     ],
 
-    // 出席URLの回数制限を、管理者がしばらくの間だけ緩める（App\Services\Checkin\RemoteLimitRelief。管理者の「照合」→「出席URLの回数制限」）
-    //   一度出席できたブラウザは、もともと別の枠なので止まらない（上の known_devices）。はじめてのブラウザの生徒のためのもの
-    //   minutes    … 緩めておく時間（分）。過ぎたら、自動でもとに戻る
-    //   multiplier … 緩めている間、出席URL＋接続元ごとの上限（rate_limits の remote_identify_link・remote_checkin_link）を何倍にするか
-    'remote_limit_relief' => [
-        'minutes' => 10,
-        'multiplier' => 5,
+    // 出席URLの整理券（App\Services\Checkin\RemoteTicket）：画面を開いたブラウザに配る、署名付きのクッキー
+    //   学校の中では、生徒みんなが同じ接続元（IP）から送る。整理券ごとに数えて、だれかが送り続けても、ほかの生徒の枠が減らないようにする
+    //   secret     … 署名の秘密の値。nginx の設定（docs/operations.md の「出席URLとログイン画面の、送り過ぎを止める」）と同じ値にする
+    //                空なら APP_KEY から作る（nginx では確かめられない。開発の環境のため）。変えると、配った整理券は使えなくなる（画面を開き直せばよい）
+    //   hours      … はじめての人の整理券が使える時間
+    //   known_days … 出席できたことがあるブラウザの整理券が使える日数（出席するたびに延びる）
+    'remote_ticket' => [
+        'secret' => (string) env('REMOTE_TICKET_SECRET', ''),
+        'hours' => 24,
+        'known_days' => 180,
+    ],
+
+    // 出席URLのキーワードの間違い（出席URL＋接続元ごと。App\Services\Checkin\WrongKeywords）
+    //   decay_seconds 秒の間に max 回を超えたら、そのあいだに同じ接続元から、はじめてのブラウザで記録した出席に「要確認」を付ける（受付は止めない）
+    //   1つの教室の全員が、何回か打ち間違えても超えない回数にする
+    'remote_wrong_keywords' => [
+        'max' => 100,
+        'decay_seconds' => 600,
     ],
 
     // 教室のカメラの画面のパスワード確認：カメラごと・IP アドレスごとの間違い（App\Services\CameraUnlock）

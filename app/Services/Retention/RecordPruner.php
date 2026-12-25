@@ -6,6 +6,8 @@ namespace App\Services\Retention;
 
 use App\Services\Face\MatchLogStats;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
@@ -74,14 +76,11 @@ final readonly class RecordPruner
      */
     private function massPrune(string $class, ?float $deadline): bool
     {
-        $model = new $class;
-        if (! method_exists($model, 'prunable')) {
-            return true;
-        }
         $total = 0;
 
         do {
-            $count = $model->prunable()->limit($this->chunk)->delete();
+            $deleted = self::expiredRows($class)?->limit($this->chunk)->delete();
+            $count = is_int($deleted) ? $deleted : 0;
             $total += $count;
             if ($count > 0) {
                 event(new ModelsPruned($class, $total));
@@ -101,16 +100,14 @@ final readonly class RecordPruner
      */
     private function pruneEach(string $class, ?float $deadline): bool
     {
-        $model = new $class;
-        if (! method_exists($model, 'prunable')) {
-            return true;
-        }
         $total = 0;
 
         do {
-            $rows = $model->prunable()->limit($this->chunk)->get();
+            $rows = self::expiredRows($class)?->limit($this->chunk)->get() ?? new Collection;
             foreach ($rows as $row) {
-                $row->prune();
+                if (method_exists($row, 'prune')) {
+                    $row->prune(); // Prunable の prune()（pruning() → delete()）
+                }
             }
             $total += $rows->count();
             if ($rows->isNotEmpty()) {
@@ -122,6 +119,20 @@ final readonly class RecordPruner
         } while ($rows->count() === $this->chunk);
 
         return true;
+    }
+
+    /**
+     * 保持期間を過ぎた行のクエリ（モデルの prunable()。毎回作り直す。なければ null）
+     *
+     * @param  class-string<Model>  $class
+     * @return Builder<Model>|null
+     */
+    private static function expiredRows(string $class): ?Builder
+    {
+        $model = new $class;
+        $query = method_exists($model, 'prunable') ? $model->prunable() : null;
+
+        return $query instanceof Builder ? $query : null;
     }
 
     private static function expired(?float $deadline): bool

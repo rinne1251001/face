@@ -14,7 +14,6 @@
     {{-- 検索結果に出さない・ほかのサイトに移るときに、この URL（乱数）を送らない --}}
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
-    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta property="og:site_name" content="Rollin">
     <meta property="og:image" content="{{ asset('images/ogp.png') }}">
     <link rel="icon" href="{{ asset('images/favicon.ico') }}">
@@ -272,36 +271,5 @@
 
     @include('partials.script-check')
     @vite('resources/js/remote-checkin.js')
-    @if (session('status') || session('error'))
-        <dialog id="flash-modal" @class(['flash-modal', 'is-error' => session('error')])>
-            <div class="flash-modal-content" tabindex="-1" autofocus>
-                <form method="dialog">
-                    <button class="flash-modal-close" aria-label="閉じる">×</button>
-                </form>
-                @if (session('status'))
-                    <p>{{ session('status') }}</p>
-                @endif
-                @if (session('error'))
-                    <p>{{ session('error') }}</p>
-                @endif
-            </div>
-        </dialog>
-        <script nonce="{{ Vite::cspNonce() }}">
-            document.addEventListener('DOMContentLoaded', () => {
-                const flashModal = document.getElementById('flash-modal');
-
-                // ページを開いたらすぐに表示する（showModal で開くと、背景が暗くなり Esc キーでも閉じられる）
-                flashModal.showModal();
-
-                // 背景を押したら閉じる（背景を押すと、中身ではなく dialog 自体がクリックされたことになる）
-                flashModal.addEventListener('click', (e) => {
-                    if (e.target === flashModal) {
-                        flashModal.close();
-                    }
-                });
-            });
-        </script>
-    @endif
-
 </body>
 </html>

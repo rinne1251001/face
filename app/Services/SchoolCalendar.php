@@ -7,9 +7,11 @@ namespace App\Services;
 use App\Models\CalendarDay;
 use App\Models\ClassLessonChange;
 use App\Models\SpecialClass;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
-use Carbon\CarbonPeriod;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Yasumi\Yasumi;
 
@@ -142,14 +144,12 @@ class SchoolCalendar
             return;
         }
 
-        // whereDate で比べる（whereBetween だと、日付を「2026-12-06 00:00:00」の形で保存する DB（SQLite）で最終日が漏れる）
-        $between = fn ($query) => $query->whereDate('date', '>=', $first)->whereDate('date', '<=', $last);
-        $days = $between(CalendarDay::query())->get()->keyBy(fn (CalendarDay $day) => $day->date->toDateString());
-        $specials = $between(SpecialClass::query())->get()->groupBy(fn (SpecialClass $special) => $special->date->toDateString());
-        $changes = $between(ClassLessonChange::query())->get()->groupBy(fn (ClassLessonChange $change) => $change->date->toDateString());
+        $days = self::between(CalendarDay::query(), $first, $last)->keyBy(static fn (CalendarDay $day): string => $day->date->toDateString());
+        $specials = self::between(SpecialClass::query(), $first, $last)->groupBy(static fn (SpecialClass $special): string => $special->date->toDateString());
+        $changes = self::between(ClassLessonChange::query(), $first, $last)->groupBy(static fn (ClassLessonChange $change): string => $change->date->toDateString());
 
         // その期間のすべての日付を埋める（何もない日も「何もない」と覚えておけば、あとで SQL を出さずに済む）
-        foreach (CarbonPeriod::create($first, $last) as $date) {
+        for ($date = CarbonImmutable::parse($first), $end = CarbonImmutable::parse($last); $date->lte($end); $date = $date->addDay()) {
             $key = $date->toDateString();
             if (! array_key_exists($key, $this->days)) {
                 $this->days[$key] = $days->get($key);
@@ -159,6 +159,20 @@ class SchoolCalendar
         }
 
         $this->preloaded["{$first}|{$last}"] = true;
+    }
+
+    /**
+     * date の列が、その期間に入る行
+     *   whereDate で比べる（whereBetween だと、日付を「2026-12-06 00:00:00」の形で保存する DB（SQLite）で最終日が漏れる）
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @return EloquentCollection<int, TModel>
+     */
+    private static function between(Builder $query, string $first, string $last): EloquentCollection
+    {
+        return $query->whereDate('date', '>=', $first)->whereDate('date', '<=', $last)->get();
     }
 
     // 覚えている内容を捨てる（CalendarDay・SpecialClass・ClassLessonChange を保存・削除したときに呼ばれる）

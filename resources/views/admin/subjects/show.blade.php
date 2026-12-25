@@ -22,7 +22,14 @@
                     </tr>
                     <tr>
                         <th>時限</th>
-                        <td>{{ $subject->schedule_label }}</td>
+                        <td>
+                            {{ $subject->schedule_label }}
+                            {{-- 年度の途中で時間割を変えた授業：いつからか と、前の時間割（過去の日の出欠は、その日の時間割で数える） --}}
+                            @if (($timetableHistory['past'] ?? []) !== [])
+                                （{{ \Illuminate\Support\Carbon::parse($timetableHistory['since'])->format('Y/m/d') }}から）
+                                <br><small>前の時間割：{{ collect($timetableHistory['past'])->map(fn ($past) => "{$past['label']}（{$past['until']}まで）")->implode(' → ') }}</small>
+                            @endif
+                        </td>
                     </tr>
                     <tr>
                         <th>授業名</th>

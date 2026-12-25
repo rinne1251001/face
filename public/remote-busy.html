@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!-- 出席URLの画面が混み合って開けないとき（429）に、nginx が代わりに返す画面。少し待って、自動で開き直す（docs/operations.md）
+     PHP は動かない（混み合っているときに、サーバーの負担を増やさないため） -->
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>混み合っています</title>
+    <noscript>
+        <meta http-equiv="refresh" content="2">
+    </noscript>
+    <style>
+        body {
+            display: grid;
+            place-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 0 20px;
+            font-family: sans-serif;
+            line-height: 1.8;
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body>
+    <p role="status">混み合っています。<br>自動で開き直します。このままお待ちください…</p>
+    <script>
+        // 同時に断られた生徒が、また同時に開かないように、間隔をばらばらにする
+        setTimeout(function () { location.reload(); }, 1000 + Math.random() * 1000);
+    </script>
+</body>
+
+</html>

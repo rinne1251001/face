@@ -27,7 +27,7 @@ final readonly class AttendanceMonthStats
 {
     private const TABLE = 'attendance_month_stats';
 
-    private const FORMAT = 3; // 3 … クラスは、その日のクラスで決める（PastClass）。payload の形・数え方を変えたら上げる（signature に入れるので、前の集計は使われなくなる）
+    private const FORMAT = 4; // 4 … 時間割は、その日の時間割で決める（Subject::scheduleOn()）。payload の形・数え方を変えたら上げる（signature に入れるので、前の集計は使われなくなる）
 
     private const SETTLE_HOURS = 1;
 

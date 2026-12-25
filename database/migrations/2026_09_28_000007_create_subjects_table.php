@@ -23,16 +23,23 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        // 毎週の時間割（曜日と時限）と、その時間割を使う期間（App\Actions\Subjects\ChangeTimetable）
+        //   starts_on … この時間割を使い始める日。1970-01-01 は「年度の最初から」
+        //   ends_on   … この時間割を使う最後の日。9999-12-31 は「終わりを決めていない（いまの時間割）」
+        //   年度の途中で曜日・時限を変えるときは、行を消さずに ends_on を入れて、新しい行を作る
+        //   （過去の日の授業・出席率・登校時間を、その日の時間割で判定するため。期間の書き方は student_subject と同じ）
         Schema::create('subject_schedules', function (Blueprint $table) {
             $table->id();
             $table->foreignId('subject_id')->constrained()->cascadeOnDelete();
             $table->unsignedTinyInteger('day_of_week');
             $table->unsignedTinyInteger('period_start');
             $table->unsignedTinyInteger('period_end');
+            $table->date('starts_on')->default('1970-01-01');
+            $table->date('ends_on')->default('9999-12-31');
             $table->timestamps();
 
-            // 同じ授業に同じ曜日は1つだけ。曜日での絞り込みにもこの索引が使われる
-            $table->unique(['subject_id', 'day_of_week']);
+            // いまの時間割（ends_on が 9999-12-31）に、同じ授業の同じ曜日は1つだけ。曜日での絞り込みにもこの索引が使われる
+            $table->unique(['subject_id', 'day_of_week', 'ends_on']);
             // ※ index(['day_of_week', 'period_start']) はどこからも使われていないので削除した
         });
 

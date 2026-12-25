@@ -9,9 +9,13 @@ use App\Http\Controllers\Teacher;
 use App\Http\Middleware\EnsureCameraCanLogin;
 use App\Http\Middleware\EnsureTeacherCanLogin;
 use App\Http\Middleware\LimitCheckinTime;
+use App\Http\Middleware\RequireRemoteTicket;
 use App\Http\Middleware\RestrictAdminIps;
 use App\Http\Middleware\UnpackLargeTables;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 // 実験用ページは開発環境だけ
 if (app()->environment('local')) {
@@ -85,11 +89,6 @@ Route::prefix('admin')->name('admin.')->middleware(RestrictAdminIps::class)->gro
         // 照合
         Route::get('matches', [Admin\MatchController::class, 'index'])->name('matches.index');
         Route::get('matches/link', [Admin\MatchController::class, 'link'])->name('matches.link');
-
-        // 出席URLの回数制限を、しばらくの間だけ緩める・もとに戻す（同じ回線のだれかに、授業の枠を使い切られたとき）
-        Route::get('remote-links', [Admin\RemoteLinkController::class, 'index'])->name('remote-links.index');
-        Route::post('remote-links/{remoteLink}/relief', [Admin\RemoteLinkController::class, 'relieve'])->name('remote-links.relief.store');
-        Route::delete('remote-links/{remoteLink}/relief', [Admin\RemoteLinkController::class, 'restore'])->name('remote-links.relief.destroy');
 
         // 照合テスト（しきい値の調整用）
         Route::get('face/match', [Admin\FaceMatchController::class, 'show'])->name('face.match.show');
@@ -259,18 +258,23 @@ Route::prefix('camera')->name('camera.')->group(function () {
 |--------------------------------------------------------------------------
 | 生徒が自分の端末（在宅・教室）で出席を記録する画面。ログインはいらない（どの授業のどのコマかは、URL の乱数 token で決まる）
 | ルート名はすべて remote. で始まる。流れは RemoteCheckinController を参照
-| 回数制限：学籍番号とキーワードは、学籍番号ごと・ブラウザごと・出席URLごと（throttle:remote-identify）。顔認証はブラウザごと・出席URLごと（throttle:remote-checkin）
-|   教室では、生徒みんなが学校の同じ接続元（IP）から送るので、接続元だけでは数えない（ほかの授業の受付まで止まるため。config/school.php の rate_limits）
+| 整理券：画面を開くと、署名付きのクッキーを配る（RemoteTicket）。送信は、整理券を持っているブラウザからだけ受け付ける（RequireRemoteTicket）
+| 回数制限：学籍番号とキーワード（throttle:remote-identify）・顔認証（throttle:remote-checkin）とも、整理券ごと
+|   教室では、生徒みんなが学校の同じ接続元（IP）から送るので、接続元では数えない（1人が送り続けるだけで、全員が止まるため。config/school.php の rate_limits）
+|   整理券のない送信・同じ整理券での送り過ぎは、アプリに届く前に nginx が断る（docs/operations.md）
 */
 Route::prefix('remote/{remoteLink:token}')
     ->name('remote.')
     ->whereAlphaNumeric('remoteLink')
     ->group(function () {
-        Route::get('/', [RemoteCheckinController::class, 'show'])->name('show');
+        // 画面を開くだけなら、セッションを作らない（開くだけで、セッションのファイルが増え続けないように。画面でも使っていない）
+        Route::get('/', [RemoteCheckinController::class, 'show'])
+            ->name('show')
+            ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class]);
         Route::post('identify', [RemoteCheckinController::class, 'identify'])
             ->name('identify')
-            ->middleware(['throttle:remote-identify', LimitCheckinTime::class]);
+            ->middleware([RequireRemoteTicket::class, 'throttle:remote-identify', LimitCheckinTime::class]);
         Route::post('checkin', [RemoteCheckinController::class, 'store'])
             ->name('checkin')
-            ->middleware(['throttle:remote-checkin', LimitCheckinTime::class]);
+            ->middleware([RequireRemoteTicket::class, 'throttle:remote-checkin', LimitCheckinTime::class]);
     });

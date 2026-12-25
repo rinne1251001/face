@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\Roster\SyncSubjectStudents;
+use App\Actions\Subjects\ChangeTimetable;
 use App\Actions\Subjects\OpenedSubject;
 use App\Actions\Subjects\SubjectInput;
 use App\Exceptions\RosterChanged;
@@ -23,7 +24,9 @@ use App\Models\SubjectSchedule;
 use App\Models\Teacher;
 use App\Queries\SubjectSearch;
 use App\Services\LessonPlaces;
+use App\Services\TakingPeriod;
 use App\Support\OldInput;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -43,7 +46,10 @@ class SubjectController extends Controller
 
     private const NAMES_IN_MESSAGE = 5; // 受講生が変わっていたときのメッセージに、名前を何人まで出すか
 
-    public function __construct(private readonly SyncSubjectStudents $syncStudents) {}
+    public function __construct(
+        private readonly SyncSubjectStudents $syncStudents,
+        private readonly ChangeTimetable $timetable, // 曜日・時限の保存（年度の途中で変えたら、前の時間割を残す）
+    ) {}
 
     // 一覧（検索・期間・時限・学年・クラス・受講生徒数での絞り込み・並び替え）
     public function index(Request $request): Response|RedirectResponse
@@ -70,7 +76,7 @@ class SubjectController extends Controller
         $subjects = $query
             ->orderBySchedule() // 同じ値どうしは時間割の順 → 授業名の順
             ->orderBy('id')
-            ->paginate(config('app.per_page'))
+            ->paginate(config()->integer('app.per_page'))
             ->withQueryString();
 
         // Ajax（見出しを押した並び替え）のときは、一覧の表の部分だけを返す
@@ -99,7 +105,8 @@ class SubjectController extends Controller
             'term' => 'start_date',
             // 時限：いちばん早い曜日・時限の順（scopeOrderBySchedule と同じ。月曜1限 → 100＋1 = 101）
             'schedule' => SubjectSchedule::selectRaw('min(day_of_week * 100 + period_start)')
-                ->whereColumn('subject_schedules.subject_id', 'subjects.id'),
+                ->whereColumn('subject_schedules.subject_id', 'subjects.id')
+                ->where('subject_schedules.ends_on', TakingPeriod::NO_END), // いまの時間割
             'name' => 'name',
             // クラス・担当の教師は別のテーブル（中間テーブル）にあるので、サブクエリで取り出して並び替える
             'class' => SchoolClass::selectRaw('min(school_classes.name)')
@@ -129,7 +136,7 @@ class SubjectController extends Controller
         [$subject, $counts] = DB::transaction(function () use ($year, $input): array {
             $subject = $year->subjects()->create($input->attributes);
             $subject->teachers()->sync($input->teacherIds);
-            $this->saveSchedules($subject, $input->schedules);
+            $this->timetable->handle($subject, $input->schedules, TakingPeriod::FROM_START);
 
             return [$subject, $this->syncStudents->handle($subject, $input->classIds, $input->students)];
         });
@@ -141,7 +148,7 @@ class SubjectController extends Controller
     // 編集画面（読み取り専用の年度の授業なら、見るだけの画面になる）
     public function edit(Subject $subject): View
     {
-        return view('admin.subjects.form', $this->formData($subject->academicYear, $subject));
+        return view('admin.subjects.form', $this->formData($subject->academicYear ?? abort(404), $subject));
     }
 
     public function show(Subject $subject, LessonPlaces $places): View
@@ -168,7 +175,9 @@ class SubjectController extends Controller
         $subject->load('schedules.rooms');
         $roomsOf = $places->forTakers($subject, $this->syncStudents->savedRooms($subject));
 
-        return view('admin.subjects.show', compact('subject', 'enrollments', 'roomsOf'));
+        $timetableHistory = $this->timetableHistoryForForm($subject->academicYear ?? abort(404), $subject); // 前の時間割と、いまの時間割になった日
+
+        return view('admin.subjects.show', compact('subject', 'enrollments', 'roomsOf', 'timetableHistory'));
     }
 
     public function update(SubjectRequest $request, Subject $subject): RedirectResponse
@@ -201,10 +210,8 @@ class SubjectController extends Controller
             $input = $opened?->merge($input, OpenedSubject::of($subject, $this->syncStudents->savedRooms($subject))) ?? $input;
             $subject->update($input->attributes);
             $subject->teachers()->sync($input->teacherIds); // 担当教師（一覧にない教師は外れる）
-            // 曜日・時限は、いったん全部消して作り直す（出席記録は「授業・日付・時限」で残っているので消えない）
-            // 教室と担当教師の行（subject_schedule_rooms）は、外部キー制約で一緒に消える
-            SubjectSchedule::where('subject_id', $subject->id)->delete();
-            $this->saveSchedules($subject, $input->schedules);
+            // 曜日・時限を変えたら、前の時間割は「前の日まで」にして残す（過去の日の出席率などを、その日の時間割で判定するため）
+            $this->timetable->handle($subject, $input->schedules, $input->scheduleSince);
 
             return $this->syncStudents->handle($subject, $input->classIds, $input->students);
         });
@@ -244,7 +251,7 @@ class SubjectController extends Controller
 
     public function destroy(Subject $subject): RedirectResponse
     {
-        $year = $subject->academicYear;
+        $year = $subject->academicYear ?? abort(404); // 授業には必ず年度がある（外部キー）
         $this->ensureEditable($year);
 
         // 出席記録が残っている授業は削除できない（記録が消えてしまうため）
@@ -255,22 +262,6 @@ class SubjectController extends Controller
         $subject->delete(); // 生徒の受講・教師の担当・クラスの設定は外部キー制約で一緒に削除される
 
         return redirect()->route('admin.subjects.index', ['year' => $year->year])->with('status', '削除しました。');
-    }
-
-    // 曜日・時限と、その曜日の「教室と担当教師」の行を保存する
-    /** @param  list<array{day_of_week: int, period_start: int, period_end: int, rooms: list<array{school_class_id: int|null, classroom_id: int|null, teacher_id: int|null}>}>  $schedules  SubjectInput::$schedules */
-    private function saveSchedules(Subject $subject, array $schedules): void
-    {
-        foreach ($schedules as $schedule) {
-            $subject->schedules()
-                ->create([
-                    'day_of_week' => $schedule['day_of_week'],
-                    'period_start' => $schedule['period_start'],
-                    'period_end' => $schedule['period_end'],
-                ])
-                ->rooms()
-                ->createMany($schedule['rooms']);
-        }
     }
 
     // 保存のあとのメッセージに足す文（受講生が増えた・減ったとき）
@@ -300,17 +291,17 @@ class SubjectController extends Controller
 
         // 選ばれている担当教師・クラス（入力エラーで戻ってきたときは、さっき選んでいたもの）
         // （前回の入力は文字列のこともあるので、intval で数字にそろえる）
-        $teacherIds = array_map('intval', $hasOld
+        $teacherIds = self::ids($hasOld
             ? (array) old('teacher_ids', [])
             : ($subject->exists ? $subject->teachers->pluck('id')->all() : []));
-        $classIds = array_map('intval', $hasOld
+        $classIds = self::ids($hasOld
             ? (array) old('class_ids', [])
             : ($subject->exists ? $subject->schoolClasses->pluck('id')->all() : []));
         // 学科と学年の組（生徒をまとめて表に入れるためだけに選ぶもので、授業には保存しない。入力エラーで戻ってきたときだけ、さっき選んでいたものを出す）
         $groups = $this->groupOptions($year);
         $groupIds = array_map('intval', array_filter(Arr::wrap(old('department_groups')), 'is_numeric'));
         // 受講生（「生徒入力」の表でチェックが付いている生徒）
-        $studentIds = array_map('intval', $hasOld
+        $studentIds = self::ids($hasOld
             ? (array) old('student_ids', [])
             : ($subject->exists ? $subject->students()->pluck('students.id')->all() : []));
 
@@ -333,6 +324,7 @@ class SubjectController extends Controller
                 'students' => $class->enrollments_count,  // 生徒の人数
             ])->values(),
             'rooms' => $this->roomsForForm($subject, $hasOld),
+            'timetableHistory' => $this->timetableHistoryForForm($year, $subject), // 前の時間割と、いまの時間割になった日
             // 「生徒入力」の表（admin.subjects.partials.student-picker）
             'studentOptions' => $this->studentOptions($year, $subject), // 検索の候補（クラスの生徒を表に入れるのにも使う）
             'selectedStudentIds' => array_values(array_unique($studentIds)),
@@ -347,6 +339,40 @@ class SubjectController extends Controller
             'schedulesBefore' => $hasOld && is_string(old('schedules_before'))
                 ? old('schedules_before')
                 : ($subject->exists ? OpenedSubject::of($subject, $this->syncStudents->savedRooms($subject)) : new OpenedSubject([], [], []))->toJson(),
+        ];
+    }
+
+    /**
+     * 時間割を変えた日の欄の値（授業の追加なら null。欄を出さない。生徒の画面の「このクラスになった日」と同じ形）
+     *   past    … 前の時間割（古い順。曜日・時限と、最後の日）
+     *   since   … いまの時間割になった日（年度の最初からなら ''）
+     *   default … 曜日・時限を変えたときの初期値（もう出欠を取り始めていれば今日か明日、まだなら ''）
+     *   slots   … いまの曜日・時限（曜日 => '開始-終了'。画面の JavaScript が、変えたかどうかを比べる）
+     *
+     * @return array{past: list<array{label: string, until: string}>, since: string, default: string, min: string, max: string, slots: array<int, string>}|null
+     */
+    private function timetableHistoryForForm(AcademicYear $year, Subject $subject): ?array
+    {
+        if (! $subject->exists) {
+            return null;
+        }
+        $history = $this->timetable->historyOf($subject);
+        $forForm = static fn (string $day): string => $day === TakingPeriod::FROM_START ? '' : $day;
+        $slots = [];
+        foreach ($subject->schedules as $schedule) {
+            $slots[$schedule->day_of_week] = "{$schedule->period_start}-{$schedule->period_end}";
+        }
+
+        return [
+            'past' => array_map(static fn (array $past): array => [
+                'label' => $past['label'],
+                'until' => CarbonImmutable::parse($past['ends_on'])->format('Y/m/d'),
+            ], $history['past']),
+            'since' => $forForm($history['since']),
+            'default' => $forForm($this->timetable->changeDay($subject)),
+            'min' => $year->start_date->toDateString(),
+            'max' => $this->timetable->latestDay($year),
+            'slots' => $slots,
         ];
     }
 
@@ -469,7 +495,7 @@ class SubjectController extends Controller
         $rooms = [];
         if ($hasOld) {
             foreach (Arr::wrap(old('schedules')) as $day => $schedule) {
-                foreach (Arr::wrap($schedule['rooms'] ?? []) as $room) {
+                foreach (Arr::wrap(is_array($schedule) ? ($schedule['rooms'] ?? []) : []) as $room) {
                     $rooms[(int) $day][] = SubjectInput::roomRow(Arr::wrap($room));
                 }
             }
@@ -482,5 +508,16 @@ class SubjectController extends Controller
         }
 
         return $rooms;
+    }
+
+    /**
+     * ID の一覧を整数にそろえる（pluck() と前回の入力の値は mixed のため。数字でない値は 0）
+     *
+     * @param  array<mixed>  $ids
+     * @return list<int>
+     */
+    private static function ids(array $ids): array
+    {
+        return array_values(array_map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0, $ids));
     }
 }

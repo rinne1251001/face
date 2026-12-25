@@ -18,13 +18,14 @@ use App\Models\SubjectScheduleRoom;
 use App\Models\Teacher;
 use App\Services\LessonPlaces;
 use App\Services\SubjectClassMap;
+use App\Services\TakingPeriod;
 use App\Services\WeekTimetable;
 use App\Support\Like;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Psr\Clock\ClockInterface;
@@ -72,14 +73,15 @@ class TeacherController extends Controller
         $subjectId = $request->query('subject_id') === 'none' ? 'none' : $request->integer('subject_id');
 
         // その年度のクラス・授業だけにする条件（受け持ち・担当の表示・絞り込み・数えるときに使う）
-        $inYearClasses = fn ($c) => $c->where('school_classes.academic_year_id', $yearId);
-        $inYearSubjects = fn ($s) => $s->where('subjects.academic_year_id', $yearId);
+        //   with() にはリレーション（BelongsToMany）、whereHas() にはクエリ（Builder）が渡される
+        $inYearClasses = static fn (Builder|BelongsToMany $c): Builder|BelongsToMany => $c->where('school_classes.academic_year_id', $yearId);
+        $inYearSubjects = static fn (Builder|BelongsToMany $s): Builder|BelongsToMany => $s->where('subjects.academic_year_id', $yearId);
 
         // リレーションごとに with() を分ける（1つの配列にまとめると、引数がどちらのリレーションか PHPStan が区別できない）
         // 受け持ちクラス・担当授業は、その年度の分だけ
         $query = Teacher::query()
             ->with('schoolClasses', fn ($c) => $inYearClasses($c)->orderBy('name'))
-            ->with('subjects', fn ($s) => $inYearSubjects($s)->with('schedules')->orderBySchedule())
+            ->with('subjects', fn (BelongsToMany $s) => $s->where('subjects.academic_year_id', $yearId)->with('schedules')->orderBySchedule())
             ->withCount(['subjects' => $inYearSubjects]) // その年度の担当授業の数（$teacher->subjects_count。並び替えに使う）
             // 担当学年：その学年のクラスを受け持っている教師（担当授業の学年は見ない）
             ->when($grade > 0, fn ($w) => $w->whereHas('schoolClasses', fn ($c) => $inYearClasses($c)->where('grade', $grade)))
@@ -103,7 +105,7 @@ class TeacherController extends Controller
         $teachers = $query
             ->orderBy('name')   // 同じ値どうしは名前順
             ->orderBy('id')
-            ->paginate(config('app.per_page'))
+            ->paginate(config()->integer('app.per_page'))
             ->withQueryString(); // ページ送りのリンクにも、年度・検索・絞り込み・並び順の条件を付ける
 
         // 何か1つでも絞り込んでいるか（「クリア」の表示と、0件のときの文に使う）
@@ -181,7 +183,7 @@ class TeacherController extends Controller
             ->pluck('id');
         $subjects = $classMap->apply($teacher->subjects()
             ->whereIn('subjects.academic_year_id', $weekYearIds)
-            ->with(['academicYear', 'schedules.rooms'])
+            ->with(['academicYear', 'schedules.rooms', 'pastSchedules.rooms'])
             ->orderBy('name')
             ->get());
 
@@ -249,16 +251,18 @@ class TeacherController extends Controller
             return;
         }
 
-        $this->syncInYear($teacher->schoolClasses(), $year->schoolClasses()->pluck('id'), $classIds);
-        $this->syncInYear($teacher->subjects(), $year->subjects()->pluck('id'), $subjectIds);
+        $this->syncInYear($teacher->schoolClasses(), self::ids($year->schoolClasses()->pluck('id')->all()), $classIds);
+        $this->syncInYear($teacher->subjects(), self::ids($year->subjects()->pluck('id')->all()), $subjectIds);
 
         // 担当から外した授業では、曜日ごとの「教室と担当教師」からも外す（その欄は「未設定」に戻る）
         // （授業の画面では、担当教師に選んだ教師しか選べないので、合わせておく）
         SubjectScheduleRoom::query()
             ->where('teacher_id', $teacher->id)
-            ->whereHas('schedule.subject', fn ($q) => $q
-                ->where('academic_year_id', $year->id)
-                ->whereNotIn('subjects.id', $subjectIds))
+            ->whereHas('schedule', fn (Builder $schedule): Builder => $schedule
+                ->where('ends_on', TakingPeriod::NO_END) // いまの時間割だけ（前の時間割の担当教師は、記録として残す）
+                ->whereHas('subject', fn (Builder $subject): Builder => $subject
+                    ->where('academic_year_id', $year->id)
+                    ->whereNotIn('subjects.id', $subjectIds)))
             ->update(['teacher_id' => null]);
     }
 
@@ -266,13 +270,24 @@ class TeacherController extends Controller
     // （sync() だと、ほかの年度の受け持ちまで外れて、去年の記録が消えてしまう）
     /**
      * @param  BelongsToMany<SchoolClass, Teacher>|BelongsToMany<Subject, Teacher>  $relation
-     * @param  Collection<int, int>  $yearIds
+     * @param  array<int, int>  $yearIds
      * @param  array<int, int>  $selectedIds
      */
-    private function syncInYear(BelongsToMany $relation, Collection $yearIds, array $selectedIds): void
+    private function syncInYear(BelongsToMany $relation, array $yearIds, array $selectedIds): void
     {
-        $relation->detach($yearIds->diff($selectedIds)->values()->all());
+        $relation->detach(array_values(array_diff($yearIds, $selectedIds)));
         $relation->syncWithoutDetaching($selectedIds);
+    }
+
+    /**
+     * ID の一覧を整数にそろえる（pluck() と前回の入力の値は mixed のため。数字でない値は 0）
+     *
+     * @param  array<mixed>  $ids
+     * @return list<int>
+     */
+    private static function ids(array $ids): array
+    {
+        return array_values(array_map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0, $ids));
     }
 
     /** @return array<string, mixed> */
@@ -289,10 +304,10 @@ class TeacherController extends Controller
             // 選べるのは、その年度のクラス・授業だけ
             'classes' => SchoolClass::where('academic_year_id', $yearId)->orderBy('grade')->orderBy('name')->get(),
             'subjects' => Subject::with('schedules')->where('subjects.academic_year_id', $yearId)->orderBySchedule()->get(),
-            'selectedClassIds' => array_map('intval', $hasOld
+            'selectedClassIds' => self::ids($hasOld
                 ? (array) old('class_ids', [])
                 : ($teacher->exists ? $teacher->schoolClasses->where('academic_year_id', $yearId)->pluck('id')->all() : [])),
-            'selectedSubjectIds' => array_map('intval', $hasOld
+            'selectedSubjectIds' => self::ids($hasOld
                 ? (array) old('subject_ids', [])
                 : ($teacher->exists ? $teacher->subjects->where('academic_year_id', $yearId)->pluck('id')->all() : [])),
         ];

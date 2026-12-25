@@ -41,11 +41,8 @@ class ProductionDefaultsTest extends TestCase
             'face_match' => 60,
             'card_match' => 120,
             'csp_report' => 30,
-            'remote_identify' => 10,
-            'remote_identify_session' => 20,
-            'remote_identify_link' => 200,
-            'remote_checkin_session' => 20,
-            'remote_checkin_link' => 200,
+            'remote_identify' => 20,
+            'remote_checkin' => 20,
         ], config('school.rate_limits'));
     }
 

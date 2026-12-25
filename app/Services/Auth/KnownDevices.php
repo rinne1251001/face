@@ -19,7 +19,6 @@ use Illuminate\Http\Request;
  *     作ることも、ほかのログインIDを書き足すこともできない
  *   このクッキーだけではログインできない（パスワードは、いつもどおり確かめる）。盗まれても、増えるのは、
  *   その端末の枠（password_attempts の max 回）で試せる分だけ
- *   出席URLで、出席したことがあるブラウザを見分けるのにも使う（App\Services\Checkin\KnownStudentBrowser。ログインIDの代わりに、学籍番号）
  *   はじめて使う端末・クッキーを消した端末は、これまでどおり、接続元ごと・ログインIDごとに数える
  */
 final readonly class KnownDevices
@@ -40,7 +39,7 @@ final readonly class KnownDevices
      * この端末で、このログインIDのログインに成功したことがあれば、回数を数えるための目印（なければ null）
      *   目印は、端末とログインIDの組み合わせごとに違う（同じ端末のほかの人の間違いとは、混ざらない）
      *
-     * @param  string  $guard  teacher・admin・camera、または remote（出席URL。$loginId は学籍番号。KnownStudentBrowser）
+     * @param  string  $guard  teacher・admin・camera
      */
     public function find(Request $request, string $guard, string $loginId): ?string
     {

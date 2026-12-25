@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Services\TakingPeriod;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -11,10 +12,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
-// 授業を行う曜日と時限（例：月曜 1限、水曜 3〜5限）
+// 授業を行う曜日と時限（例：月曜 1限、水曜 3〜5限）と、その時間割を使う期間（starts_on・ends_on。'Y-m-d'）
+//   期間の書き方は、受講の期間（TakingPeriod）と同じ：年度の最初からなら FROM_START、いまの時間割なら NO_END
+//   年度の途中で曜日・時限を変えると、前の行は ends_on を入れて残る（変えるのは App\Actions\Subjects\ChangeTimetable だけ）
+//   いまの時間割は Subject::schedules()、前の時間割は Subject::pastSchedules()、ある日の時間割は Subject::scheduleOn()
 class SubjectSchedule extends Model
 {
-    protected $fillable = ['day_of_week', 'period_start', 'period_end'];
+    protected $fillable = ['day_of_week', 'period_start', 'period_end', 'starts_on', 'ends_on'];
+
+    protected $attributes = ['starts_on' => TakingPeriod::FROM_START, 'ends_on' => TakingPeriod::NO_END];
 
     protected function casts(): array
     {
@@ -36,6 +42,12 @@ class SubjectSchedule extends Model
     public function rooms(): HasMany
     {
         return $this->hasMany(SubjectScheduleRoom::class)->orderBy('id');
+    }
+
+    // その日（'Y-m-d'）が、この時間割を使う期間の中か（曜日は見ない）
+    public function isUsedOn(string $day): bool
+    {
+        return TakingPeriod::covers([TakingPeriod::of($this)], $day);
     }
 
     // この曜日の時限の一覧（例：3〜5限なら [3, 4, 5]）
